@@ -15,6 +15,9 @@
  *  2. CONFIDENCE        — joint score < MIN_SCORE is invalid.
  *  3. TEMPORAL OUTLIER  — a joint far from the midpoint of its valid neighbours
  *     (velocity-independent, so genuine fast swings pass).
+ *  3b. LEG TOO LONG     — thigh + shin far longer than the clip's legs AND than the same frame's trunk
+ *     while hip→ankle is still a normal leg: the knee is somewhere off the body (a sustained miss that
+ *     the neighbour checks cannot see because its neighbours are wrong too).
  *  4. BONE LENGTH       — a bone much longer than its local median length
  *     implicates the endpoint that deviates more from its neighbours.
  *
@@ -32,6 +35,9 @@ const LIMB_VS_PARENT = 1.4;      // step 0, ankle/wrist: labelled shins/forearms
 const LIMB_SWAP_RATIO = 0.7;    // …and the other assignment must be this much shorter
 const LIMB_MIN_GAIN_BH = 0.08;   // …saving at least this many body heights
 const LIMB_REF_HALF = 15;        // samples each side for the rolling reference length
+const LEG_LONG_VS_CLIP = 1.4;    // step 3b: thigh+shin longer than this × the clip's median leg…
+const LEG_LONG_VS_TRUNK = 3.0;   // …AND longer than this × the same frame's trunk (zoom raises the first, never this one; a bent trunk raises this, never the first)
+const LEG_ANKLE_OK = 1.15;       // …while hip→ankle is still within this × the median leg, so the knee (not the ankle) is the one off the body
 const SWAP_RATIO = 0.6;          // swapped assignment must be this much cheaper
 const SWAP_MIN_SEP = 0.08;       // L/R must be ≥ this many body heights apart (else crossing, not a swap)
 const SWAP_MIN_MOVE = 0.04;      // …and the unswapped step must be a real move
@@ -214,6 +220,33 @@ export function validateTrack(samples: TrackSample[]): { samples: TrackSample[];
       if (k.score < MIN_SCORE) { if (k.score > INVALID_SCORE) mark(i, n, 'invalidLowScore'); continue; }
       const dev = deviation(i, n);
       if (dev != null && dev > (k.score >= OUTLIER_CONFIDENT_SCORE ? OUTLIER_BH * OUTLIER_CONFIDENT_MULT : OUTLIER_BH)) mark(i, n, 'invalidOutlier');
+    }
+  }
+
+  // ── 3b. KNEE OFF THE BODY (sustained) ───────────────────────────────────
+  // A serve landing in slow motion: both knees were detected ~1.7 body-thighs away from the body
+  // (on the umpire's chair) for about a second, ankles correct. Every neighbour carries the same
+  // error, so steps 3 and 4 (local references) accept it, and step 0 only relabels. Anatomy cannot
+  // be this long: thigh + shin stays the leg's length however much the knee bends. Two independent
+  // rulers must both agree, so neither zoom nor a bent-over trunk can trigger it alone.
+  for (const side of ['left', 'right'] as const) {
+    const H = `${side}_hip`, K = `${side}_knee`, A = `${side}_ankle`;
+    const legLen: Array<number | null> = idx.map((m, i) => (valid(i, H) && valid(i, K) && valid(i, A) ? d(m.get(H)!, m.get(K)!) + d(m.get(K)!, m.get(A)!) : null));
+    const known = legLen.filter((l): l is number => l != null);
+    if (known.length < 8) continue;
+    const ref = median(known);
+    for (let i = 0; i < out.length; i++) {
+      const l = legLen[i];
+      if (l == null || l <= ref * LEG_LONG_VS_CLIP) continue;
+      const m = idx[i];
+      const sh = [valid(i, 'left_shoulder'), valid(i, 'right_shoulder')].filter((k): k is TrackKeypoint => !!k);
+      const hp = [valid(i, 'left_hip'), valid(i, 'right_hip')].filter((k): k is TrackKeypoint => !!k);
+      if (!sh.length || !hp.length) continue;
+      const mid = (ks: TrackKeypoint[]) => ({ x: ks.reduce((a, k) => a + k.x, 0) / ks.length, y: ks.reduce((a, k) => a + k.y, 0) / ks.length });
+      const trunk = d(mid(sh), mid(hp));
+      if (!(trunk > 0) || l <= trunk * LEG_LONG_VS_TRUNK) continue;
+      if (d(m.get(H)!, m.get(A)!) > ref * LEG_ANKLE_OK) continue;
+      mark(i, K, 'invalidBone');
     }
   }
 

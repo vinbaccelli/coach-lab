@@ -2508,3 +2508,15 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Fault assessment.** Mine (PR C layout): a daily action was put behind a tab that a phone hides.
 
 **Severity.** High (a daily action looked gone), fixed.
+
+## 085 — AI Track skeleton: both knees detected off the body for about a second after a serve landing (bones crossing the thighs, wrong knee angles)
+
+**Symptom.** User export (AI Track, 0.1x, serve landing at ~2.5 s): both ankles correct, both knees ~90 px to the right of the body (on the umpire's chair); the knee→ankle bones cross the thighs and the data column shows wrong knee angles (L 154°, R 155°).
+
+**Root cause (from the exported frames; the pose data itself was not available).** Not a left/right swap (step 0 / KNOWN_ISSUES 081 only relabels). The wrong knees are sustained, so their neighbours are wrong too: the temporal outlier (step 3) and local bone-median (step 4) checks accept them, and the thigh/shin lengths (~93 / ~118 px against ~58 / ~60 standing) were inside the step 0 tolerance.
+
+**Fix.** `validateTrack` step 3b: a knee is dropped (score capped, like every other invalid joint: no overlay, angle "–") when thigh + shin is longer than 1.4 × the clip's median leg AND longer than 3 × the same frame's trunk, while hip→ankle is still a normal leg length. Two independent rulers must both agree, so a zoom (raises only the first) or a bent-over trunk (raises only the second) cannot trigger it alone. `tests/skeletonKneeOffBody.test.ts`: fails before, passes after; deep-bend and zoom controls are untouched.
+
+**Limits.** The reference is the clip's median leg, so it needs the wrong run to be under half of the clip. Not measured on the real pose data or on a phone. The same pattern could exist for elbow/wrist; not seen, not changed.
+
+**Fault assessment.** Detector error on motion blur plus a validator gap (no sustained-error check). **Severity.** Medium (wrong joint shown and wrong angles), fixed pending device test.
