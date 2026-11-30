@@ -37,7 +37,8 @@ import Image from 'next/image';
 import { Check, ChevronDown, ArrowRight, ArrowUpRight } from 'lucide-react';
 import {
   PLANS, DEMO, EBOOK_TITLE, PRICE_TAX_NOTE, formatMaybePrice, planPrice, yearlyPerMonth,
-  yearlySavingsLabel, maxYearlySavingsPct, yearlySavingsSentence, type PlanPrices,
+  yearlySavingsLabel, maxYearlySavingsPct, yearlySavingsSentence, planBonusLines, YEARLY_BONUS_COPY, YEARLY_BONUS_TEXT,
+  type PlanPrices,
 } from '@/lib/plans';
 import { TRUSTPILOT_PROFILE_URL } from '@/lib/trustpilot';
 import TrustpilotReviewCollector from '@/components/TrustpilotReviewCollector';
@@ -196,12 +197,13 @@ const ENTRIES: Entry[] = [
   },
   {
     date: 'JUN 02',
-    title: 'Two files that outlive the session.',
+    title: 'A profile that outlives the session.',
     body:
-      'Every player carries two documents — technical analysis and match analysis — plus a player database and progress tracking across the whole season. Rivals hand you a clip and stop. This is the client file, the deliverable, and the storefront in one place.',
+      'Every player gets a profile page in AngleMotion: their info, dated notes with screenshots, and all their technical and match reports in one place, plus a player database and progress tracking across the whole season. Rivals hand you a clip and stop. This is the client file, the deliverable, and the storefront in one place.',
     micro: 'Every student’s technical story in one file — from first lesson to nationals.',
     shots: [
       {
+        // TODO retake after profile merge: shows the old Technical/Match Analysis Doc buttons (alt text matches the image).
         src: `${SHOT_DIR}/season-player-reports.webp`,
         width: 1320,
         height: 1396,
@@ -213,8 +215,8 @@ const ENTRIES: Entry[] = [
     date: 'JUN 21',
     title: 'Published, linked, handed over.',
     body:
-      'Push the finished video to your own YouTube channel as unlisted and save the link to the player’s report, which is a Google Doc. No AngleMotion storage limit: your videos live on your YouTube, your reports in your Google Drive. Unlisted means anyone with the link can watch, and Google’s own account limits still apply.',
-    micro: 'Part of Pro and Academy: the player database, YouTube upload and Docs export.',
+      'Push the finished video to your own YouTube channel as unlisted and save the link to the player’s profile. No AngleMotion storage limit: your videos live on your YouTube and your screenshots in your own Google Drive. Unlisted means anyone with the link can watch, and Google’s own account limits still apply.',
+    micro: 'Every plan has the player database. YouTube upload and Docs export are part of Pro and Academy.',
     shots: [
       {
         src: `${SHOT_DIR}/season-recording-complete.webp`,
@@ -255,7 +257,8 @@ const TUTORIAL_STEPS: Array<{ t: string; b: string; shot: Shot }> = [
   },
   {
     t: 'Send the report',
-    b: 'Publish to YouTube, drop everything into the player’s document, and share the link.',
+    b: 'Publish to YouTube, save the link and the screenshots to the player’s profile, and send the video link.',
+    // TODO retake after profile merge: shows the "Save to Google Docs" button (alt text matches the image).
     shot: { src: `${SHOT_DIR}/step-coach-summary.webp`, width: 1136, height: 680, alt: 'A coach’s summary of six numbered observations above a Save to Google Docs button.' },
   },
 ];
@@ -312,12 +315,12 @@ const TRUSTPILOT_URL = TRUSTPILOT_PROFILE_URL;
 
 function buildFaqs(prices: PlanPrices) {
   return [
-    { q: 'What is AngleMotion?', a: 'A browser-based tennis video-analysis platform: AI skeleton + angle detection you can edit by hand, Motion Layer composites, slow-motion phase replays, a recording hub, and per-player Google Docs coaching reports — all in one place.' },
+    { q: 'What is AngleMotion?', a: 'A browser-based tennis video-analysis platform: AI skeleton + angle detection you can edit by hand, Motion Layer composites, slow-motion phase replays, a recording hub, and a profile page for every player with their notes, screenshots and reports — all in one place.' },
     { q: 'Does the AI replace my judgment?', a: 'No. Every skeleton point and angle the AI detects is editable — drag it, correct it, trust it. AI does the fast 90%; you own the 10% that matters.' },
-    { q: 'Where do my videos live?', a: 'On Pro and Academy, a recording you publish goes to your own YouTube channel as an unlisted video, and its link is saved to the player’s report, which is a Google Doc. No AngleMotion storage limit: your videos live on your YouTube, your reports in your Google Drive. Unlisted means anyone with the link can watch, and Google’s own account limits still apply. The footage you analyse is processed in your browser; a Motion Layer clip you save to a player’s session is stored by AngleMotion with that session.' },
+    { q: 'Where do my videos live?', a: 'On Pro and Academy, a recording you publish goes to your own YouTube channel as an unlisted video, and its link is saved to the player’s profile. No AngleMotion storage limit: your videos live on your YouTube and your screenshots in your own Google Drive; the report text is kept in AngleMotion. Unlisted means anyone with the link can watch, and Google’s own account limits still apply. The footage you analyse is processed in your browser; a Motion Layer clip you save to a player’s session is stored by AngleMotion with that session.' },
     { q: 'What do I need to run it?', a: 'Just a browser — nothing to install. A laptop or desktop with graphics acceleration on gives the smoothest AI skeleton.' },
     { q: 'Is this only for coaches?', a: 'No. Plenty of players and parents run their own analysis and build their own record over time. The Academy exists so you can learn what to film and what to look for.' },
-    { q: 'How does yearly billing and the ebook work?', a: `${yearlySavingsSentence(prices) ?? ''} Pro and Academy billed yearly include the ${EBOOK_TITLE} ebook, downloaded from your account page. ${PRICE_TAX_NOTE}`.trim() },
+    { q: 'How does yearly billing and the ebook work?', a: `${yearlySavingsSentence(prices) ?? ''} Pro and Academy billed yearly include the ${EBOOK_TITLE} ebook, downloaded from your account page.${YEARLY_BONUS_COPY ? ` ${YEARLY_BONUS_TEXT}` : ''} ${PRICE_TAX_NOTE}`.trim() },
     { q: 'Can I use my SwingVision data?', a: 'Yes — the Match Decoder reads SwingVision screenshots and folds match stats into the player’s file.' },
   ];
 }
@@ -434,8 +437,8 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
           Analyze every angle <span style={{ color: ACCENT }}>of your game.</span>
         </h1>
         <p className="am-lede">
-          Video in, report out. AngleMotion turns the footage you already have into a permanent,
-          shareable record of a player’s development — measured, corrected by you, and kept for as
+          Video in, report out. AngleMotion turns the footage you already have into a permanent
+          record of a player’s development — measured, corrected by you, and kept for as
           long as they play.
         </p>
         <div className="am-cta-row">
@@ -458,7 +461,7 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
         <ul className="am-facts">
           <li>Runs in your browser — nothing to install</li>
           <li>Your videos stay local — no cloud lock-in</li>
-          <li>Works with Google Docs, YouTube and SwingVision</li>
+          <li>Works with Google Drive, YouTube and SwingVision</li>
         </ul>
       </header>
 
@@ -628,6 +631,9 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
                   <li key={f}><Check size={15} aria-hidden="true" /> <span>{f}</span></li>
                 ))}
               </ul>
+              {planBonusLines(plan, annual).map((line) => (
+                <p key={line} className="am-plan-bonus" data-plan-bonus>{line}</p>
+              ))}
               <Link href="/pricing" className={`am-btn ${plan.featured ? '' : 'am-btn-quiet'} am-btn-block`}>
                 Choose {plan.name}
               </Link>
@@ -740,7 +746,7 @@ const CSS = `
 .am-nav {
   position: sticky; top: 0; z-index: 50;
   display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; padding: 14px var(--am-gutter);
+  gap: 16px; padding: calc(14px + env(safe-area-inset-top, 0px)) var(--am-gutter) 14px;
   background: rgba(255,255,255,0.88);
   backdrop-filter: saturate(1.6) blur(14px);
   border-bottom: 1px solid var(--cl-border-subtle);
@@ -971,6 +977,7 @@ const CSS = `
 .am-plan-price { margin: 0; font-size: 42px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
 .am-plan-per { font-size: 15px; font-weight: 600; color: var(--cl-text-secondary); letter-spacing: 0; }
 .am-plan-billed { margin: 8px 0 18px; font-size: 13px; color: var(--cl-text-secondary); }
+.am-plan-bonus { margin: 0 0 16px; padding: 10px 12px; border-radius: 10px; background: var(--cl-accent-soft); font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--cl-text-primary); }
 .am-plan-features { list-style: none; margin: 0 0 24px; padding: 0; display: grid; gap: 10px; flex: 1; }
 .am-plan-features li { display: grid; grid-template-columns: 18px 1fr; gap: 9px; font-size: 15px; line-height: 1.45; color: var(--cl-text-secondary); }
 .am-plan-features svg { color: var(--cl-accent); margin-top: 3px; }

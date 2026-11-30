@@ -49,6 +49,14 @@ export function ignoreLoadError(state: Pick<FirstFrameState, 'touched' | 'reache
   return Boolean(state && state.touched && state.reachedMetadata);
 }
 
+/**
+ * Should the "tap the video" hint be on screen? Only in the S5 state (the strategies ran, no frame yet, a tap is
+ * awaited): never while the video is still loading, and never over the page's own error or "Tap to Play" screens.
+ */
+export function tapHintVisible(s: { waitingForTap: boolean; hasVideo: boolean; loadError: boolean; tapToPlay: boolean }): boolean {
+  return s.waitingForTap && s.hasVideo && !s.loadError && !s.tapToPlay;
+}
+
 /** Is there a decoded frame to show? (readyState ≥ 2 and drawImage paints pixels.) */
 export function frameDecoded(v: HTMLVideoElement): boolean {
   if (v.readyState < 2 || !(v.videoWidth > 0) || !(v.videoHeight > 0)) return false;
@@ -146,6 +154,25 @@ function swallowMediaEvents(video: HTMLVideoElement): () => void {
 
 const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
+// The last time the person touched or pressed anything (any page): a play that follows it is theirs.
+let lastGestureTime = 0;
+let gestureHooked = false;
+const lastGestureAt = () => lastGestureTime;
+function hookGestures(): void {
+  if (gestureHooked || typeof window === 'undefined') return;
+  gestureHooked = true;
+  for (const t of ['pointerdown', 'touchstart', 'keydown'] as const) window.addEventListener(t, () => { lastGestureTime = Date.now(); }, true);
+}
+
+/**
+ * After the prime (a muted play, then pause, with the media events hidden from the app) the video must be PAUSED. If the pause did not hold
+ * (real iPhone: the clip played by itself with the timeline's ball stuck at the start, because the app never heard "play"), pause it
+ * and tell the app. Never when the coach pressed something after the prime ended: that is their play.
+ */
+export function shouldForcePause(s: { paused: boolean; lastGestureAt: number; settleStartedAt: number }): boolean {
+  return !s.paused && s.lastGestureAt < s.settleStartedAt;
+}
+
 /** Seek to 0.001 and wait for 'seeked' (or `ms`). */
 function nudge(v: HTMLVideoElement, ms = 700): Promise<void> {
   return new Promise((resolve) => {
@@ -186,6 +213,50 @@ async function prime(
   }
   log(`S4 prime: ${result}`);
   await nudge(v);
+  await settlePaused(v, log, lastGestureAt);
+}
+
+/** How long after the prime a self-started play is still undone (a real iPhone started it late, after the first checks). */
+export const SETTLE_WATCH_MS = 6000;
+
+/**
+ * Checks right after the prime, and for SETTLE_WATCH_MS after it, that the video really is paused: on a timer, and on any 'play' the
+ * element fires (which the app also hears, so its timeline state agrees with the video afterwards). A play that follows a touch or
+ * key press is the coach's and is left alone.
+ */
+async function settlePaused(v: HTMLVideoElement, log: (s: string) => void, lastGestureAt: () => number): Promise<void> {
+  const settleStartedAt = Date.now();
+  const undo = (why: string) => {
+    if (!shouldForcePause({ paused: v.paused, lastGestureAt: lastGestureAt(), settleStartedAt })) return;
+    try { v.pause(); } catch { /* noop */ }
+    try { v.dispatchEvent(new Event('pause')); } catch { /* noop */ }
+    log(`the video was still playing after the prime: paused (${why})`);
+  };
+  // Hold the window itself: the watch below outlives this call, and must not depend on a global that can be gone by then.
+  const win = window;
+  const sleep = (ms: number) => new Promise<void>((r) => win.setTimeout(r, ms));
+  const onPlay = (e: Event) => { if (e.target === v) win.setTimeout(() => undo('play event'), 0); };
+  win.addEventListener('play', onPlay, true);
+  const stopAt = Date.now() + SETTLE_WATCH_MS;
+  // The first checks hold up the caller (as before); the rest of the watch runs on its own, so "frame decoded" is not delayed by it.
+  let waited = 0;
+  for (const ms of [0, 250, 750]) {
+    if (ms) { await wait(ms); waited += ms; }
+    undo(`${waited} ms`);
+  }
+  void (async () => {
+    try {
+      for (const ms of [1500, 2000, 1500]) {
+        if (Date.now() >= stopAt) break;
+        await sleep(ms); waited += ms;
+        undo(`${waited} ms`);
+      }
+      const left = stopAt - Date.now();
+      if (left > 0) await sleep(left);
+    } finally {
+      win.removeEventListener('play', onPlay, true);
+    }
+  })();
 }
 
 /**
@@ -195,12 +266,13 @@ async function prime(
  */
 export function ensureFirstFrame(
   v: HTMLVideoElement,
-  { slot, tapTarget, debug, onFrame }: { slot: string; tapTarget: () => HTMLElement | null; debug: boolean; onFrame?: () => void },
+  { slot, tapTarget, debug, onFrame, onTapNeeded }: { slot: string; tapTarget: () => HTMLElement | null; debug: boolean; onFrame?: () => void; onTapNeeded?: (needed: boolean) => void },
 ): () => void {
   let cancelled = false;
   let running = false;
   let finished = false;
   // One state per load: the page's effect calls this again for each new src.
+  hookGestures();
   const state: FirstFrameState = { touched: false, reachedMetadata: v.readyState >= 1, last: 'waiting for metadata' };
   states.set(v, state);
   const log = (s: string) => {
@@ -221,9 +293,19 @@ export function ensureFirstFrame(
     firstFrameLog(slot, `new load, src=${srcKind(v.getAttribute('src'))} | ${videoStateText(v)}`);
   }
 
+  // The S5 state, reported to the page so it can show a hint: true while a tap is awaited, false from the moment
+  // the tap arrives, a frame shows, the coach plays, or this load is cancelled. Reporting only: no strategy reads it.
+  let tapNeeded = false;
+  const setTapNeeded = (needed: boolean) => {
+    if (tapNeeded === needed) return;
+    tapNeeded = needed;
+    onTapNeeded?.(needed);
+  };
+
   const succeed = (by: string) => {
     if (finished) return;
     finished = true;
+    setTapNeeded(false);
     log(`frame decoded (${by})`);
     onFrame?.();
   };
@@ -262,6 +344,7 @@ export function ensureFirstFrame(
     if (!el) { log('S5 unavailable: no video panel'); return; }
     const onTap = () => {
       el.removeEventListener('pointerdown', onTap, true);
+      setTapNeeded(false);
       try {
         if (cancelled || finished || v.error || frameDecoded(v)) return;
         if (!untouched()) { log('S5 skipped: video already played or moved'); return; }
@@ -282,6 +365,13 @@ export function ensureFirstFrame(
     };
     el.addEventListener('pointerdown', onTap, true);
     cleanups.push(() => el.removeEventListener('pointerdown', onTap, true));
+    // A frame can also arrive by another route (a seek, the coach pressing Play): the hint goes with it.
+    const frameCheck = () => { if (tapNeeded && frameDecoded(v)) setTapNeeded(false); };
+    for (const type of ['loadeddata', 'canplay', 'seeked'] as const) {
+      v.addEventListener(type, frameCheck);
+      cleanups.push(() => v.removeEventListener(type, frameCheck));
+    }
+    setTapNeeded(true);
   };
 
   const onMeta = () => { log('loadedmetadata → run strategies'); void run(); };
@@ -290,9 +380,9 @@ export function ensureFirstFrame(
     v.addEventListener('loadedmetadata', onMeta, { once: true });
     cleanups.push(() => v.removeEventListener('loadedmetadata', onMeta));
   }
-  const onPlayed = () => { if (!finished && !v.paused) { finished = true; log('played by the coach: done'); } };
+  const onPlayed = () => { if (!finished && !v.paused) { finished = true; setTapNeeded(false); log('played by the coach: done'); } };
   v.addEventListener('playing', onPlayed);
   cleanups.push(() => v.removeEventListener('playing', onPlayed));
 
-  return () => { cancelled = true; cleanups.forEach((fn) => fn()); };
+  return () => { cancelled = true; setTapNeeded(false); cleanups.forEach((fn) => fn()); };
 }

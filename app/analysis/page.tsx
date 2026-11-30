@@ -23,6 +23,7 @@ import { ERASER_SIZE_DEFAULT } from '@/lib/eraser';
 import ToolPalette, { type BallTrailMode, type WebcamPipMode } from '@/components/ToolPalette';
 import PreciseTimeline from '@/components/PreciseTimeline';
 import { playWithSound, routeFor } from '@/lib/videoSound';
+import { iosDeviceNow, cameraConstraints } from '@/lib/iosSystemMic';
 const RecordingHubContent = React.lazy(() => import('@/components/RecordingHub').then(m => ({ default: m.RecordingHubContent })));
 import { useRecording, RECORDING_AUDIO_CONSTRAINTS, FLOATING_CAMERA_WINDOW } from '@/contexts/RecordingContext';
 import type { WebcamPipPresentation } from '@/lib/webcamPipPresentation';
@@ -42,7 +43,7 @@ import YouTubeEmbed from '@/components/YouTubeEmbed';
 import EmbedCapturePanel from '@/components/EmbedCapturePanel';
 import type { ToolType, DrawingOptions } from '@/lib/drawingTools';
 import { downloadDataURL, captureFrame } from '@/lib/drawingTools';
-import { ENABLE_GOOGLE_EXPORTS, ENABLE_YOUTUBE_UPLOAD, REPORTS_IN_APP } from '@/lib/featureFlags';
+import { ENABLE_GOOGLE_EXPORTS, ENABLE_YOUTUBE_UPLOAD, GOOGLE_EXPORT_SCOPES, REPORTS_IN_APP } from '@/lib/featureFlags';
 import { createPlayer, saveScreenshotToPlayer } from '@/lib/reports/saveScreenshot';
 import SavingNotice from '@/components/reports/SavingNotice';
 import { useYouTubeConnection } from '@/hooks/useYouTubeConnection';
@@ -59,10 +60,12 @@ const GenerateWorkspace = React.lazy(() => import('@/components/metrics/Generate
 // Static (not lazy): Generate must open with no chunk fetch on the click.
 import MetricsExportPanel from '@/components/metrics/MetricsExportPanel';
 import VideoDebugBox from '@/components/VideoDebugBox';
-import { ensureFirstFrame, firstFrameLog, firstFrameState, ignoreLoadError, videoDetailText, videoStateText } from '@/lib/firstFrame';
+import { ensureFirstFrame, firstFrameLog, firstFrameState, ignoreLoadError, tapHintVisible, videoDetailText, videoStateText } from '@/lib/firstFrame';
+import FirstFrameTapHint from '@/components/FirstFrameTapHint';
 import { recoveryPlan, reloadSameSource, shouldRestartFromStart, watchStuckPlayback } from '@/lib/seekWait';
 import { watchPassFrames } from '@/lib/analysisFrameLog';
-import { selectedSection, type TrackScope } from '@/lib/aiTrackScope';
+import { displayedSection, metricsSectionShown, motionSectionShown, selectedSection, type TrackScope } from '@/lib/aiTrackScope';
+import { overlayBottomInset, railOverlayWidth } from '@/lib/timelineView';
 import { FADE_MS, statusKind, statusLifetimeMs } from '@/lib/statusToast';
 import { analyzeForExport } from '@/lib/exportOverlay';
 const SaveSessionModal = React.lazy(() => import('@/components/sessions/SaveSessionModal'));
@@ -76,7 +79,8 @@ import type { TrackQuality } from '@/lib/mediapipePose';
 import {
   computeGhostSampleTimes,
   resizeSampleTimes,
-  enforceMonotonicSampleTimes,
+  clampSampleTimes,
+  moveSampleTime,
   setStroMotionPreviewHash,
   normalizeObjectBox,
   normalizeSubjectBox,
@@ -85,6 +89,7 @@ import {
 import { makeSnapshot, sortSnapshots, toPhaseMarkers, type Snapshot } from '@/lib/snapshots';
 import { SKELETON_ANGLE_LABELS, hasAnyAngle, persistableRows } from '@/lib/skeletonAngles';
 import { isLegacySkeleton } from '@/lib/skeletonRefine';
+import { tagPresentedOn } from '@/lib/skeletonSwitches';
 import { poseDbg } from '@/lib/tempDebugPose'; // TEMP-DEBUG-POSE
 import { percentFromStatus } from '@/lib/modelPrefetch';
 import { makeMediaAsset, type MediaAsset } from '@/lib/media/mediaAsset';
@@ -205,7 +210,6 @@ import {
   isolateYouTubePlayerSync,
 } from '@/lib/embedCaptureSession';
 import { getTabCaptureStream, stopAllTracks } from '@/lib/tabCaptureRecording';
-import { convertWebmBlobToMp4, disposeFfmpegWasm } from '@/lib/ffmpegWebmToMp4';
 import { videoFileExtForBlob } from '@/lib/recordingUtils';
 import { saveImageFromUrl } from '@/lib/saveImage';
 const SaveReportModal = React.lazy(() => import('@/components/shared/SaveReportModal'));
@@ -215,18 +219,22 @@ import RulerOverlay from '@/components/ruler/RulerOverlay';
 import { emitTourSignal } from '@/lib/tourSignals';
 import type { RulerCalibration } from '@/lib/ruler/types';
 import type { UnitSystem } from '@/lib/ruler/units';
-import { uploadDataUrl } from '@/lib/supabase/storage';
 import { proposePhaseMarkers } from '@/lib/biomechanics/phaseDetection';
 import { skeletonFramesToSamples } from '@/lib/biomechanics/poseSampling';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { useEntitlement } from '@/lib/useEntitlement';
 import type { Feature } from '@/lib/entitlements';
 import { autoRacketEnabled, setAutoRacketPreference } from '@/lib/stroMotionDraft/autoRacketFlags';
-import { AUTODETECT_KILLED_NOTICE, consumeAutoDetectKilled, isPhoneBudgetActive, markAutoDetectFinished, markAutoDetectStarted } from '@/lib/stroMotionDraft/phoneBudget';
+import { consumeAutoDetectKilled, isPhoneBudgetActive, killedNotice, markAutoDetectFinished, markAutoDetectStarted } from '@/lib/stroMotionDraft/phoneBudget';
 import { currentNavType, installRestartBreadcrumb, recordStage } from '@/lib/restartBreadcrumb';
+import { ADD_OBJECT_STAGE, releaseEditorSamWorker, stopKeepingSamAfterAdd } from '@/lib/stroMotionDraft/racketEditorSam';
 import { racketWorkerEnabled } from '@/lib/stroMotionDraft/racketWorkerClient';
 import { FIRST_LAYERS_DRAWN_EVENT, OPENING_EDITOR_EVENT, OPENING_EDITOR_FAILSAFE_MS, OPENING_EDITOR_TEXT } from '@/lib/stroMotionDraft/phoneFinalize';
 import UpgradeSheet from '@/components/UpgradeSheet';
+import { useStandaloneDisplay } from '@/lib/useStandaloneDisplay';
+import { FIRST_USE_EVENT } from '@/lib/reviewPrompt';
+import { SHRINK_TIER_KEY, lowerTier, parseTier, shrinkTarget, tierLabel, DEFAULT_PHONE_TIER } from '@/lib/phoneShrink/tier';
+import { probeVideo, shrinkVideoFile, type ShrinkHandle } from '@/lib/phoneShrink/shrink';
 
 const PREPARING_MOTION_LAYER_TEXT = 'Preparing Motion Layer…';
 
@@ -497,7 +505,7 @@ function Home() {
   const [activeTool, setActiveTool]       = useState<ToolType>('select');
   const [drawingOptions, setDrawingOptions] = useState<DrawingOptions>({
     color: '#F8F8F8',
-    lineWidth: 3,
+    lineWidth: 1,
     fontSize: 24,
     dashed: false,
     arrowAtEnd: false,
@@ -669,6 +677,9 @@ function Home() {
    * under a stray drag.
    */
   const [panModeEnabled, setPanModeEnabled] = useState(true);
+  // The hand button in the zoom controls (components/Canvas.tsx): drag the video at any time.
+  const [handPanActive, setHandPanActive] = useState(false);
+  const toggleHandPan = useCallback(() => setHandPanActive((v) => !v), []);
   const [youtubeVideoIdA, setYoutubeVideoIdA] = useState<string | null>(null);
   const [youtubeVideoIdB, setYoutubeVideoIdB] = useState<string | null>(null);
   const [genericEmbedSrcA, setGenericEmbedSrcA] = useState<string | null>(null);
@@ -699,6 +710,11 @@ function Home() {
   useEffect(() => {
     setEmbedReadyA(false);
   }, [youtubeVideoIdA, genericEmbedSrcA, videoSrc]);
+
+  // The first video loaded is the user's "first real use": the review card (components/ReviewPrompt.tsx) listens.
+  useEffect(() => {
+    if (videoSrc) window.dispatchEvent(new Event(FIRST_USE_EVENT));
+  }, [videoSrc]);
 
   useEffect(() => {
     if (videoSrc || (!youtubeVideoIdA && !genericEmbedSrcA)) return;
@@ -800,6 +816,8 @@ function Home() {
 
   /** True when Safari (or any browser) blocked video.play() and we need a user-gesture tap */
   const [showTapToPlay, setShowTapToPlay]   = useState(false);
+  // Slot A is in the first-frame S5 state: no frame yet, a tap on the video is awaited (lib/firstFrame.ts).
+  const [firstFrameTapNeededA, setFirstFrameTapNeededA] = useState(false);
   const [videoLoadErrorA, setVideoLoadErrorA] = useState<string | null>(null);
   /** Error loading the bundled strategy-board court asset (see loadBundledCourt) */
   const [courtLoadError, setCourtLoadError] = useState<string | null>(null);
@@ -962,7 +980,7 @@ function Home() {
       // placed sample balls, just clamp any that fell outside the new
       // [start,end] instead of wiping every position (the "snapshots move from
       // their position" bug).
-      return enforceMonotonicSampleTimes(prev, stroStartFrame, stroEndFrame);
+      return clampSampleTimes(prev, stroStartFrame, stroEndFrame);
     });
   }, [stroStartFrame, stroEndFrame, stroFrameCount]);
 
@@ -1388,6 +1406,13 @@ function Home() {
   // section from the auto-defaults (snapshot span / full video). AI Track uses
   // it to decide "whole video" vs "selected section" for the single button.
   const [metricsTrimUserAdjusted, setMetricsTrimUserAdjusted] = useState(false);
+  /**
+   * The coach opened Metrics: the section handles show at once (lib/aiTrackScope.ts
+   * metricsSectionShown). Before, they appeared only once a snapshot existed or the skeleton
+   * was on. With no section set they SHOW the whole clip without storing it (displayedSection),
+   * so the snapshot-span and skeleton defaults below still apply exactly as before.
+   */
+  const [metricsSectionOpened, setMetricsSectionOpened] = useState(false);
 
   /** Seek the video to a time and resolve once the frame is ready. */
   const seekVideoTo = useCallback((t: number): Promise<void> => new Promise((resolve) => {
@@ -1581,6 +1606,7 @@ function Home() {
     setMetricsSectionEnd(prev => prev == null ? dur : prev);
   }, [skeletonEnabled, videoSrc]);
 
+
   // ── Precision AI Track (skeleton "bake") ─────────────────────────────────
   // FRAME-STEPPED pass: seek every frame time, detect on the PAUSED frame with
   // MediaPipe Pose Landmarker FULL (33 landmarks — real heel+toe on every
@@ -1621,11 +1647,57 @@ function Home() {
         poseDbg.event(`AI Track: model files ready in ${Math.round(performance.now() - tDl)} ms`); // TEMP-DEBUG-POSE
         if (precisionAbortRef.current) return 0;
       }
-      await seekVideoTo(start);
+      // Exact-frame seek: set time → await 'seeked' → await one
+      // requestVideoFrameCallback so the seeked frame is actually PAINTED before
+      // we detect (kills stale-frame sampling on the fast-motion frames that
+      // matter most). 300 ms safety net + rVFC fallback for older browsers.
+      // Resolves with the PRESENTED frame's own time (rVFC metadata.mediaTime) when the browser reports
+      // it, else null (the 300 ms safety net fires first on most desktop samples). A sample is tagged
+      // with the time it ASKED for by default; `?tag=presented` tags it with the presented frame's time
+      // instead, an experiment for the phone: the two differ by up to a couple of frames (desktop: a
+      // few ms to 33 ms, sign varies), and a tag that is early/late makes the skeleton lead/lag its
+      // frame (KNOWN_ISSUES 076). The panel line `AI Track timing` reports the measured difference.
+      const seekTo = (t: number) => new Promise<number | null>((resolve) => {
+        const vv = videoRef.current;
+        if (!vv) { resolve(null); return; }
+        if (Math.abs(vv.currentTime - t) < 0.0005 && !vv.seeking) { resolve(null); return; }
+        let done = false;
+        const fin = (mediaTime?: number) => { if (!done) { done = true; vv.removeEventListener('seeked', onSeeked); resolve(typeof mediaTime === 'number' && Number.isFinite(mediaTime) ? mediaTime : null); } };
+        const rvfc = (vv as unknown as { requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime?: number }) => void) => number }).requestVideoFrameCallback;
+        const onSeeked = () => { if (rvfc) rvfc.call(vv, (_now, meta) => fin(meta?.mediaTime)); else fin(); };
+        vv.addEventListener('seeked', onSeeked, { once: true });
+        vv.currentTime = t;
+        window.setTimeout(() => fin(), 300);
+      });
+      const tagLegacy = isLegacySkeleton();
+      const tagPresented = tagPresentedOn() && !tagLegacy;
+      let noFrameTime = 0;
+      /** Time to tag a sample with, and the offset (presented − asked, ms) kept for the panel summary. */
+      const offsetsMs: number[] = [];
+      const tagFor = (presented: number | null, asked: number): number => {
+        if (presented == null) { noFrameTime++; return asked; }
+        offsetsMs.push((presented - asked) * 1000);
+        return tagPresented ? presented : asked;
+      };
+      const logTiming = () => {
+        if (!offsetsMs.length) { poseDbg.event(`AI Track timing: the browser gave no presented-frame time (${noFrameTime} samples)`); return; } // TEMP-DEBUG-POSE
+        const mean = offsetsMs.reduce((a, x) => a + x, 0) / offsetsMs.length;
+        const max = offsetsMs.reduce((a, x) => Math.max(a, Math.abs(x)), 0);
+        poseDbg.event(`AI Track timing: presented frame vs asked time · mean ${mean >= 0 ? '+' : ''}${mean.toFixed(1)} ms · max ${max.toFixed(1)} ms over ${offsetsMs.length} samples (${noFrameTime} without a frame time) · tagged with ${tagPresented ? 'the presented frame time (?tag=presented)' : 'the asked time'}`); // TEMP-DEBUG-POSE
+      };
+
+      // The FIRST seek of the pass is the longest (the playhead is wherever the coach left it) and
+      // the probe taken right after it is the track's first sample AND the seed of the crop tracker.
+      // It used to wait only for 'seeked', not for the painted frame like every other sample (the
+      // iPhone panel shows "seek: frame not ready (rs=4, not painted)"), so it could be detected on
+      // the previous frame. Same paint wait as the loop now; `?legacy=1` keeps the old wait (KNOWN_ISSUES 076).
+      let startPresented: number | null = null;
+      if (tagLegacy) await seekVideoTo(start); else startPresented = await seekTo(start);
       // Probe once: cold model init + first inference. Decides the engine for
       // the whole pass so MoveNet and MediaPipe coords never mix in one track.
       const probe = await mp.detectPosePrecise(v, params).catch(() => null);
       const useMediaPipe = !!probe;
+      poseDbg.event(`AI Track first sample: asked ${start.toFixed(3)} s · video at ${v.currentTime.toFixed(3)} s · readyState ${v.readyState}${isLegacySkeleton() ? ' · legacy wait (no paint wait)' : ''}`); // TEMP-DEBUG-POSE
       poseDbg.event(`AI Track: model ready in ${Math.round(performance.now() - tModel)} ms (${probe ? 'MediaPipe' : 'MoveNet fallback'}, ${params.model}, ${params.fps} fps)`); // TEMP-DEBUG-POSE
       // LOCKED PLAYER (lib/aiTrackLock.ts). No lock, or AI_TRACK_USE_LOCK off →
       // `lock` is null and everything below runs exactly as before.
@@ -1640,25 +1712,8 @@ function Home() {
       }
       if (!lock) {
         canvasRef.current?.startBakeCapture?.(!useMediaPipe);
-        if (probe) canvasRef.current?.addBakeSample?.(v.currentTime, probe);
+        if (probe) canvasRef.current?.addBakeSample?.(tagFor(startPresented, v.currentTime), probe);
       }
-
-      // Exact-frame seek: set time → await 'seeked' → await one
-      // requestVideoFrameCallback so the seeked frame is actually PAINTED before
-      // we detect (kills stale-frame sampling on the fast-motion frames that
-      // matter most). 300 ms safety net + rVFC fallback for older browsers.
-      const seekTo = (t: number) => new Promise<void>((resolve) => {
-        const vv = videoRef.current;
-        if (!vv) { resolve(); return; }
-        if (Math.abs(vv.currentTime - t) < 0.0005 && !vv.seeking) { resolve(); return; }
-        let done = false;
-        const fin = () => { if (!done) { done = true; vv.removeEventListener('seeked', onSeeked); resolve(); } };
-        const rvfc = (vv as unknown as { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
-        const onSeeked = () => { if (rvfc) rvfc.call(vv, () => fin()); else fin(); };
-        vv.addEventListener('seeked', onSeeked, { once: true });
-        vv.currentTime = t;
-        window.setTimeout(fin, 300);
-      });
 
       if (lock) {
         // Start AT the lock frame, find the locked player there (or stop), then
@@ -1675,7 +1730,7 @@ function Home() {
           mp.detectLockedPose(v, params, MAX_TRACK_POSES, pick).catch(() => ({ pose: null, candidates: 0, available: true }));
         canvasRef.current?.startBakeCapture?.(false);
         setProcessingStatus('AI Track: finding your locked player…');
-        await seekTo(lock.t);
+        const lockPresented = await seekTo(lock.t);
         const lockFrameT = v.currentTime;
         // Everyone else on the lock frame is a known "other" from the start.
         let seedOthers: NonNullable<ReturnType<typeof poseBox>>[] = [];
@@ -1693,7 +1748,7 @@ function Home() {
             : 'AI Track stopped: the multi-person tracking model could not be loaded, so your locked player cannot be followed. Try again.';
           return 0;
         }
-        if (inSection(lockFrameT, start, end)) canvasRef.current?.addBakeSample?.(lockFrameT, first.pose);
+        if (inSection(lockFrameT, start, end)) canvasRef.current?.addBakeSample?.(tagFor(lockPresented, lockFrameT), first.pose);
         canvasRef.current?.setAiTrackFollow?.({ box: seedBox, label });
         // Crop tracking for a SMALL locked player (lib/skeletonCrop.ts): try a crop around the
         // followed box first; the crop pose must still pass followStep (so it continues the
@@ -1707,7 +1762,7 @@ function Home() {
           let inGap = false;
           for (const t of times) {
             if (precisionAbortRef.current) return;
-            await seekTo(t);
+            const presented = await seekTo(t);
             const ft = v.currentTime;
             let next = st;
             let cropPose: Awaited<ReturnType<typeof mp.detectCropOnly>> = null;
@@ -1730,7 +1785,7 @@ function Home() {
               st = next;
               inGap = false;
               canvasRef.current?.setAiTrackFollow?.({ box: st.box, label });
-              if (inSection(ft, start, end)) canvasRef.current?.addBakeSample?.(ft, r.pose);
+              if (inSection(ft, start, end)) canvasRef.current?.addBakeSample?.(tagFor(presented, ft), r.pose);
             } else if (!inGap) {
               inGap = true;
               gaps++;
@@ -1751,6 +1806,7 @@ function Home() {
           canvasRef.current?.discardBakeCapture?.();
           return 0;
         }
+        logTiming();
         const kept = canvasRef.current?.finishBakeCapture?.(
           { start, end },
           { splitGapSec: Math.max(TRACK_GAP_SPLIT_SEC, 2.5 * step), locked: true },
@@ -1777,10 +1833,10 @@ function Home() {
       for (let k = 1; k <= total; k++) {
         if (precisionAbortRef.current) break;
         const t = Math.min(end, start + k * step);
-        await seekTo(t);
+        const presented = await seekTo(t);
         if (useMediaPipe) {
           const kps = await (cropTracker ? mp.detectPosePreciseTracked(v, params, cropTracker) : mp.detectPosePrecise(v, params)).catch(() => null);
-          if (kps) canvasRef.current?.addBakeSample?.(v.currentTime, kps);
+          if (kps) canvasRef.current?.addBakeSample?.(tagFor(presented, v.currentTime), kps);
         } else {
           // MoveNet fallback: the paused-frame 'seeked' detection (Canvas pose
           // scheduler) feeds the bake via the bridge hook — give it one beat.
@@ -1796,6 +1852,7 @@ function Home() {
         canvasRef.current?.discardBakeCapture?.();
         return 0;
       }
+      logTiming();
       const kept = canvasRef.current?.finishBakeCapture?.({ start, end }) ?? 0;
       if (cropTracker && process.env.NODE_ENV !== 'production') {
         console.log(`[PrecisionTrack] crop tracking: ${cropTracker.cropFrames} crop / ${cropTracker.fullFrames} full-frame / ${cropTracker.reacquires} re-acquires`);
@@ -1909,7 +1966,7 @@ function Home() {
     const v = videoRef.current;
     const sec = selectedSection(metricsSectionStart, metricsSectionEnd, v && isFinite(v.duration) ? v.duration : 0);
     firstFrameLog('analysis', `AI Track asked: ${scope === 'section' && sec ? `section ${sec.start.toFixed(3)}–${sec.end.toFixed(3)} s` : 'whole video'} (${quality}; timeline section ${metricsSectionStart?.toFixed(3) ?? '—'}–${metricsSectionEnd?.toFixed(3) ?? '—'})`);
-    const stop = v ? watchPassFrames(v, (line) => firstFrameLog('analysis', line)) : () => {};
+    const stop = v ? watchPassFrames(v, (line) => firstFrameLog('analysis', line), 10, undefined, 6) : () => {};
     void handlePrecisionTrack(scope, quality).finally(stop);
   }, [handlePrecisionTrack, metricsSectionStart, metricsSectionEnd]);
 
@@ -1927,16 +1984,8 @@ function Home() {
   useEffect(() => { setRulerCalibration(null); }, [videoSrc]);
 
   /**
-   * Record the replay to MP4 — SLOW-MASTER strategy: the section is always
-   * recorded with the video playing at ≤0.25× (the regime where pose detection
-   * has time to converge → maximum-quality skeleton on every frame), then the
-   * ffmpeg conversion retimes the master to the coach's chosen speed. Choosing
-   * 1× still gets the 0.25×-quality skeleton. Holds are recorded proportionally
-   * longer so they come out exactly `holdSec` after retiming.
-   *
-   * TRACK-BACKED UPGRADE: when a Precision AI Track covers the section (auto-run
-   * if missing), the skeleton is frame-exact at any speed, so the recording runs
-   * directly at the coach's chosen rate — the slow-master is fallback only.
+   * Record the replay to MP4. The browser records the section directly (MP4 where it can, otherwise WebM) at the coach's chosen speed;
+   * no conversion step. A Precision AI Track covers the section (auto-run if missing), so the skeleton is frame-exact at any speed.
    */
   const recordReplayToMp4 = useCallback(async (includedIds?: string[]) => {
     if (!snapshots.length || generateRecording) return;
@@ -1958,6 +2007,7 @@ function Home() {
     const secEnd = Math.max(secStart + 0.1, metricsSectionEnd ?? ((orderedNow[orderedNow.length - 1]?.timeSec ?? secStart) + 0.3));
     let trackBacked = !skeletonEnabled || (canvasRef.current?.isRangeBaked?.(secStart, secEnd) ?? false);
     if (!trackBacked && skeletonEnabled) {
+      recordStage('Generate: preparing the skeleton track');
       setProcessingStatus('Preparing perfect skeleton for the recording…');
       precisionAbortRef.current = false;
       setPrecisionTrackState('running');
@@ -1984,7 +2034,9 @@ function Home() {
       // silently records a single frozen frame).
       stream = canvasRef.current?.captureStream?.(30) ?? null;
       if (!stream) { setProcessingStatus('Recording not supported on this device'); return; }
-      const mimeCandidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+      // MP4 first: a browser that records H.264 MP4 itself (Safari, every iPhone browser, current Chrome/Edge) hands over a finished MP4, so
+      // nothing has to be converted afterwards. Others record WebM and the file is delivered as WebM.
+      const mimeCandidates = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
       const mime = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) ?? '';
       let recorder: MediaRecorder;
       try { recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
@@ -1999,35 +2051,25 @@ function Home() {
       // the baked track — frame-exact at any rate). The ≤0.25× slow-master +
       // retime survives only as the fallback when no track could be produced.
       const targetRate = generateReplayRate > 0 ? generateReplayRate : 0.25;
-      const masterRate = trackBacked ? targetRate : Math.min(0.25, targetRate);
-      const holdScale = targetRate / masterRate;        // hold longer → correct after retime
-      const retimeFactor = masterRate / targetRate;     // <1 speeds the master up
+      // No retime any more (it needed the FFmpeg conversion): the replay is always recorded at the coach's speed. Without a baked track the
+      // skeleton is drawn live at that speed (slightly less exact than the old slow-master pass, which only ran when no track existed).
+      const masterRate = targetRate;
+      const holdScale = 1;
+      const retimeFactor = 1;
 
       setProcessingStatus(trackBacked
         ? `Recording at ${targetRate}× with frame-exact skeleton…`
         : `Recording master at ${masterRate}× for best skeleton…`);
       recorder.start();
+      recordStage('Generate: recording the replay');
       await handleReplaySnapshots(recorder, { playRate: masterRate, holdScale });
       const webmBlob = await done;
-      setProcessingStatus(retimeFactor < 1 ? `Rendering at ${targetRate}× speed…` : 'Converting to MP4…');
-      let finalBlob = webmBlob;
-      const conv = await convertWebmBlobToMp4(webmBlob, { retimeFactor });
-      if (conv.ok) {
-        finalBlob = conv.blob;
-      } else {
-        // ALWAYS say so. This used to be reported only when `retimeFactor < 1`,
-        // but the track-backed path records at the coach's target rate, which
-        // makes retimeFactor exactly 1 — the common case. So the usual outcome of
-        // a failed conversion was a WebM handed over with no warning at all (and,
-        // before the download fix, named `.mp4`). A failed conversion is now
-        // always visible, and it also costs the retime when one was needed.
-        console.warn('[Generate] MP4 conversion failed:', conv.error);
-        const notice = retimeFactor < 1
-          ? `MP4 conversion failed — saved as WebM at the ${masterRate}× recording speed. (${conv.error})`
-          : `MP4 conversion failed — saved as WebM instead. It still plays in the browser, and the download keeps its real .webm name. (${conv.error})`;
-        // Both surfaces: the banner for the paths where it is visible (recording
-        // started from the snapshot strip, which is bottom-anchored), and the
-        // workspace notice for the path where the modal covers the banner.
+      recordStage('Generate: recorded');
+      const finalBlob = webmBlob;
+      const isMp4 = /mp4/i.test(finalBlob.type);
+      if (!isMp4) {
+        // This browser cannot record MP4: the WebM is the result. It plays in the browser and the download keeps its real .webm name.
+        const notice = 'This browser saved the video as WebM, not MP4. It plays in the browser; for an MP4, record on an iPhone or in current Chrome or Safari.';
         setProcessingStatus(notice);
         setGenerateConversionNotice(notice);
       }
@@ -2035,7 +2077,8 @@ function Home() {
       const url = URL.createObjectURL(finalBlob);
       setGenerateVideoUrl(url);
       setGenerateVideoBlob(finalBlob);
-      if (conv.ok) {
+      recordStage(`Generate: video ready (${Math.round(finalBlob.size / 1e6)} MB), showing the result`);
+      if (isMp4) {
         setProcessingStatus('Replay video ready — download below');
         setGenerateConversionNotice(null);
       }
@@ -2045,6 +2088,7 @@ function Home() {
       try { stream?.getTracks().forEach(t => t.stop()); } catch { /* noop */ }
       setExportForceVideoPaint(false);
       setGenerateRecording(false);
+      recordStage('Generate: finished, back on the analysis screen');
     }
   }, [snapshots, generateRecording, generateVideoUrl, handleReplaySnapshots, generateReplayRate, skeletonEnabled, metricsSectionStart, metricsSectionEnd, runPrecisionPass]);
 
@@ -3271,6 +3315,8 @@ function Home() {
   const [stroVideoSpeed, setStroVideoSpeed] = useState(1);
   // Exported-video ghost timing: build-up (appear) / fade-behind (vanish) / all-on.
   const [stroLayerMode, setStroLayerMode] = useState<'appear' | 'vanish' | 'all'>('appear');
+  // Exported video: the ghost layers sit BEHIND the live player (needs a still camera; falls back to in front when the camera moves).
+  const [stroLayersBehind, setStroLayersBehind] = useState(true);
   const [stroExcludedFrames, setStroExcludedFrames] = useState<Set<number>>(new Set());
 
   const clearStroVideoPreview = useCallback(() => {
@@ -3390,6 +3436,8 @@ function Home() {
       setProcessingStatus(`Mark every frame Ready with a visible mask before generating (${stroReadyCount}/${stroMotionDraft?.frames.length ?? 0} ready).`);
       return;
     }
+    // Generate renders a lot at once: hand the Object tool's model (~850 MB on a phone) back first. The editor reloads it if it is used again.
+    releaseEditorSamWorker();
     setStroVisibleCount(undefined);
     canvasRef.current?.setStroMotionVisibleCount?.(undefined);
     setStroMotionPreviewHash(null);
@@ -3626,31 +3674,11 @@ function Home() {
       void import('@/lib/racketCocoDetect').then((m) => m.preloadRacketDetector());
       return;
     }
-    // PHONE + racket pass ON: no COCO-SSD at all (D-FINE in a worker replaces it; its tfjs/WebGL model is ~+430 MB that is never returned).
-    // This sits AFTER the desktop branch above and BEFORE the sequenced warm-up, which is unchanged for every other phone setup.
-    if (racketWorkerEnabled() && autoRacketEnabled(stroObjectType)) return;
-    // PHONE ONLY (docs/PHONE_REFRESH_AFTER_AUTODETECT.md §7): the COCO-SSD warm-up compiles ~260
-    // WebGL programs on the main thread and holds a model Auto-detect does not use, so it starts
-    // AFTER the person-segmenter warm-up has had a head start and never while Auto-detect is
-    // running; "Preparing Motion Layer…" is on screen from the first frame. The racket tool and
-    // object tracking get the same detector, a few seconds later.
-    let cancelled = false;
-    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-    const clearPreparing = () => setProcessingStatus((cur) => (cur === PREPARING_MOTION_LAYER_TEXT ? null : cur));
-    setProcessingStatus((cur) => cur ?? PREPARING_MOTION_LAYER_TEXT);
-    recordStage('Motion Layer opened (warming models)');
-    void (async () => {
-      await sleep(1500);
-      while (!cancelled && stroAutoSelectBusyRef.current) await sleep(1000);
-      if (cancelled) return;
-      try {
-        recordStage('Motion Layer: loading the racket-tool detector');
-        const m = await import('@/lib/racketCocoDetect');
-        await m.preloadRacketDetector();
-      } catch { /* best-effort */ }
-      if (!cancelled) clearPreparing();
-    })();
-    return () => { cancelled = true; clearPreparing(); };
+    // PHONE: never warm COCO-SSD up when Motion Layer opens. Its tfjs/WebGL model is ~+430 MB that is never returned, and a real iPhone
+    // was killed by this warm-up (its restart notice named the racket-tool detector load as the last step) before Auto-detect even started.
+    // The racket pass uses D-FINE/SAM in terminable workers instead. The legacy detector still loads on first USE (its callers import
+    // it lazily), so nothing is removed, it just is not paid for up front.
+    return;
   }, [stroMotionActive, stroMotionHtml5Only, stroObjectType]);
 
   /** Clear the Metrics/Snapshot analysis state (snapshots, data column, skeleton). */
@@ -3675,7 +3703,11 @@ function Home() {
   const [screenshotStage, setScreenshotStage] = useState<'uploading' | 'saving'>('uploading');
   const screenshotSaveBusyRef = useRef(false);
   /** The outcome of the last save/create, shown INSIDE the picker (a toast alone can be missed). */
-  const [screenshotMessage, setScreenshotMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
+  // Optional one-line note typed in the save dialog (in-app reports only). Never blocks a save; kept while a
+  // failed save is retried, cleared when the dialog's capture goes away.
+  const [screenshotNote, setScreenshotNote] = useState('');
+  useEffect(() => { if (!screenshotDataUrl) setScreenshotNote(''); }, [screenshotDataUrl]);
+  const [screenshotMessage, setScreenshotMessage] = useState<{ kind: 'error' | 'info'; text: string; reconnect?: boolean } | null>(null);
 
   /** Capture the current frame into state and open the player picker */
   const handleScreenshotSave = useCallback(async () => {
@@ -3724,11 +3756,43 @@ function Home() {
     setScreenshotSavedTo(null);
   }, [screenshotDataUrl]);
 
+  /**
+   * "Reconnect Google Drive": a fresh Google sign-in with the Drive scope, opened in a NEW tab so
+   * this page (and the captured screenshot, which lives only in memory) is not reloaded.
+   * Come back to this tab and press the player again.
+   */
+  const handleReconnectGoogleDrive = useCallback(async () => {
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) {
+      setScreenshotMessage({ kind: 'error', text: 'Cannot reconnect here. Your screenshot is kept: use Download.' });
+      return;
+    }
+    // Open the tab inside the tap (phones block a tab opened after an await), then point it at Google.
+    const tab = window.open('', '_blank');
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback?redirect=${encodeURIComponent('/')}`,
+        skipBrowserRedirect: true,
+        scopes: GOOGLE_EXPORT_SCOPES,
+        queryParams: { access_type: 'offline', prompt: 'consent' },
+      },
+    });
+    if (error || !data?.url) {
+      tab?.close();
+      setScreenshotMessage({ kind: 'error', text: `Could not start the Google sign-in${error ? ` — ${error.message}` : ''}. Your screenshot is kept.` });
+      return;
+    }
+    if (tab) tab.location.href = data.url;
+    else window.location.href = data.url; // popup blocked: sign in here (the capture is lost on reload, as it was before)
+    setScreenshotMessage({ kind: 'info', text: 'Finish connecting Google in the other tab, then come back here and press the player again. Your screenshot is kept.' });
+  }, []);
+
   const handleScreenshotSaveToPlayer = useCallback(async (playerId: string, playerName: string) => {
     if (!screenshotDataUrl) return;
     if (!canUseFeature('saveToPlayer')) {
       setUpgradeFeature('saveToPlayer');
-      if (REPORTS_IN_APP) setScreenshotMessage({ kind: 'error', text: 'Saving to a player is part of the Pro plan — the image was not saved.' });
+      if (REPORTS_IN_APP) setScreenshotMessage({ kind: 'error', text: 'Saving to a player needs an active plan — the image was not saved.' });
       return;
     }
     // One save at a time: a second tap while the first is still running would
@@ -3759,12 +3823,13 @@ function Home() {
     screenshotSaveBusyRef.current = true;
     setScreenshotSaving(true);
     try {
-      // Bring-your-own-cloud: the screenshot lives in the coach's Google Drive.
-      // Supabase storage is the fallback — used whenever the Drive upload fails,
-      // and was the ONLY path while ENABLE_GOOGLE_EXPORTS was off pending Google's
-      // OAuth verification (approved 2026-07-28; the flag flipped true in 399b3b2
-      // on 2026-08-03). Screenshots saved before that date are Supabase-only and
-      // have no Drive folder — expected for their era, not a bug.
+      // Bring-your-own-cloud: the screenshot lives in the coach's Google Drive,
+      // on EVERY plan, and ONLY there: there is no Supabase fallback for new
+      // screenshots. If Drive is not connected or the upload fails, nothing is
+      // saved, `screenshotDataUrl` stays set (the capture is kept in memory) and
+      // the coach can reconnect and press the player again. Screenshots saved
+      // earlier into the public player-assets bucket are plain URLs in old
+      // entries and still render; nothing in that bucket is touched.
       //
       // The save itself lives in lib/reports/saveScreenshot.ts (tested against a
       // mocked Drive/Supabase). With REPORTS_IN_APP the entry is all that is
@@ -3780,34 +3845,16 @@ function Home() {
           folderLabel: `Analysis ${localDateTimeForFolder()}`,
           timestampLabel: localDateTimeForFolder(),
           fileName: `${playerName.replace(/[^\w]+/g, '-')}-${Date.now()}.png`,
+          ...(REPORTS_IN_APP ? { note: screenshotNote } : {}),
         },
         {
           fetchFn: (input, init) => fetch(input, init),
           onStage: setScreenshotStage,
-          // Fallback bucket is `player-assets`, NOT `analysis-screenshots`: the
-          // latter is created by no migration (only player-assets is, in
-          // 20260615140000_player_sessions.sql), so every upload there failed.
-          // player-assets is public=true, so getPublicUrl yields a permanent,
-          // anonymously-fetchable URL that cannot expire out from under a report
-          // the way a signed URL would. Its RLS requires the first path segment
-          // to be the caller's uid.
-          uploadFallback: async (dataUrl) => {
-            let uid = userId;
-            if (!uid) {
-              const sess = await supabase.auth.getSession();
-              uid = sess.data.session?.user?.id ?? (await supabase.auth.getUser()).data.user?.id;
-            }
-            if (!uid) return null;
-            const path = await uploadDataUrl('player-assets', `${uid}/screenshots/${Date.now()}.png`, dataUrl);
-            if (!path) return null;
-            const { data: pub } = supabase.storage.from('player-assets').getPublicUrl(path);
-            return pub?.publicUrl ?? null;
-          },
         },
       );
       setProcessingStatus(result.message);
       if (!result.ok) {
-        if (REPORTS_IN_APP) setScreenshotMessage({ kind: 'error', text: result.message });
+        if (REPORTS_IN_APP) setScreenshotMessage({ kind: 'error', text: result.message, reconnect: result.reconnect });
         return;
       }
       if (result.linkUrl) {
@@ -3827,7 +3874,7 @@ function Home() {
       screenshotSaveBusyRef.current = false;
       setScreenshotSaving(false);
     }
-  }, [screenshotDataUrl, handleScreenshotDownload, canUseFeature]);
+  }, [screenshotDataUrl, screenshotNote, handleScreenshotDownload, canUseFeature]);
 
   const handleScreenshotCreateAndSave = useCallback(async () => {
     if (!screenshotNewPlayerName?.trim() || !screenshotDataUrl) return;
@@ -3839,7 +3886,7 @@ function Home() {
       // Checked BEFORE creating, so a plan block does not leave a new empty player behind.
       if (!canUseFeature('saveToPlayer')) {
         setUpgradeFeature('saveToPlayer');
-        setScreenshotMessage({ kind: 'error', text: 'Saving to a player is part of the Pro plan — no player was created and the image was not saved.' });
+        setScreenshotMessage({ kind: 'error', text: 'Saving to a player needs an active plan — no player was created and the image was not saved.' });
         return;
       }
       setScreenshotSaving(true);
@@ -3909,16 +3956,14 @@ function Home() {
     return () => ro.disconnect();
   }, [updateSize]);
 
-  /** Drop FFmpeg WASM when leaving the page so memory does not linger after tab close. */
+  /** Stop the global pose worker when leaving the page so memory does not linger after tab close. */
   useEffect(() => {
     const onBeforeUnload = () => {
-      disposeFfmpegWasm();
       terminateGlobalPoseWorker();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
-      disposeFfmpegWasm();
       terminateGlobalPoseWorker();
     };
   }, []);
@@ -4117,12 +4162,36 @@ function Home() {
   // forced — no separate toolbar-scoped derivation needed here.
 
   const toolbarWidthPx = useMemo(() => {
-    if (compactToolbarRail) {
-      return toolbarLabelsExpanded ? TOOLBAR_COMPACT_EXPANDED_W : TOOLBAR_MOBILE_W;
-    }
+    // Phone: the rail keeps its 60 px place in the layout; expanded, the labelled
+    // toolbar OVERLAYS the video (see renderToolbarRail) instead of pushing it,
+    // which halved the video and cut the play controls off on a portrait phone.
+    if (compactToolbarRail) return TOOLBAR_MOBILE_W;
     if (toolbarCollapsed) return TOOLBAR_COLLAPSED_W;
     return TOOLBAR_EXPANDED_W;
   }, [compactToolbarRail, toolbarCollapsed, toolbarLabelsExpanded]);
+
+  // Phone, labels expanded: how far above the rail's bottom the overlay must stop so it
+  // does not cover the timeline and play controls (lib/timelineView.ts overlayBottomInset).
+  const [toolbarOverlayBottom, setToolbarOverlayBottom] = useState(0);
+  useEffect(() => {
+    if (!(compactToolbarRail && toolbarLabelsExpanded)) { setToolbarOverlayBottom(0); return; }
+    const measure = () => {
+      const aside = tempDebugAsideElRef.current;
+      const tl = document.querySelector('[data-tour-id="tour-timeline"]');
+      if (!aside) return;
+      const a = aside.getBoundingClientRect();
+      const t = tl ? tl.getBoundingClientRect() : null;
+      setToolbarOverlayBottom(overlayBottomInset(
+        { left: a.left, bottom: a.bottom },
+        TOOLBAR_COMPACT_EXPANDED_W,
+        t ? { left: t.left, right: t.right, top: t.top } : null,
+      ));
+    };
+    measure();
+    const id = requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    return () => { cancelAnimationFrame(id); window.removeEventListener('resize', measure); };
+  }, [compactToolbarRail, toolbarLabelsExpanded]);
 
   // ─── TEMP-DEBUG (mobile toolbar-expand) — remove after phone verification ───
   // Phone has no console, so surface live values on-screen (gated by ?debug=1).
@@ -4234,6 +4303,7 @@ function Home() {
     mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
   }, []);
+  const standaloneApp = useStandaloneDisplay();
   const precisionAvailable = isMobile && coarsePointer;
 
   // Never leave the mode latched on a device that can no longer drive it
@@ -4510,7 +4580,6 @@ function Home() {
     // await point will catch this and run the cleaner before exiting.
     embedCaptureCancelRef.current = true;
     embedShareInFlightRef.current = false;
-    disposeFfmpegWasm();
     setCaptureBusy(false);
     ytPlayerARef.current = null;
     ytPlayerBRef.current = null;
@@ -4666,7 +4735,16 @@ function Home() {
   // shown once, never blocks anything (lib/stroMotionDraft/phoneBudget.ts).
   useEffect(() => {
     if (!consumeAutoDetectKilled()) return;
-    const id = window.setTimeout(() => setProcessingStatus(AUTODETECT_KILLED_NOTICE), 1500);
+    // The phone's memory stopped the last run: from now on this phone works one size smaller (phoneShrink/tier.ts).
+    try {
+      const cur = parseTier(window.localStorage.getItem(SHRINK_TIER_KEY)) ?? DEFAULT_PHONE_TIER;
+      window.localStorage.setItem(SHRINK_TIER_KEY, String(lowerTier(cur)));
+    } catch { /* storage blocked */ }
+    // Racket detection (about +1 GB) is the usual reason the phone ends the page: switch it off so the next run is not doomed too.
+    let racketWasOn = false;
+    try { racketWasOn = window.localStorage.getItem('autoRacket') === '1'; } catch { /* storage blocked */ }
+    if (racketWasOn) { setAutoRacketPreference(false); setStroRacketDetect(false); }
+    const id = window.setTimeout(() => setProcessingStatus(killedNotice(racketWasOn)), 1500);
     return () => window.clearTimeout(id);
   }, []);
 
@@ -4681,7 +4759,11 @@ function Home() {
     let storage: Storage | null = null;
     try { storage = window.sessionStorage; } catch { /* blocked */ }
     const trail = installRestartBreadcrumb({ win: window, doc: document, storage, navType: currentNavType() });
-    if (trail.verdict) setRestartNotice(trail.verdict.text);
+    if (trail.verdict) {
+      setRestartNotice(trail.verdict.text);
+      // Killed while adding an Object-select result to the mask: from now on this phone frees the model after every add (the old, safer behaviour).
+      if (trail.verdict.reason === 'killed' && trail.verdict.text.includes(ADD_OBJECT_STAGE)) stopKeepingSamAfterAdd();
+    }
     return trail.dispose;
   }, []);
 
@@ -4704,7 +4786,7 @@ function Home() {
     v.addEventListener('error', paint, { once: true });
   }, []);
 
-  const loadVideoFileIntoSlot = useCallback((
+  const loadVideoFileIntoSlotNow = useCallback((
     file: File,
     target: 'A' | 'B',
   ) => {
@@ -4743,6 +4825,54 @@ function Home() {
     resetToolAfterVideoLoad,
     revokeBlobUrl,
   ]);
+
+  // PHONE ONLY (lib/phoneShrink): a video bigger than this phone's tier is shrunk to that size
+  // (1080p, or 720p / 540p on a phone that was stopped by its memory) before it opens. Off a phone
+  // the file opens exactly as before, synchronously.
+  const [shrinkState, setShrinkState] = useState<{ pct: number; label: string } | null>(null);
+  // The file as the coach picked it, when the working copy is a smaller one (see loadVideoFileIntoSlot).
+  const exportOriginalRef = useRef<{ forUrl: string; file: File; w: number; h: number } | null>(null);
+  const [exportOriginal, setExportOriginal] = useState<{ url: string; w: number; h: number } | null>(null);
+  useEffect(() => {
+    const o = exportOriginalRef.current;
+    if (!metricsExportOpen || !o || o.forUrl !== videoSrc || !(o.w > 0) || !(o.h > 0)) { setExportOriginal(null); return; }
+    const url = URL.createObjectURL(o.file);
+    setExportOriginal({ url, w: o.w, h: o.h });
+    return () => { URL.revokeObjectURL(url); setExportOriginal(null); };
+  }, [metricsExportOpen, videoSrc]);
+  const shrinkHandleRef = useRef<ShrinkHandle>({ cancel: () => {} });
+  const loadVideoFileIntoSlot = useCallback((file: File, target: 'A' | 'B') => {
+    const forced = parseTier(new URLSearchParams(window.location.search).get('shrink'));
+    const isPhone = isPhoneBudgetActive();
+    if (!isPhone && !forced) { loadVideoFileIntoSlotNow(file, target); return; }
+    void (async () => {
+      let toLoad = file;
+      let originalSize: { w: number; h: number } | null = null;
+      try {
+        let stored: ReturnType<typeof parseTier> = null;
+        try {
+          if (forced && isPhone) window.localStorage.setItem(SHRINK_TIER_KEY, String(forced));
+          stored = parseTier(window.localStorage.getItem(SHRINK_TIER_KEY));
+        } catch { /* storage blocked */ }
+        const info = await probeVideo(file);
+        if (info) originalSize = { w: info.w, h: info.h };
+        const t = info ? shrinkTarget({ isPhone, stored, forced, nativeW: info.w, nativeH: info.h, durationSec: info.sec }) : null;
+        if (t) {
+          const label = tierLabel(t.tier);
+          setShrinkState({ pct: 0, label });
+          shrinkHandleRef.current = { cancel: () => {} };
+          const small = await shrinkVideoFile(file, t, (f) => setShrinkState({ pct: Math.round(f * 100), label }), shrinkHandleRef.current);
+          if (small) toLoad = small;
+        }
+      } catch { /* open the original */ } finally {
+        setShrinkState(null);
+      }
+      loadVideoFileIntoSlotNow(toLoad, target);
+      // The picked file is read from disk, so holding it costs almost no memory: Generate renders
+      // 1080p from it when the working copy is smaller (a phone opens at 720p).
+      if (target === 'A') exportOriginalRef.current = toLoad !== file && lastBlobUrlARef.current ? { forUrl: lastBlobUrlARef.current, file, w: originalSize?.w ?? 0, h: originalSize?.h ?? 0 } : null;
+    })();
+  }, [loadVideoFileIntoSlotNow]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -4790,6 +4920,7 @@ function Home() {
       tapTarget: () => video.parentElement,
       debug: vdebug,
       onFrame: () => { requestCanvasPaintAfterVideoLoad('A'); void canvasRef.current?.waitForRender?.(); },
+      onTapNeeded: setFirstFrameTapNeededA,
     }) : null;
 
     return () => {
@@ -4936,7 +5067,9 @@ function Home() {
     setDemoProgress(0);
     setDemoLoading(true);
     try {
-      const res = await fetch('/Demodjokovic.mp4');
+      // Phones get a ready-made 720p copy (their working size): the 1080p one would be re-encoded to 720p on every tap, which is the wait.
+      // Measured with the phone limits on: a 1080p working copy peaks 33% higher in page memory than 720p.
+      const res = await fetch(isPhoneBudgetActive() ? '/Demodjokovic-720p.mp4' : '/Demodjokovic.mp4');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
       /*
@@ -5356,17 +5489,17 @@ function Home() {
 
   const startWebcam = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: RECORDING_AUDIO_CONSTRAINTS,
-      });
+      // iOS: video only. The page opening the mic takes it from the iPhone's own Screen Recording
+      // (silent voice, "asset writer failing to save").
+      const ios = iosDeviceNow();
+      const stream = await navigator.mediaDevices.getUserMedia(cameraConstraints(ios, RECORDING_AUDIO_CONSTRAINTS));
       webcamStreamRef.current = stream;
       if (webcamVideoRef.current) {
         webcamVideoRef.current.srcObject = stream;
         await webcamVideoRef.current.play().catch(() => {});
       }
       setWebcamActive(true);
-      setMicActive(true);
+      setMicActive(stream.getAudioTracks().length > 0);
       setMicMuted(false);
       stream.getAudioTracks().forEach((t) => {
         t.enabled = true;
@@ -5404,6 +5537,10 @@ function Home() {
   }, [webcamActive, startWebcam, stopWebcam]);
 
   const startMic = useCallback(async () => {
+    if (iosDeviceNow()) {
+      setProcessingStatus("On iPhone the page does not open the microphone: use the iPhone Screen Recording's mic (long-press the record button in Control Center).");
+      return;
+    }
     try {
       // Recording constraints, not the browser's call-tuned defaults — this is the
       // track startRecording prefers above every other source.
@@ -5955,7 +6092,6 @@ function Home() {
     setCaptureDownloadStatus('idle');
     setShowCaptureSaveToast(false);
     setCaptureBusy(false);
-    disposeFfmpegWasm();
     // Detect YouTube playlist-only URLs (no video ID) and surface a clear error.
     try {
       const parsedUrl = new URL(raw.includes('://') ? raw : `https://${raw}`);
@@ -6420,28 +6556,15 @@ function Home() {
 
         try {
           sessionCaptureBlobRef.current = result.blob;
-          sessionMp4BlobRef.current = null;
-          setCaptureDownloadStatus('preparing');
-          const conversionGen = ++captureMp4ConversionGenRef.current;
-          const capturedBlob = result.blob;
-          void (async () => {
-            try {
-              const conv = await convertWebmBlobToMp4(capturedBlob);
-              if (conversionGen !== captureMp4ConversionGenRef.current) return;
-              if (conv.ok) {
-                sessionMp4BlobRef.current = conv.blob;
-                setCaptureDownloadStatus('ready_mp4');
-              } else {
-                sessionMp4BlobRef.current = null;
-                setCaptureDownloadStatus('ready_webm');
-              }
-            } catch (convErr) {
-              console.warn('[AngleMotion capture] MP4 conversion failed:', convErr);
-              if (conversionGen !== captureMp4ConversionGenRef.current) return;
-              sessionMp4BlobRef.current = null;
-              setCaptureDownloadStatus('ready_webm');
-            }
-          })();
+          // No conversion any more: a browser that recorded MP4 (Safari, iPhone browsers, current Chrome) offers that file; otherwise the WebM.
+          if (/mp4/i.test(result.blob.type)) {
+            sessionMp4BlobRef.current = result.blob;
+            setCaptureDownloadStatus('ready_mp4');
+          } else {
+            sessionMp4BlobRef.current = null;
+            setCaptureDownloadStatus('ready_webm');
+          }
+          captureMp4ConversionGenRef.current += 1;
 
           if (panel === 'A') ytPlayerARef.current = null;
           else ytPlayerBRef.current = null;
@@ -6892,15 +7015,13 @@ function Home() {
     // Snapshot phase markers (green balls) — shown whenever snapshots exist and
     // we are not in StroMotion mode. Migrated off the removed frame workflow so
     // the Snapshot architecture owns the timeline markers directly.
-    if (!stroMotionActive && stroMotionHtml5Only && (biomechPhaseMarkers || skeletonEnabled)) {
+    if (metricsSectionShown({ stroMotionActive, html5: stroMotionHtml5Only, snapshots: !!biomechPhaseMarkers, skeleton: skeletonEnabled, metricsOpened: metricsSectionOpened })) {
       return {
         // Draggable start/end handles delimiting the section the Metrics replay/
         // recording travels over — and, when the skeleton is on, the range the
         // Precision AI Track pass covers. Each handle moves independently and
         // the timeline does not re-zoom.
-        trimRange: (metricsSectionStart != null && metricsSectionEnd != null)
-          ? { start: metricsSectionStart, end: metricsSectionEnd } as { start: number; end: number }
-          : null,
+        trimRange: displayedSection(metricsSectionStart, metricsSectionEnd, metricsSectionOpened ? stroVideoDuration : 0),
         onTrimChange: (start: number, end: number) => { setMetricsSectionStart(start); setMetricsSectionEnd(end); setMetricsTrimUserAdjusted(true); },
         trimAccent: '#34C759',
         onCurrentTime: undefined as undefined,
@@ -6920,7 +7041,9 @@ function Home() {
     }
     if (stroMotionActive && stroMotionHtml5Only) {
       return {
-        trimRange: stroMotionDraft?.frames.length ? { start: stroStartFrame, end: stroEndFrame } as { start: number; end: number } : null,
+        // Shown as soon as Motion Layer opens (the section is the whole clip from the first
+        // metadata read), not only once the draft's frames exist.
+        trimRange: motionSectionShown(stroStartFrame, stroEndFrame) ? { start: stroStartFrame, end: stroEndFrame } as { start: number; end: number } : null,
         // Coach can drag the section start/end handles on the timeline.
         onTrimChange: (start: number, end: number) => { setStroStartFrame(start); setStroEndFrame(end); },
         trimAccent: '#FF9500',
@@ -6940,18 +7063,18 @@ function Home() {
         onSampleMarkerChange: (id: string, time: number) => {
           const idx = Number(id.replace('stro-stop-', ''));
           if (!Number.isFinite(idx)) return;
-          setStroSampleTimesOverride((prev) => {
-            const base = prev ?? [...stroEffectiveSampleTimes];
-            const next = [...base];
-            if (idx >= 0 && idx < next.length) next[idx] = time;
-            return enforceMonotonicSampleTimes(next, stroStartFrame, stroEndFrame);
-          });
-          updateStroFrameTime(idx, time);
+          // Only this stop moves; it can pass the others (Generate orders the frames by time).
+          const base = stroSampleTimesOverride ?? [...stroEffectiveSampleTimes];
+          const moved = moveSampleTime(base, idx, time, stroStartFrame, stroEndFrame);
+          const at = moved[idx] ?? time;
+          setStroSampleTimesOverride(moved);
+          updateStroFrameTime(idx, at);
           setStroActiveFrameIndex(idx);
-          setStroVideoTime(time);
-          void seekStroVideo(time);
+          setStroVideoTime(at);
+          void seekStroVideo(at);
         },
         sampleMarkerBounds: { start: stroStartFrame, end: stroEndFrame },
+        selectedSampleMarkerId: `stro-stop-${stroActiveFrameIndex}`,
         defaultZoomToTrim: true,
       };
     }
@@ -6981,12 +7104,16 @@ function Home() {
     stroStartFrame,
     stroEndFrame,
     stroEffectiveSampleTimes,
+    stroSampleTimesOverride,
+    stroActiveFrameIndex,
     seekStroVideo,
     updateStroFrameTime,
     setStroActiveFrameIndex,
     metricsSectionStart,
     metricsSectionEnd,
     skeletonEnabled,
+    metricsSectionOpened,
+    stroVideoDuration,
   ]);
 
   const renderTimelineDock = () => (
@@ -7045,6 +7172,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                 onSampleMarkerSelect={analysisTimelineExtras.onSampleMarkerSelect}
                 onSampleMarkerChange={analysisTimelineExtras.onSampleMarkerChange}
                 sampleMarkerBounds={analysisTimelineExtras.sampleMarkerBounds}
+            selectedSampleMarkerId={'selectedSampleMarkerId' in analysisTimelineExtras ? analysisTimelineExtras.selectedSampleMarkerId : null}
                 defaultZoomToTrim={analysisTimelineExtras.defaultZoomToTrim}
               />
             )
@@ -7082,6 +7210,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
             onSampleMarkerSelect={analysisTimelineExtras.onSampleMarkerSelect}
             onSampleMarkerChange={analysisTimelineExtras.onSampleMarkerChange}
             sampleMarkerBounds={analysisTimelineExtras.sampleMarkerBounds}
+            selectedSampleMarkerId={'selectedSampleMarkerId' in analysisTimelineExtras ? analysisTimelineExtras.selectedSampleMarkerId : null}
             defaultZoomToTrim={analysisTimelineExtras.defaultZoomToTrim}
           />
         )
@@ -7154,6 +7283,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     onSkeletonShowLeftLegChange:     setSkeletonShowLeftLeg,
     stroMotionPanel: stroMotionPanelEl,
     authContent: <AuthButton iconOnly={compactToolbarRail} />,
+    // Back to the toolbar's home screen: Metrics was left, its green handles hide again
+    // (they still show when snapshots exist or the skeleton is on, as before).
+    onNavigateBack: (screen) => { if (screen === 'home') setMetricsSectionOpened(false); },
     onNavigate: (screen) => {
       if (screen === 'stromotion') {
         setStroMotionActive(true);
@@ -7177,6 +7309,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         // runs by itself.
       } else if (screen === 'aimetrics') {
         setStroMotionActive(false);
+        setMetricsSectionOpened(true);
       } else if (screen === 'skeleton') {
         // SPEC: pressing "Skeleton" only OPENS this toolbar (plus first-time
         // activation). It must never reset, relock, or hide a running
@@ -7630,6 +7763,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
 
   const renderToolbarRail = () => {
     if (!showToolbarRail) return null;
+    const phoneExpanded = compactToolbarRail && toolbarLabelsExpanded;
     const paletteProps = {
       ...toolPaletteBaseProps,
       mobileChrome: isMobile && showMobileToolStrip,
@@ -7660,6 +7794,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         }}
       >
         <div
+          data-testid={phoneExpanded ? 'toolbar-expanded-overlay' : undefined}
           style={{
             flex: 1,
             minHeight: 0,
@@ -7671,9 +7806,12 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
               ? {
                   position: 'absolute' as const,
                   top: 0,
-                  bottom: 0,
+                  // Ends above the timeline / play controls under it (measured; 0 when nothing is under the rail).
+                  bottom: toolbarOverlayBottom,
                   left: 0,
-                  width: toolbarWidthPx,
+                  // Expanded labels open at their own width: toolbarWidthPx is the 60 px rail on a phone, which is
+                  // what made the expanded toolbar a 60 px strip with its labels cut off (since #119).
+                  width: railOverlayWidth(toolbarLabelsExpanded, toolbarWidthPx, TOOLBAR_COMPACT_EXPANDED_W),
                   boxSizing: 'border-box' as const,
                   background: '#FFFFFF',
                   borderRight: '1px solid #D1D1D6',
@@ -7698,6 +7836,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         height: '100dvh',
         minHeight: 0,
         overflow: 'hidden',
+        // Installed app only: keep the toolbar and the right-hand controls clear of the camera island
+        // in landscape (browser tabs already do this themselves; see lib/standaloneDisplay.ts).
+        ...(standaloneApp ? { paddingLeft: 'env(safe-area-inset-left, 0px)', paddingRight: 'env(safe-area-inset-right, 0px)', boxSizing: 'border-box' as const } : null),
         background: '#FFFFFF',
         color: '#1D1D1F',
         userSelect: 'none',
@@ -7708,10 +7849,13 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
       {restartNotice && (
         <div
           role="status"
+          // Tap anywhere on the notice to dismiss it. It sits BELOW the status bar / camera island (safe area): at top: 8 the
+          // close button was under the status bar on an iPhone Home Screen app, where taps do not reach the page.
+          onClick={() => setRestartNotice(null)}
           style={{
-            position: 'fixed', top: 8, left: 8, right: 8, zIndex: 100000,
+            position: 'fixed', top: 'calc(env(safe-area-inset-top, 0px) + 8px)', left: 8, right: 8, zIndex: 100000,
             display: 'flex', alignItems: 'center', gap: 8,
-            padding: '8px 12px', borderRadius: 10,
+            padding: '8px 4px 8px 12px', borderRadius: 10, cursor: 'pointer',
             background: 'rgba(255,255,255,0.97)', color: '#1D1D1F',
             border: '1px solid #D1D1D6', boxShadow: '0 2px 10px rgba(0,0,0,0.2)',
             fontSize: 13, lineHeight: 1.35,
@@ -7721,8 +7865,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           <button
             type="button"
             aria-label="Dismiss"
-            onClick={() => setRestartNotice(null)}
-            style={{ border: 'none', background: 'transparent', fontSize: 18, lineHeight: 1, padding: '2px 6px', cursor: 'pointer', color: '#1D1D1F' }}
+            onClick={(e) => { e.stopPropagation(); setRestartNotice(null); }}
+            style={{ border: 'none', background: 'transparent', fontSize: 24, lineHeight: 1, width: 44, height: 44, flexShrink: 0, cursor: 'pointer', color: '#1D1D1F' }}
           >
             ×
           </button>
@@ -8065,6 +8209,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   stroMotionVideoOrder={stroVideoOrder}
                   stroMotionGhostOpacity={stroGhostOpacity}
                   stroMotionLayerMode={stroLayerMode}
+                  stroMotionLayersBehind={stroLayersBehind}
                   stroMotionEndPlate={stroEndPlate}
                   stroMotionSubjectBox={null}
                   stroMotionFrameStops={stroMotionFrameStopsForCanvas}
@@ -8090,7 +8235,11 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   webcamPipBottomInsetPx={toolbarBottomReservePx}
                   showTourHelpInZoomCluster={toursEnabled}
                   poseFrameSkip={hasVideoBContent ? 1 : 0}
+                  compareMode={hasVideoBContent}
+                  watermarkMode={hasVideoBContent ? 'small' : 'full'}
                   panModeEnabled={panModeEnabled}
+                  handPanActive={handPanActive}
+                  onHandPanToggle={toggleHandPan}
                   onPanModeToggle={() => setPanModeEnabled((p) => !p)}
                   onObjMultiplierRegionSelected={() => setObjMultiplierHasRegion(true)}
                   videoSourceKey={videoSrc}
@@ -8604,6 +8753,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                     </div>
                   </div>
                 ) : null}
+                {tapHintVisible({ waitingForTap: firstFrameTapNeededA, hasVideo: !!videoSrc, loadError: !!videoLoadErrorA, tapToPlay: showTapToPlay }) ? (
+                  <FirstFrameTapHint insetLeft={panelToolbarInset} />
+                ) : null}
                 {showTapToPlay && videoSrc && !videoLoadErrorA ? (
                   <div
                     role="button"
@@ -8871,7 +9023,11 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                       webcamPipMobileChrome={isMobile}
                       webcamPipBottomInsetPx={toolbarBottomReservePx}
                       poseFrameSkip={1}
+                      compareMode
+                      watermarkMode="off"
                       panModeEnabled={panModeEnabled}
+                  handPanActive={handPanActive}
+                  onHandPanToggle={toggleHandPan}
                       onPanModeToggle={() => setPanModeEnabled((p) => !p)}
                       videoSourceKey={videoSrcB}
                     />
@@ -9541,6 +9697,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
       <StroMotionPreviewModal
         open={stroPreviewModalOpen}
         onClose={() => {
+          recordStage('Motion Layer preview closed (Done)');
           setStroPreviewModalOpen(false);
           setStroPreviewError(null);
         }}
@@ -9588,10 +9745,16 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           setStroLayerMode(m);
           clearStroVideoPreview();
         }}
+        layersBehind={stroLayersBehind}
+        onLayersBehindChange={(on) => {
+          setStroLayersBehind(on);
+          clearStroVideoPreview();
+        }}
         videoBlob={stroPreviewVideoBlobRef.current}
         settingsLines={[
           `Frames: ${stroMotionDraft?.frames.length ?? 0}${stroExcludedFrames.size > 0 ? ` (${(stroMotionDraft?.frames.length ?? 0) - stroExcludedFrames.size} included in still image)` : ''}`,
           `Direction: ${stroVideoOrder}`,
+          `Layers: ${stroLayersBehind ? 'behind the player' : 'in front of the player'}`,
           `Ghost layers: ${stroLayerMode === 'appear' ? 'Build up' : stroLayerMode === 'vanish' ? 'Fade behind' : 'All on'}`,
           `Ghost transparency: ${stroGhostOpacity !== undefined ? `${Math.round(stroGhostOpacity * 100)}%` : 'Auto'}`,
           `Video speed: ${stroVideoSpeed}×`,
@@ -9631,11 +9794,39 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
               >×</button>
             </div>
             <img src={screenshotDataUrl} alt="Screenshot preview" style={{ width: '100%', borderRadius: 10, objectFit: 'cover', maxHeight: 180 }} />
+            {REPORTS_IN_APP && (
+              <input
+                type="text"
+                data-screenshot-note
+                value={screenshotNote}
+                onChange={(e) => setScreenshotNote(e.target.value)}
+                maxLength={200}
+                placeholder="Add a note (optional)"
+                aria-label="Note for this screenshot (optional)"
+                style={{ minHeight: 44, borderRadius: 10, border: '1px solid rgba(0,0,0,0.15)', padding: '0 12px', fontSize: 16, width: '100%', boxSizing: 'border-box' }}
+              />
+            )}
             {REPORTS_IN_APP && screenshotMessage?.kind === 'error' && !screenshotSaving && (
               <div role="alert" style={{
                 padding: '12px 14px', borderRadius: 10, background: 'rgba(255,59,48,0.08)',
                 border: '1px solid rgba(255,59,48,0.4)', color: '#B91C1C', fontSize: 13, fontWeight: 600, lineHeight: 1.4,
+                display: 'flex', flexDirection: 'column', gap: 10,
               }}>
+                <span>{screenshotMessage.text}</span>
+                {screenshotMessage.reconnect && (
+                  <button
+                    type="button"
+                    data-reconnect-drive
+                    onClick={() => { void handleReconnectGoogleDrive(); }}
+                    style={{ minHeight: 44, borderRadius: 10, border: 'none', background: '#007AFF', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
+                  >
+                    Reconnect Google Drive
+                  </button>
+                )}
+              </div>
+            )}
+            {REPORTS_IN_APP && screenshotMessage?.kind === 'info' && !screenshotSaving && (
+              <div role="status" style={{ padding: '12px 14px', borderRadius: 10, background: 'rgba(0,122,255,0.08)', border: '1px solid rgba(0,122,255,0.3)', color: '#1D1D1F', fontSize: 13, fontWeight: 600, lineHeight: 1.4 }}>
                 {screenshotMessage.text}
               </div>
             )}
@@ -10056,6 +10247,38 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           (RecordingProvider + FloatingRecordingIndicator in app/layout.tsx) —
           they survive navigation to any page, so nothing to mount here. */}
 
+      {shrinkState && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            top: 'calc(env(safe-area-inset-top, 0px) + 12px)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 250,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            padding: '10px 14px',
+            borderRadius: 12,
+            background: 'rgba(20,20,22,0.92)',
+            color: '#fff',
+            fontSize: 13,
+            maxWidth: 'calc(100vw - 24px)',
+          }}
+        >
+          <span>Loading…</span>
+          <button
+            type="button"
+            onClick={() => shrinkHandleRef.current.cancel()}
+            style={{ border: '1px solid rgba(255,255,255,0.4)', background: 'transparent', color: '#fff', borderRadius: 8, padding: '4px 10px', fontSize: 12, cursor: 'pointer' }}
+          >
+            Skip
+          </button>
+        </div>
+      )}
+
       {(processingStatus || stroMotionProcessing || angleDiffState) && (
         <div
           data-testid="status-toast"
@@ -10213,7 +10436,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           <GenerateWorkspace
             open={generateWorkspaceOpen}
             hidden={replayActive || generateRecording}
-            onClose={() => setGenerateWorkspaceOpen(false)}
+            onClose={() => { recordStage('Generate result closed (Done)'); setGenerateWorkspaceOpen(false); }}
             snapshots={orderedSnapshots}
             videoUrl={generateVideoUrl}
             videoBlob={generateVideoBlob}
@@ -10237,6 +10460,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
       {metricsExportOpen && (
         <MetricsExportPanel
           videoSrc={html5FileUpload ? videoSrc : null}
+          original={exportOriginal}
           exportBlockedReason={youtubeVideoIdA || genericEmbedSrcA
             ? 'This is a YouTube or embedded video, so it can’t be exported here. Upload the video file to export it.'
             : null}
@@ -10265,9 +10489,21 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                 const skeleton = (active ? canvasRef.current?.getSkeletonKeypoints?.() : null) ?? s.skeleton ?? null;
                 // On-canvas strokes follow resizes, so the active one is in today's box.
                 const box = (active ? strokesBoxOf(canvasRef.current) : null) ?? s.drawingsBox ?? null;
-                return { id: s.id, timeSec: s.timeSec, strokes, box, skeleton };
+                // Its own data column (the active one: as on screen now, edits included), for its hold.
+                const column = active
+                  ? measurementColumnRef.current.filter(m => m.type !== 'skeleton-angle')
+                  : s.column;
+                return { id: s.id, timeSec: s.timeSec, strokes, box, skeleton, column, label: s.label };
               });
           }}
+          // The coach's own LIVE column rows (no skeleton angles: the export computes those per
+          // frame). In SNAPSHOT mode the column on screen is the snapshot's, so none.
+          getLiveColumnForExport={() => ({
+            rows: analysisModeRef.current.kind === 'live'
+              ? measurementColumnRef.current.filter(m => m.type !== 'skeleton-angle')
+              : [],
+            title: 'Data Column',
+          })}
           onSnapshotReport={() => {
             if (snapshots.length > 0) setMetricsExportOpen(false);
             void handleGenerateSnapshots();

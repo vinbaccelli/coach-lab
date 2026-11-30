@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import type { ToolType, DrawingOptions } from '@/lib/drawingTools';
-import { calcAngleDeg, arrowBearingDeg, arrowHeadGeometry, arrowHeadLength, swingPathVisibleAt, type ArrowHeadGeometry } from '@/lib/drawingTools';
+import { calcAngleDeg, arrowBearingDeg, clampColumnPos, dataColumnHit, arrowHeadGeometry, arrowHeadLength, ARROW_HEAD, swingPathVisibleAt, type ArrowHeadGeometry } from '@/lib/drawingTools';
 import { drawVideoWatermark } from '@/lib/videoWatermark';
 import { computeSkeletonAngles, formatAngleValue } from '@/lib/skeletonAngles';
 import { emitTourSignal, reportTourState } from '@/lib/tourSignals';
@@ -28,6 +28,8 @@ import { WebcamSegmenter } from '@/lib/webcamSegmentation';
 import type { WebcamPipPresentation } from '@/lib/webcamPipPresentation';
 import { PoseWorkerBridge, terminateGlobalPoseWorker, type PoseResultMeta } from '@/lib/poseWorkerBridge';
 import { poseDbg } from '@/lib/tempDebugPose'; // TEMP-DEBUG-POSE
+import { counterZoomScale } from '@/lib/precisionCursorScale';
+import { constantSizeContext, getMarkScale, setMarkScale } from '@/lib/markScale';
 import { PRECISION_HOLD_MS as _PRECISION_HOLD_MS, PRECISION_HOLD_SLOP_PX as _PRECISION_HOLD_SLOP_PX, PRECISION_HOLD_MAX_TRAVEL_PX as _PRECISION_HOLD_MAX_TRAVEL_PX, DoubleTapDetector as _DoubleTapDetector } from '@/lib/precisionHold';
 import { getPoseDetector } from '@/lib/poseDetection';
 import { refineBakedTrack, isLegacySkeleton } from '@/lib/skeletonRefine';
@@ -36,9 +38,13 @@ import { AheadBuffer, LookAheadVideo, leadSeconds, lookAheadDisabled, sampleHidd
 import { modeLabel, lookAheadDecodeOnly, lookAheadLeadOverride, liveEngineSwitch } from '@/lib/skeletonSwitches';
 import { poseBox, splitAtGaps, type LockTarget } from '@/lib/aiTrackLock';
 import { eraseUnderRing } from '@/lib/eraser';
-import { overlayTransform, type VideoBox } from '@/lib/exportOverlay';
-import { HelpCircle } from 'lucide-react';
+import { liveColumnRows, overlayTransform, type ColumnRow, type VideoBox } from '@/lib/exportOverlay';
+import { HelpCircle, Hand } from 'lucide-react';
 import { renderStroMotionComposite, exportStroMotionVideo, pickStroVideoMime, canvasSupportsVideoExport, temporalGhostOpacity, hashCanvasContent, recordExportParity, setStroMotionPreviewHash, type StroMotionResult, type StroMotionSubjectBox } from '@/lib/stroMotion';
+import { recordStage } from '@/lib/restartBreadcrumb';
+import { buildMedianBackgroundPlate } from '@/lib/stroMotionDraft/backgroundPlate';
+import { createLiveOcclusion, type LiveOcclusionBuilder } from '@/lib/stroMotionDraft/liveOcclusionCanvas';
+import { createFixedFpsEncoder, exportSize } from '@/lib/stroMotionDraft/fixedFpsEncoder';
 import { renderStroMotionDraftComposite, captureVideoFrameAtTime, type StroMotionDraft } from '@/lib/stroMotionDraft';
 import { isPhoneBudgetActive } from '@/lib/stroMotionDraft/phoneBudget';
 import { PhoneFirstComposite } from '@/lib/stroMotionDraft/phoneFinalize';
@@ -227,7 +233,7 @@ interface StrokeTriangle {
 }
 interface StrokeSwing   {
   tool: 'swingPath' | 'manualSwing';
-  pts: Pt[]; color: string; lw: number; dashed?: boolean; arrowAtEnd?: boolean; spinning?: boolean;
+  pts: Pt[]; color: string; lw: number; opacity?: number; dashed?: boolean; arrowAtEnd?: boolean; spinning?: boolean;
   /** Video time (s) of each click, parallel to `pts`: the path is drawn only between the first and the last (lib/drawingTools.ts swingPathVisibleAt). Absent on paths drawn before times were stored, and on sources with no video clock: always drawn, as before. */
   times?: number[];
 }
@@ -270,6 +276,8 @@ export interface ExportOverlayFrozen {
   drawingCount: number;
   readonly strokes: readonly unknown[];
   readonly angles: readonly unknown[];
+  /** The data column's place and size on screen at capture (fractions of the canvas, scale, canvas logical size). */
+  readonly column?: { x: number; y: number; scale: number; canvasW: number; canvasH: number };
 }
 
 export interface CanvasHandle {
@@ -378,7 +386,16 @@ export interface CanvasHandle {
         strokes: readonly unknown[];
         box: VideoBox | null;
         skeleton: ReadonlyArray<{ x: number; y: number; score: number; name: string }> | null;
+        /** Data column on: this snapshot's own rows and title (lib/exportOverlay.ts holdColumnRows). */
+        column?: readonly ColumnRow[];
+        columnTitle?: string;
       } | null;
+      /**
+       * Data column, OFF unless given (the export is then exactly as before). Normal frames:
+       * `ownRows` + the joint angles of the baked pose at that time (liveColumnRows), "—" where
+       * there is none. Drawn where the coach placed it on screen, kept inside the video.
+       */
+      dataColumn?: { ownRows: readonly ColumnRow[]; title: string } | null;
     },
   ) => ExportOverlayFrozen;
   /** Begin rubber-band region selection for StroMotion; callback receives region in video-normalized 0..1 coords, or null if cancelled/too small */
@@ -549,6 +566,8 @@ export interface CanvasProps {
   stroMotionGhostOpacity?: number;
   /** Exported-video ghost timing: build-up / fade-behind / all-on. */
   stroMotionLayerMode?: 'appear' | 'vanish' | 'all';
+  /** Exported video: draw the ghost layers BEHIND the live player (needs a still camera), instead of over it. */
+  stroMotionLayersBehind?: boolean;
   /** End-frame bitmap — required when stroMotionBackground === 'end'. */
   stroMotionEndPlate?: ImageBitmap | null;
   /** Subject box preview before generate (video-normalized 0..1) */
@@ -623,10 +642,21 @@ export interface CanvasProps {
   poseFrameSkip?: number;
   /** When true, one-finger touch / click-drag pans the canvas instead of drawing */
   panModeEnabled?: boolean;
+  /** The hand toggle in the zoom controls: while on, a one-finger / mouse drag moves the video with ANY tool. */
+  handPanActive?: boolean;
+  onHandPanToggle?: () => void;
   /** Callback to toggle pan mode from the on-canvas UI */
   onPanModeToggle?: () => void;
   /** When true, render guided-tour ? at top of zoom cluster (analysis mobile/desktop). */
   showTourHelpInZoomCluster?: boolean;
+  /**
+   * Two videos are open (A and B): each pane is short, so the zoom buttons become one small column at the
+   * top-right of the pane (never the wide row used on a phone held sideways), without the extra
+   * "Reset zoom" pill and the tour help button.
+   */
+  compareMode?: boolean;
+  /** The AngleMotion mark on this canvas: normal, smaller (A of an A/B pair), or none (B of the pair: one mark is enough). */
+  watermarkMode?: 'full' | 'small' | 'off';
   /** Fires when a region is selected in objectMultiplier mode */
   onObjMultiplierRegionSelected?: () => void;
 }
@@ -1126,6 +1156,115 @@ function clipOutArrowHead(ctx: CanvasRenderingContext2D, g: ArrowHeadGeometry): 
   ctx.clip('evenodd');
 }
 
+/** The data column's base width (CSS px at scale 1). */
+const MC_BASE_W = 150;
+
+/** The data column's size for `n` rows at scale `s` (logical px). */
+function dataColumnSize(n: number, s: number): { w: number; h: number } {
+  const w = Math.round(MC_BASE_W * s);
+  const lineH = Math.round(22 * s);
+  return { w, h: n > 0 ? n * lineH + Math.round(28 * s) : Math.round(48 * s) };
+}
+
+/**
+ * Draw the data column at (mcX, mcY), scale `s`: the screen's column, and the generated
+ * video's (`handles` false: no drag dots / resize grip there). A row whose value is null
+ * (generated video, not computable for that frame) shows "—".
+ */
+function drawDataColumnBox(
+  ctx: CanvasRenderingContext2D,
+  mcItems: ReadonlyArray<{ label: string; value: number | null; unit: string }>,
+  title: string,
+  mcX: number,
+  mcY: number,
+  s: number,
+  handles: boolean,
+): void {
+  const { w: mcW, h: mcH } = dataColumnSize(mcItems.length, s);
+  const mcLineH = Math.round(22 * s);
+  const pad = Math.round(8 * s);
+  const hasItems = mcItems.length > 0;
+  const f = (px: number) => `${Math.round(px * s)}px`;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(mcX, mcY, mcW, mcH, 10);
+  else ctx.rect(mcX, mcY, mcW, mcH);
+  ctx.fill();
+
+  // Header — reflects the locked owner (phase / frame / live).
+  ctx.font = `bold ${f(10)} -apple-system, sans-serif`;
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  const mcTitle = (title || 'DATA COLUMN').toUpperCase();
+  ctx.fillText(mcTitle.length > 22 ? mcTitle.slice(0, 21) + '…' : mcTitle, mcX + pad, mcY + Math.round(14 * s));
+
+  // Drag handle dots + resize knob: only while the column is selected (pressed) on the screen.
+  if (handles) {
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    for (let d = 0; d < 3; d++) ctx.fillRect(mcX + mcW - Math.round(18 * s) + d * Math.round(5 * s), mcY + Math.round(10 * s), 2, 2);
+  }
+
+  if (hasItems) {
+    for (let i = 0; i < mcItems.length; i++) {
+      const item = mcItems[i];
+      const y = mcY + Math.round(28 * s) + i * mcLineH;
+      if (item.value == null) {
+        // Not computable for this frame (generated video only): a dash, never a made-up number.
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.font = `${f(11)} -apple-system, sans-serif`;
+        ctx.fillText(item.label, mcX + pad, y);
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.font = `bold ${f(12)} -apple-system, sans-serif`;
+        ctx.fillText('—', mcX + mcW - pad - ctx.measureText('—').width, y);
+      } else if (item.value === 0 && !item.unit) {
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.font = `italic ${f(11)} -apple-system, sans-serif`;
+        ctx.fillText(item.label, mcX + pad, y);
+      } else if (item.unit === '' && item.value !== 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.font = `${f(11)} -apple-system, sans-serif`;
+        ctx.fillText(item.label, mcX + pad, y);
+        ctx.fillStyle = '#93C5FD';
+        ctx.font = `bold ${f(12)} -apple-system, sans-serif`;
+        ctx.fillText(`${item.value}`, mcX + mcW - pad - ctx.measureText(`${item.value}`).width, y);
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.font = `${f(11)} -apple-system, sans-serif`;
+        ctx.fillText(item.label, mcX + pad, y);
+        ctx.fillStyle = '#93C5FD';
+        ctx.font = `bold ${f(12)} -apple-system, sans-serif`;
+        const valText = formatAngleValue(item.value, item.unit);
+        ctx.fillText(valText, mcX + mcW - pad - ctx.measureText(valText).width, y);
+      }
+    }
+  } else {
+    ctx.font = `${f(11)} -apple-system, sans-serif`;
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.fillText('Draw to add measurements', mcX + pad, mcY + Math.round(34 * s));
+  }
+
+  // Resize handle — bottom-right corner: a round knob (its touch area is 44 px,
+  // lib/drawingTools.ts dataColumnHit) with the diagonal grip lines.
+  if (handles) {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(mcX + mcW, mcY + mcH, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    ctx.lineWidth = 1.5;
+    for (let g = 0; g < 2; g++) {
+      const off = 3 + g * 4;
+      ctx.beginPath();
+      ctx.moveTo(mcX + mcW - off, mcY + mcH + 3);
+      ctx.lineTo(mcX + mcW + 3, mcY + mcH - off);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
 function labelPill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number): void {
   ctx.save();
   ctx.font = 'bold 12px Inter, sans-serif';
@@ -1190,7 +1329,7 @@ function drawSmoothPath(
   // Arrow at the end: the head of the last segment's direction (the path's final piece is
   // straight along it). The line stops at the head's base and the head's area is clipped
   // out of it, so nothing shows through the head.
-  const head = arrowAtEnd ? arrowHeadGeometry(points[n - 2], last, arrowHeadLength(width, 12, 3)) : null;
+  const head = arrowAtEnd ? arrowHeadGeometry(points[n - 2], last, arrowHeadLength(width, ARROW_HEAD.swing.min, ARROW_HEAD.swing.per) * getMarkScale()) : null;
   if (head) { ctx.save(); clipOutArrowHead(ctx, head); }
 
   ctx.beginPath();
@@ -1414,12 +1553,12 @@ function isContextualStrokeTool(tool: string): boolean {
  * Which committed strokes Style mode can actually restyle.
  *
  * Mirrors the early-outs inside applyContextualChange / buildContextualSnapshot:
- * text carries fontSize rather than lw (it has its own edit affordance), and the
- * swing paths are generated geometry. Selecting those would light up a selection
- * box whose controls then silently do nothing, so they are not selectable.
+ * text carries fontSize rather than lw (it has its own edit affordance). The swing
+ * paths carry colour, thickness, dash, opacity and pulse like any other mark and are
+ * restyled the same way (they used to be excluded, so they could not be picked).
  */
 function isStyleableStrokeTool(tool: string): boolean {
-  return tool !== 'text' && tool !== 'swingPath' && tool !== 'manualSwing';
+  return tool !== 'text';
 }
 
 type ContextualTarget =
@@ -1428,7 +1567,7 @@ type ContextualTarget =
 
 const DEFAULT_CONTEXTUAL_SNAPSHOT: ContextualStyleSnapshot = {
   color: '#FFFFFF',
-  lineWidth: 3,
+  lineWidth: 1,
   opacity: 1,
   dashed: false,
   spinning: false,
@@ -1470,9 +1609,18 @@ function clampPanToLetterbox(
   dy: number,
   dw: number,
   dh: number,
+  /** The hand toggle is on: the video may be dragged even when it is not zoomed in. */
+  free = false,
 ): { x: number; y: number } {
   if (zoom <= ZOOM_MIN + 0.001 || dw <= 1 || dh <= 1) {
-    return { x: 0, y: 0 };
+    if (!free || dw <= 1 || dh <= 1) return { x: 0, y: 0 };
+    // Not zoomed: any drag is allowed as long as a good part of the video stays in view.
+    const keepX = Math.min(dw, 120);
+    const keepY = Math.min(dh, 120);
+    return {
+      x: Math.max(keepX - (dx + dw), Math.min(W - keepX - dx, panX)),
+      y: Math.max(keepY - (dy + dh), Math.min(H - keepY - dy, panY)),
+    };
   }
 
   const clampAxis = (
@@ -1858,7 +2006,7 @@ function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, animFrame = 0, joi
 
   } else if (s.tool === 'swingPath' || s.tool === 'manualSwing') {
     const sw = s as StrokeSwing;
-    drawSmoothPath(ctx, sw.pts, sw.color, sw.lw, 1, sw.dashed ?? false, sw.arrowAtEnd === true, sw.spinning === true);
+    drawSmoothPath(ctx, sw.pts, sw.color, sw.lw, strokeOpacity(sw), sw.dashed ?? false, sw.arrowAtEnd === true, sw.spinning === true);
     ctx.restore();
     return;
 
@@ -1875,7 +2023,7 @@ function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, animFrame = 0, joi
     applyMarkDash(ctx, dashed, spinning, [3, 10], 20);
     // The line stops at the head's base, with the head's area clipped out of it, so it
     // never shows through or past the head (any width, opacity, dash, angle).
-    const head = arrowHeadGeometry(p1, p2, arrowHeadLength(lw, 14, 2));
+    const head = arrowHeadGeometry(p1, p2, arrowHeadLength(lw, ARROW_HEAD.arrow.min, ARROW_HEAD.arrow.per) * getMarkScale());
     if (!head) {
       drawThickSegmentWithEraser(ctx, p1.x, p1.y, p2.x, p2.y, eraserStrokes);
     } else if (head.shaftEnd) {
@@ -2270,6 +2418,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       stroMotionVideoOrder = 'forward',
       stroMotionGhostOpacity,
       stroMotionLayerMode,
+      stroMotionLayersBehind = false,
       stroMotionEndPlate,
       stroMotionSubjectBox,
       stroMotionFrameStops,
@@ -2301,9 +2450,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       onDrawCommitted,
       poseFrameSkip = 0,
       panModeEnabled = false,
+      handPanActive = false,
+      onHandPanToggle,
       onPanModeToggle,
       onObjMultiplierRegionSelected,
       showTourHelpInZoomCluster = false,
+      compareMode = false,
+      watermarkMode = 'full',
     },
     ref,
   ) {
@@ -2449,12 +2602,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // bottom-right corner to resize; in-session only.
     const mcScaleRef = useRef<number>(1);
     const mcResizingRef = useRef<{ startX: number; startY: number; origScale: number } | null>(null);
+    /** The column was pressed (its header): drag dots + resize grip show, and the corner resizes. Any other press clears it. */
+    const mcSelectedRef = useRef(false);
+    // A press on the column body: a tap (no move) presses the row under it, a drag moves the column.
+    const mcTapRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
     const lastMcRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
     const columnDeleteModeRef = useRef(columnDeleteMode);
     useEffect(() => { columnDeleteModeRef.current = columnDeleteMode; }, [columnDeleteMode]);
     const onMeasurementItemDeleteRef = useRef(onMeasurementItemDelete);
     useEffect(() => { onMeasurementItemDeleteRef.current = onMeasurementItemDelete; }, [onMeasurementItemDelete]);
-    const MC_BASE_W = 150;
     const skeletonWaitingForClickRef = useRef(false);
     const skeletonKeepAliveRef = useRef(skeletonKeepAlive);
     useEffect(() => { skeletonKeepAliveRef.current = skeletonKeepAlive; }, [skeletonKeepAlive]);
@@ -2942,6 +3098,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // Coach-facing ghost-layer timing mode for the exported video (see the
     // export loop). undefined → derive from videoOrder for back-compat.
     const stroMotionLayerModeRef = useRef<'appear' | 'vanish' | 'all' | undefined>(stroMotionLayerMode);
+    const stroMotionLayersBehindRef = useRef(stroMotionLayersBehind);
+    useEffect(() => { stroMotionLayersBehindRef.current = stroMotionLayersBehind; }, [stroMotionLayersBehind]);
+    // The live-player mask of the frame being recorded (export only; null = layers over the live frame).
+    const stroMotionBehindMaskRef = useRef<CanvasImageSource | null>(null);
     const stroMotionVisibleStartRef = useRef(0);
     const stroMotionEndPlateRef = useRef<ImageBitmap | null>(stroMotionEndPlate ?? null);
     // Overlay mode: ghost frames drawn over live video (no background plate). Used during video export.
@@ -2971,6 +3131,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     const suppressTabCaptureMirrorRef = useRef(false);
     const poseSmoothPrevRef = useRef<Array<{ x: number; y: number; score: number; name: string }> | null>(null);
     const poseScheduleRef = useRef<{ kind: 'rvfc' | 'raf'; id: number } | null>(null);
+    const watermarkModeRef = useRef(watermarkMode);
+    useEffect(() => { watermarkModeRef.current = watermarkMode; }, [watermarkMode]);
     const poseFrameSkipRef = useRef(poseFrameSkip);
     useEffect(() => { poseFrameSkipRef.current = poseFrameSkip; }, [poseFrameSkip]);
 
@@ -2989,6 +3151,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // the render loop composites at the webcam's fps instead of display rate.
     const webcamFrameDirtyRef = useRef(false);
     const panModeEnabledRef = useRef(panModeEnabled);
+    const handPanActiveRef = useRef(handPanActive);
     /** Pixel rect on the backing canvas; (0,0,0,0) means “use default lower-right” */
     const webcamPipRectRef = useRef({ x: 0, y: 0, w: 0, h: 0 });
     /** Stable identity for registerWebcamPipPresentation (see that prop). */
@@ -3171,7 +3334,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (!sel || (sel.kind !== 'stroke' && sel.kind !== 'angle')) return;
       if (sel.kind === 'stroke') {
         const raw = strokesRef.current[sel.idx];
-        if (!raw || raw.tool === 'text' || raw.tool === 'swingPath' || raw.tool === 'manualSwing') return;
+        if (!raw || raw.tool === 'text') return;
         const next = { ...(raw as StrokeLine), spinning: circleSpinning || undefined } as Stroke;
         strokesRef.current = [
           ...strokesRef.current.slice(0, sel.idx),
@@ -3312,6 +3475,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       // stream is (re)attached when it remounts after cutout is turned off.
     }, [webcamActive, webcamVideoRef, webcamCutout]);
     useEffect(() => { panModeEnabledRef.current = panModeEnabled; }, [panModeEnabled]);
+    useEffect(() => { handPanActiveRef.current = handPanActive; }, [handPanActive]);
     useEffect(() => { onObjMultRegionSelectedRef.current = onObjMultiplierRegionSelected; }, [onObjMultiplierRegionSelected]);
 
     useEffect(() => {
@@ -3813,6 +3977,20 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         const video = videoRef.current;
         if (!video || video.videoWidth === 0) return null;
         try {
+          // PHONE: do NOT start the tfjs/WebGL MoveNet here. Its WebGL backend and model hold ~+400 MB that is never returned, and a real
+          // iPhone 14 Pro was killed at the first frame of Auto-detect ("object detection, frame 1/5") by exactly this load. The MediaPipe
+          // full landmarker is already loaded for the foot pass, gives the same COCO-17 layout with named feet, and is the more accurate
+          // model. A frame it finds nobody on returns null, as before (the batch commits a fallback box). Desktop is unchanged.
+          if (isPhoneBudgetActive()) {
+            const { detectFullPoseOnBitmap } = await import('@/lib/mediapipePose');
+            const bmpPhone = frame ?? await captureVideoFrameAtTime(video, timeSec);
+            try {
+              const kps = await detectFullPoseOnBitmap(bmpPhone, video.videoWidth, video.videoHeight);
+              return kps?.length ? kps.map((k) => ({ x: k.x, y: k.y, score: k.score ?? 0, name: k.name ?? '' })) : null;
+            } finally {
+              if (!frame) { try { bmpPhone.close?.(); } catch { /* ok */ } }
+            }
+          }
           const { acquirePoseDetector, markDetectStart, markDetectEnd } = await import('@/lib/sharedPoseDetector');
           const det = await acquirePoseDetector();
           const bmp = frame ?? await captureVideoFrameAtTime(video, timeSec);
@@ -3969,6 +4147,22 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           drawingCount: strokesRef.current.length + angleMeasRef.current.length,
           strokes: [...strokesRef.current],
           angles: [...angleMeasRef.current],
+          column: {
+            x: mcPosRef.current.x, y: mcPosRef.current.y, scale: mcScaleRef.current,
+            canvasW: canvasRef.current ? cssW(canvasRef.current) : 0, canvasH: canvasRef.current ? cssH(canvasRef.current) : 0,
+          },
+        };
+        // The column in logical canvas px, where the coach put it on screen, kept inside `box`.
+        const drawColumn = (c: CanvasRenderingContext2D, box: VideoBox, rows: readonly ColumnRow[], title: string) => {
+          const col = frozen.column;
+          // Nothing to show (a snapshot with an empty column): no box, not the screen's "Draw to add" hint.
+          if (!rows.length || !col || !(col.canvasW > 0) || !(col.canvasH > 0)) return;
+          const { w, h } = dataColumnSize(rows.length, col.scale);
+          const sx = Math.round(Math.min(col.x * col.canvasW, col.canvasW - w - 4));
+          const sy = Math.round(Math.min(col.y * col.canvasH, col.canvasH - h - 4));
+          const x = Math.max(box.dx, Math.min(sx, box.dx + box.dw - w));
+          const y = Math.max(box.dy, Math.min(sy, box.dy + box.dh - h));
+          drawDataColumnBox(c, rows, title, x, y, col.scale, false);
         };
         if (ctx && opts.hold) {
           // Snapshot hold: its own strokes in its own box, its frozen pose. Read-only.
@@ -3992,6 +4186,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
                 classicColors: skeletonClassicColorsRef.current,
                 parts: skeletonPartsRef.current,
               });
+            }
+            if (opts.dataColumn && hold.column) {
+              ctx.setTransform(htf.sx, 0, 0, htf.sy, htf.tx, htf.ty);
+              drawColumn(ctx, box, hold.column, hold.columnTitle ?? opts.dataColumn.title);
             }
           } catch (e) {
             if (process.env.NODE_ENV !== 'production') console.warn('[Canvas] export hold overlay skipped:', e);
@@ -4034,6 +4232,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
                 parts: skeletonPartsRef.current,
               });
             }
+          }
+          if (opts.dataColumn) {
+            // Values of the baked AI Track pose at this time (shared computeJointAngles, unchanged).
+            const pose = lookupBakedPose(mediaTime) ?? opts.livePose?.(mediaTime) ?? null;
+            ctx.setTransform(tf.sx, 0, 0, tf.sy, tf.tx, tf.ty);
+            drawColumn(ctx, frozen.box, liveColumnRows(opts.dataColumn.ownRows, pose), opts.dataColumn.title);
           }
         } catch (e) {
           // An overlay error must never stop the export: the video frame is already drawn.
@@ -4215,6 +4419,85 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         // iOS: MP4 first (the Files app cannot open a WebM); elsewhere WebM first, as before. See pickStroVideoMime.
         const mimeType = pickStroVideoMime((t) => MediaRecorder.isTypeSupported(t), navigator.userAgent);
 
+        // PREFERRED PATH: each step is drawn on an off-screen canvas of the VIDEO's size (1080p at most) and encoded with an exact
+        // timestamp, so the file is 1080p and plays at the planned 24 fps. The recorder path below filmed the on-screen canvas (a phone's
+        // pane, 660x1332, black bars included) and stamped frames with real time (about 7 fps). It stays as the fallback: no WebCodecs, no
+        // encodable codec, or any failure here, and also when the ghost skeletons are on (they are only drawn by the on-screen render).
+        const ghostSkeletonsOn = !!(stroMotionShowSkeletonRef.current && stroMotionResultRef.current?.ghostPoses?.length);
+        if (!ghostSkeletonsOn) {
+          const fixed = await (async () => {
+            const size = exportSize(vw, vh);
+            const off = document.createElement('canvas');
+            off.width = size.w;
+            off.height = size.h;
+            const octx = off.getContext('2d');
+            if (!octx) return null;
+            const enc = await createFixedFpsEncoder(off, { fps });
+            if (!enc) return null;
+            recordStage(`Motion Layer video: preparing (${size.w}x${size.h}, ${fps} fps, ${enc.codec})`);
+            let occ: LiveOcclusionBuilder | null = null;
+            if (stroMotionLayersBehindRef.current) {
+              try {
+                const plate = await buildMedianBackgroundPlate(video, startTime, endTime);
+                if (plate) occ = createLiveOcclusion(plate);
+              } catch { occ = null; }
+            }
+            try {
+              const layerMode = stroMotionLayerModeRef.current ?? (videoOrder === 'reverse' ? 'vanish' : 'appear');
+              for (let step = 0; step <= totalSteps; step++) {
+                const clampedT = Math.min(startTime + (step / totalSteps) * (endTime - startTime), endTime);
+                let liveBitmap: ImageBitmap | null = null;
+                try { liveBitmap = await captureVideoFrameAtTime(video, clampedT); } catch { liveBitmap = null; }
+                let visibleStart = 0;
+                let visibleCount: number;
+                if (layerMode === 'all') {
+                  visibleCount = sampleTimes.length;
+                } else if (layerMode === 'vanish') {
+                  visibleStart = sampleTimes.filter((st) => st <= clampedT - 0.001).length;
+                  visibleCount = sampleTimes.length;
+                } else {
+                  visibleCount = sampleTimes.filter((st) => st <= clampedT + 0.001).length;
+                }
+                octx.setTransform(1, 0, 0, 1, 0, 0);
+                octx.clearRect(0, 0, size.w, size.h);
+                renderStroMotionDraftComposite(octx, draft, {
+                  visibleCount,
+                  visibleStart,
+                  previewMode: !stroMotionUseExportMasksRef.current,
+                  dest: { x: 0, y: 0, w: size.w, h: size.h },
+                  background: liveBitmap ? 'end' : 'start',
+                  videoOrder: stroMotionVideoOrderRef.current,
+                  endPlate: liveBitmap,
+                  overlayMode: false,
+                  behindMask: liveBitmap && occ ? occ.maskFor(liveBitmap) : null,
+                  ...(stroMotionGhostOpacityRef.current !== undefined
+                    ? { fadeMode: 'uniform' as const, opacity: stroMotionGhostOpacityRef.current }
+                    : {}),
+                });
+                if (watermarkModeRef.current !== 'off') {
+                  drawVideoWatermark(octx, size.w, size.h, { x: 0, y: 0, w: size.w, h: size.h, scale: watermarkModeRef.current === 'small' ? 0.55 : 1 });
+                }
+                if (liveBitmap) { try { liveBitmap.close(); } catch { /* ok */ } }
+                if (step % 20 === 0) recordStage(`Motion Layer video: encoding step ${step}/${totalSteps}`);
+                await enc.addFrame();
+                await new Promise((resolve) => setTimeout(resolve, 0)); // let the page breathe between steps
+              }
+              await enc.hold(finalHoldMs / 1000);
+              recordStage('Motion Layer video: finishing the file');
+              const blob = await enc.finish();
+              recordStage(`Motion Layer video: ready (${Math.round(blob.size / 1e6)} MB, ${size.w}x${size.h})`);
+              return { ok: true as const, blob, url: URL.createObjectURL(blob) };
+            } catch (e) {
+              console.warn('[StroMotion] fixed-fps export failed, using the recorder:', e);
+              await enc.cancel();
+              return null;
+            } finally {
+              occ?.dispose();
+            }
+          })();
+          if (fixed) return fixed;
+        }
+
         // Off-screen composite canvas (matches video resolution)
         const offCanvas = document.createElement('canvas');
         offCanvas.width = vw;
@@ -4252,8 +4535,20 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         const chunks: Blob[] = [];
         recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
 
+        // "Layers behind the player": the clean background of the section, to tell the live player from the rest of each frame.
+        recordStage('Motion Layer video: preparing');
+        let occlusion: LiveOcclusionBuilder | null = null;
+        if (stroMotionLayersBehindRef.current) {
+          try {
+            const plate = await buildMedianBackgroundPlate(video, startTime, endTime);
+            if (plate) occlusion = createLiveOcclusion(plate);
+          } catch { occlusion = null; }
+        }
+
         try {
-          recorder.start();
+          // The recorder starts only after step 0 is composited (below). Started here, it filmed whatever the canvas still showed (the
+          // preview's last picture: a second player at another zoom) as the video's first frame (real iPhone, 2026-11-22).
+          let recorderStarted = false;
 
           for (let step = 0; step <= totalSteps; step++) {
             const t = startTime + (step / totalSteps) * (endTime - startTime);
@@ -4298,9 +4593,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             }
             stroMotionVisibleCountRef.current = visibleCount;
             stroMotionVisibleStartRef.current = visibleStart;
+            stroMotionBehindMaskRef.current = liveBitmap && occlusion ? occlusion.maskFor(liveBitmap) : null;
 
+            if (step % 20 === 0) recordStage(`Motion Layer video: recording step ${step}/${totalSteps}`);
             await waitRender();
             await waitRender();
+            if (!recorderStarted) { recorder.start(); recorderStarted = true; }
             // Composite for this step is on the canvas — capture exactly one frame.
             emitFrame();
 
@@ -4320,15 +4618,19 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             await new Promise((resolve) => setTimeout(resolve, intervalMs));
           }
 
+          recordStage('Motion Layer video: finishing the recording');
           recorder.stop();
           await new Promise<void>((resolve) => { recorder.onstop = () => resolve(); });
 
           const blob = new Blob(chunks, { type: mimeType });
+          recordStage(`Motion Layer video: ready (${Math.round(blob.size / 1e6)} MB)`);
           const url = URL.createObjectURL(blob);
           return { ok: true, blob, url };
         } catch {
           return { ok: false, reason: 'record-failed' };
         } finally {
+          stroMotionBehindMaskRef.current = null;
+          occlusion?.dispose();
           stroMotionVisibleCountRef.current = savedVisible;
           stroMotionVisibleStartRef.current = 0;
           stroMotionCanvasPreviewRef.current = savedPreview;
@@ -6114,6 +6416,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
               videoOrder: stroMotionVideoOrderRef.current,
               endPlate: stroMotionEndPlateRef.current,
               overlayMode: stroMotionOverlayModeRef.current,
+              behindMask: stroMotionBehindMaskRef.current,
               ...(stroMotionGhostOpacityRef.current !== undefined
                 ? { fadeMode: 'uniform' as const, opacity: stroMotionGhostOpacityRef.current }
                 : {}),
@@ -6259,6 +6562,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             videoOrder: stroMotionVideoOrderRef.current,
             endPlate: stroMotionEndPlateRef.current,
             overlayMode: stroMotionOverlayModeRef.current,
+            behindMask: stroMotionBehindMaskRef.current,
             ...(stroMotionGhostOpacityRef.current !== undefined
               ? { fadeMode: 'uniform' as const, opacity: stroMotionGhostOpacityRef.current }
               : {}),
@@ -6844,6 +7148,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const camW = pip.w;
           const camH = pip.h;
           ctx.save();
+          // SCREEN SPACE. The PiP rect, its hit test and its drag all live in canvas CSS px
+          // (see the priority router in onPointerDown). Without this reset the PiP was drawn
+          // inside the zoom/pan transform set up above, so after a zoom it was scaled and
+          // moved with the video while its handles stayed where they were: unreachable.
+          // At zoom 1, no pan, this is the identical transform, so nothing changes there.
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.globalAlpha = webcamOpacityRef.current;
 
           const maskCanvas = webcamMaskRef.current;
@@ -6929,27 +7239,31 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           ctx.restore();
         }
 
-        // Completed strokes
+        // Completed strokes + marks in progress: constant size on screen at every zoom (lib/markScale.ts).
+        const markK = counterZoomScale(zoomRef.current);
+        const mctx = constantSizeContext(ctx, markK);
+        setMarkScale(markK);
         const jointBallR = jointNodeRadius(videoBoundsRef.current.dw, videoBoundsRef.current.dh);
+        try {
         // The swing path's time range follows the video's clock (undefined without one: drawn as before).
         const drawingsTime = drawingVideoTime();
-        for (const s of strokesRef.current) drawStroke(ctx, s, animTickRef.current, jointBallR, drawingsTime);
+        for (const s of strokesRef.current) drawStroke(mctx, s, animTickRef.current, jointBallR, drawingsTime);
 
         // Active (in-progress) stroke
-        if (activeStrokeRef.current) drawStroke(ctx, activeStrokeRef.current, animTickRef.current, jointBallR);
+        if (activeStrokeRef.current) drawStroke(mctx, activeStrokeRef.current, animTickRef.current, jointBallR);
 
         // Swing path being drawn
         if (swingDrawingRef.current && swingPtsRef.current.length > 0) {
           const pts = swingPtsRef.current;
           const opts = drawingOptsRef.current;
-          drawSmoothPath(ctx, pts, opts.color, opts.lineWidth, 0.8, opts.dashed ?? false, opts.arrowAtEnd === true, circleSpinningRef.current);
+          drawSmoothPath(mctx, pts, opts.color, opts.lineWidth, 0.8, opts.dashed ?? false, opts.arrowAtEnd === true, circleSpinningRef.current);
         }
 
         // Manual swing path being drawn
         if (manualSwingActiveRef.current && manualSwingPtsRef.current.length > 0) {
           const pts = manualSwingPtsRef.current;
           const opts = drawingOptsRef.current;
-          drawSmoothPath(ctx, pts, opts.color, opts.lineWidth, 0.8, opts.dashed ?? false, opts.arrowAtEnd === true, circleSpinningRef.current);
+          drawSmoothPath(mctx, pts, opts.color, opts.lineWidth, 0.8, opts.dashed ?? false, opts.arrowAtEnd === true, circleSpinningRef.current);
         }
 
         // Joint chain in progress
@@ -6959,7 +7273,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const opts = drawingOptsRef.current;
           const previewNodes = cursor ? [...pts, cursor] : pts;
           drawJointChainStroke(
-            ctx,
+            mctx,
             {
               tool: 'jointChain',
               nodes: previewNodes,
@@ -6973,6 +7287,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             jointBallR,
           );
         }
+        } finally { setMarkScale(1); }
 
         // Locked angle measurements
         for (const m of angleMeasRef.current) drawAngleMeas(ctx, m);
@@ -7232,10 +7547,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           }
 
           const drawPt = disp ?? tgt;
+          // Counter the zoom about the crosshair's own centre: constant size on screen.
+          const curInv = counterZoomScale(zoomRef.current);
           if (drawPt && cursorAlpha > 0.04) {
             const px = drawPt.x;
             const py = drawPt.y;
             ctx.save();
+            ctx.translate(px, py);
+            ctx.scale(curInv, curInv);
+            ctx.translate(-px, -py);
             ctx.globalAlpha = cursorAlpha;
             ctx.strokeStyle = 'rgba(0,0,0,0.55)';
             ctx.lineWidth = 2.5;
@@ -7270,6 +7590,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
               const r = 12 + t * 36;
               const a = (1 - t) * 0.55 * cursorAlpha;
               ctx.save();
+              ctx.translate(rip.x, rip.y);
+              ctx.scale(curInv, curInv);
+              ctx.translate(-rip.x, -rip.y);
               ctx.globalAlpha = a;
               ctx.strokeStyle = 'rgba(255,255,255,0.9)';
               ctx.lineWidth = 2;
@@ -7385,75 +7708,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         const mcItems = measurementColumnRef.current;
         if (mcItems !== null) {
           const s = mcScaleRef.current;
-          const mcW = Math.round(MC_BASE_W * s);
-          const mcLineH = Math.round(22 * s);
-          const pad = Math.round(8 * s);
-          const hasItems = mcItems.length > 0;
-          const mcH = hasItems ? mcItems.length * mcLineH + Math.round(28 * s) : Math.round(48 * s);
+          const { w: mcW, h: mcH } = dataColumnSize(mcItems.length, s);
           const mcX = Math.round(Math.min(mcPosRef.current.x * W, W - mcW - 4));
           const mcY = Math.round(Math.min(mcPosRef.current.y * H, H - mcH - 4));
-          const f = (px: number) => `${Math.round(px * s)}px`;
-
-          ctx.save();
-          ctx.fillStyle = 'rgba(0,0,0,0.75)';
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(mcX, mcY, mcW, mcH, 10);
-          else ctx.rect(mcX, mcY, mcW, mcH);
-          ctx.fill();
-
-          // Header — reflects the locked owner (phase / frame / live).
-          ctx.font = `bold ${f(10)} -apple-system, sans-serif`;
-          ctx.fillStyle = 'rgba(255,255,255,0.4)';
-          const mcTitle = (mcTitleRef.current || 'DATA COLUMN').toUpperCase();
-          ctx.fillText(mcTitle.length > 22 ? mcTitle.slice(0, 21) + '…' : mcTitle, mcX + pad, mcY + Math.round(14 * s));
-
-          // Drag handle dots
-          ctx.fillStyle = 'rgba(255,255,255,0.25)';
-          for (let d = 0; d < 3; d++) ctx.fillRect(mcX + mcW - Math.round(18 * s) + d * Math.round(5 * s), mcY + Math.round(10 * s), 2, 2);
-
-          if (hasItems) {
-            for (let i = 0; i < mcItems.length; i++) {
-              const item = mcItems[i];
-              const y = mcY + Math.round(28 * s) + i * mcLineH;
-              if (item.value === 0 && !item.unit) {
-                ctx.fillStyle = 'rgba(255,255,255,0.8)';
-                ctx.font = `italic ${f(11)} -apple-system, sans-serif`;
-                ctx.fillText(item.label, mcX + pad, y);
-              } else if (item.unit === '' && item.value !== 0) {
-                ctx.fillStyle = 'rgba(255,255,255,0.6)';
-                ctx.font = `${f(11)} -apple-system, sans-serif`;
-                ctx.fillText(item.label, mcX + pad, y);
-                ctx.fillStyle = '#93C5FD';
-                ctx.font = `bold ${f(12)} -apple-system, sans-serif`;
-                ctx.fillText(`${item.value}`, mcX + mcW - pad - ctx.measureText(`${item.value}`).width, y);
-              } else {
-                ctx.fillStyle = 'rgba(255,255,255,0.6)';
-                ctx.font = `${f(11)} -apple-system, sans-serif`;
-                ctx.fillText(item.label, mcX + pad, y);
-                ctx.fillStyle = '#93C5FD';
-                ctx.font = `bold ${f(12)} -apple-system, sans-serif`;
-                const valText = formatAngleValue(item.value, item.unit);
-                ctx.fillText(valText, mcX + mcW - pad - ctx.measureText(valText).width, y);
-              }
-            }
-          } else {
-            ctx.font = `${f(11)} -apple-system, sans-serif`;
-            ctx.fillStyle = 'rgba(255,255,255,0.3)';
-            ctx.fillText('Draw to add measurements', mcX + pad, mcY + Math.round(34 * s));
-          }
-
-          // Resize handle — bottom-right corner (diagonal grip lines).
-          ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-          ctx.lineWidth = 1.5;
-          for (let g = 0; g < 3; g++) {
-            const off = 4 + g * 4;
-            ctx.beginPath();
-            ctx.moveTo(mcX + mcW - off, mcY + mcH - 4);
-            ctx.lineTo(mcX + mcW - 4, mcY + mcH - off);
-            ctx.stroke();
-          }
-
-          ctx.restore();
+          // Shared with the generated video (drawExportOverlay `dataColumn`): same look.
+          drawDataColumnBox(ctx, mcItems, mcTitleRef.current || 'DATA COLUMN', mcX, mcY, s, mcSelectedRef.current);
 
           // Report the column's live CSS-pixel rect so the HTML +/- buttons
           // anchor to it exactly (tracks drag + resize in real time). Convert
@@ -7492,10 +7751,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         // the picture, and underneath the playback dock that covers that strip.
         // `maxBottomY` then nudges it clear of the controls; on a surface with no
         // dock the clamp never binds.
-        drawVideoWatermark(ctx, W, H, {
-          x: dx, y: dy, w: dw, h: dh,
-          maxBottomY: dockTopRef.current,
-        });
+        if (watermarkModeRef.current !== 'off') {
+          drawVideoWatermark(ctx, W, H, {
+            x: dx, y: dy, w: dw, h: dh,
+            maxBottomY: dockTopRef.current,
+            scale: watermarkModeRef.current === 'small' ? 0.55 : 1,
+          });
+        }
 
         if (renderWaitersRef.current.length > 0) {
           const waiters = renderWaitersRef.current.splice(0);
@@ -7627,7 +7889,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       const opts = drawingOptsRef.current;
       if (target.kind === 'stroke') {
         const s = strokesRef.current[target.idx];
-        if (!s || s.tool === 'text' || s.tool === 'swingPath' || s.tool === 'manualSwing') {
+        if (!s || s.tool === 'text') {
           return DEFAULT_CONTEXTUAL_SNAPSHOT;
         }
         const styled = s as StrokeLine;
@@ -7726,7 +7988,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (target.kind === 'stroke') {
         const strokes = [...strokesRef.current];
         const raw = strokes[target.idx];
-        if (!raw || raw.tool === 'text' || raw.tool === 'swingPath' || raw.tool === 'manualSwing') return;
+        if (!raw || raw.tool === 'text') return;
         const s = { ...raw } as StrokeLine;
         if (patch.color !== undefined) s.color = patch.color;
         if (patch.lineWidth !== undefined) s.lw = patch.lineWidth;
@@ -7785,6 +8047,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
 
     const precisionToolUsesToggleDownUp = (t: ToolType): boolean =>
       t === 'erase' ||
+      t === 'pen' ||
       t === 'line' ||
       t === 'arrow' ||
       t === 'arrowAngle' ||
@@ -8578,6 +8841,70 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
 
     // ── Pointer down ───────────────────────────────────────────────────────
 
+    // The press on a row of the data column (highlight its line, delete it in delete mode, or edit its value).
+    // Run when a tap on the column ends without a move, so a drag from the same spot moves the column instead.
+    const columnRowPress = (pos: { x: number; y: number }): boolean => {
+      const mcItemsNow = measurementColumnRef.current;
+      const canvas = canvasRef.current;
+      if (mcItemsNow === null || !canvas) return false;
+      const cW = cssW(canvas), cH = cssH(canvas);
+      const s = mcScaleRef.current;
+      const mW = Math.round(MC_BASE_W * s);
+      const rowH = Math.round(22 * s);
+      const mH = mcItemsNow.length > 0 ? mcItemsNow.length * rowH + Math.round(28 * s) : Math.round(48 * s);
+      const mX = Math.min(mcPosRef.current.x * cW, cW - mW - 4);
+      const mY = Math.min(mcPosRef.current.y * cH, cH - mH - 4);
+      if (mcItemsNow.length > 0) {
+        // Rows render with the text BASELINE at mY + 28*s + i*rowH (fillText
+        // draws UPWARD from the baseline, render at 5088). The old floor-from-
+        // top band was off by one — a click on a row's text resolved to the
+        // row ABOVE it. Round to the nearest rendered baseline so a click
+        // anywhere on row i's text/value selects row i.
+        const rowIdx = Math.round((pos.y - (mY + Math.round(28 * s))) / rowH);
+        if (pos.x >= mX && pos.x <= mX + mW && rowIdx >= 0 && rowIdx < mcItemsNow.length) {
+          const item = mcItemsNow[rowIdx];
+          // Delete-mode: a row-click removes that measurement.
+          if (columnDeleteModeRef.current && onMeasurementItemDeleteRef.current) {
+            onMeasurementItemDeleteRef.current(item.id);
+            return true;
+          }
+          // Map the measurement to its overlay line by its STABLE id prefix
+          // (ai-sa/ha/hd/lf/rf/ra), NOT a label substring. Substring matching
+          // mis-routed 'Shoulder-Hip Diff' (contains "shoulder") and
+          // 'Foot Distance' (contains "foot") onto real lines, and rows with no
+          // overlay (elbow/knee interior angles, diff, ruler) matched loosely.
+          // The id prefix is unambiguous and collision-free.
+          const OVERLAY_BY_ID: Record<string, string> = {
+            sa: 'shoulder', ha: 'hip', hd: 'head', lf: 'lfoot', rf: 'rfoot', ra: 'racket',
+          };
+          const oid = item.id.startsWith('ai-')
+            ? (OVERLAY_BY_ID[item.id.split('-')[1]] ?? null)
+            : null;
+          if (oid && showMeasurementOverlaysRef.current) {
+            // Toggle: clicking the already-active line clears the selection.
+            activeOverlayIdRef.current = activeOverlayIdRef.current === oid ? null : oid;
+            renderDirtyRef.current = true;
+            return true;
+          }
+          // No matching line (e.g. a note or diff row): fall back to numeric edit.
+          if (onMeasurementItemEdit && (item.unit || item.value !== 0)) {
+            const newVal = prompt(`Edit ${item.label}:`, String(item.value));
+            if (newVal !== null && newVal.trim() !== '') {
+              const parsed = parseFloat(newVal);
+              if (!isNaN(parsed)) {
+                onMeasurementItemEdit(item.id, parsed);
+                return true;
+              }
+            }
+          }
+        }
+      }
+      return false;
+    };
+    const columnRowPressRef = useRef(columnRowPress);
+    columnRowPressRef.current = columnRowPress;
+
+
     const onPointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
       const canvasEl = e.target as HTMLCanvasElement;
       const toolEarly = activeToolRef.current;
@@ -8681,7 +9008,51 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
+      // ── Data column header drag / corner resize ──────────────────────────
+      // Checked BEFORE the precision anchor (rule 3), which used to claim every
+      // single-finger touch: with precision on the column could not be moved.
+      // Touch gets 44 px targets (lib/drawingTools.ts dataColumnHit).
+      {
+        const mcItemsEarly = measurementColumnRef.current;
+        const canvasEarly = canvasRef.current;
+        if (mcItemsEarly !== null && canvasEarly && (e.pointerType !== 'mouse' || e.button === 0)) {
+          // The column is drawn in SCREEN space (it does not follow zoom or pan), so it is hit-tested, dragged
+          // and resized in screen space too. getPos() undoes the zoom/pan: the two only agree at 100% with no pan,
+          // which is why the column could not be grabbed or moved once the video was zoomed.
+          const posEarly = getPosFromPointerEvent(e);
+          const cW = cssW(canvasEarly), cH = cssH(canvasEarly);
+          const sc = mcScaleRef.current;
+          const mW = Math.round(MC_BASE_W * sc);
+          const rowH = Math.round(22 * sc);
+          const mH = mcItemsEarly.length > 0 ? mcItemsEarly.length * rowH + Math.round(28 * sc) : Math.round(48 * sc);
+          const mX = Math.min(mcPosRef.current.x * cW, cW - mW - 4);
+          const mY = Math.min(mcPosRef.current.y * cH, cH - mH - 4);
+          const hit = dataColumnHit(posEarly, { x: mX, y: mY, w: mW, h: mH }, {
+            headerH: Math.round(26 * sc), touch: e.pointerType === 'touch', selected: mcSelectedRef.current, body: true,
+          });
+          mcTapRef.current = null;
+          if (hit) {
+            canvasEl.setPointerCapture(e.pointerId);
+            mcSelectedRef.current = true;
+            if (hit === 'resize') mcResizingRef.current = { startX: posEarly.x, startY: posEarly.y, origScale: sc };
+            else {
+              mcDraggingRef.current = { startX: posEarly.x, startY: posEarly.y, origX: mcPosRef.current.x, origY: mcPosRef.current.y };
+              // Anywhere on the body: a tap that does not move still presses the row (see onPointerUp).
+              if (hit === 'body') mcTapRef.current = { x: posEarly.x, y: posEarly.y, moved: false };
+            }
+            isDraggingRef.current = true;
+            renderDirtyRef.current = true;
+            e.preventDefault();
+            return;
+          }
+        }
+        // A press anywhere else deselects the column (its handles hide).
+        if (mcSelectedRef.current) { mcSelectedRef.current = false; renderDirtyRef.current = true; }
+      }
+
       // ── Priority router (rule 3): precision anchor acquisition ────────────
+      // Not for the Select tool: it does not draw, and the anchor used to swallow
+      // its tap, so with precision on nothing could be selected or moved.
       // A Motion Layer "Select Area" rubber-band is a modal gesture of its own: while it is armed the drag draws the
       // box, so a latched precision-draw mode must not take the finger as an anchor (it ended the drag with "Selection
       // cancelled" and no box; reproduced in the phone-emulated browser).
@@ -8690,7 +9061,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         !isSelectingStroRegionRef.current &&
         e.pointerType === 'touch' &&
         toolEarly !== 'zoom' &&
-        toolEarly !== 'objectMultiplier';
+        toolEarly !== 'objectMultiplier' &&
+        toolEarly !== 'select';
 
       if (precisionTouchEligible && precisionAnchorPointerIdRef.current === null) {
         precisionAnchorPointerIdRef.current = e.pointerId;
@@ -8989,47 +9361,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         }
       }
 
-      // ── Data column HEADER drag + RESIZE corner (BEFORE pan) ─────────────
-      // Must run before shouldPan for exactly the reason the overlay endpoint
-      // drag above does. `panModeEnabledRef` makes shouldPan true at ANY zoom
-      // level, so with pan mode on the pan branch swallowed every pointer-down
-      // and the column could not be moved or resized at all — it was the LAST
-      // consumer in this handler, behind five earlier `return`s.
-      //
-      // Only the header and the resize corner are claimed here. The column ROW
-      // hit-testing deliberately stays below pan: rows cover the column BODY,
-      // and claiming that area early would steal pan drags that merely start
-      // over the column.
-      {
-        const mcItemsEarly = measurementColumnRef.current;
-        const canvasEarly = canvasRef.current;
-        if (mcItemsEarly !== null && canvasEarly) {
-          const cW = cssW(canvasEarly), cH = cssH(canvasEarly);
-          const s = mcScaleRef.current;
-          const mW = Math.round(MC_BASE_W * s);
-          const rowH = Math.round(22 * s);
-          const mH = mcItemsEarly.length > 0
-            ? mcItemsEarly.length * rowH + Math.round(28 * s)
-            : Math.round(48 * s);
-          const mX = Math.min(mcPosRef.current.x * cW, cW - mW - 4);
-          const mY = Math.min(mcPosRef.current.y * cH, cH - mH - 4);
-          // Resize corner (bottom-right ~22px box) — checked first.
-          const rc = 22;
-          if (pos.x >= mX + mW - rc && pos.x <= mX + mW + 6 && pos.y >= mY + mH - rc && pos.y <= mY + mH + 6) {
-            mcResizingRef.current = { startX: pos.x, startY: pos.y, origScale: s };
-            isDraggingRef.current = true;
-            e.preventDefault();
-            return;
-          }
-          const headerH = Math.round(26 * s);
-          if (pos.x >= mX && pos.x <= mX + mW && pos.y >= mY && pos.y <= mY + headerH) {
-            mcDraggingRef.current = { startX: pos.x, startY: pos.y, origX: mcPosRef.current.x, origY: mcPosRef.current.y };
-            isDraggingRef.current = true;
-            e.preventDefault();
-            return;
-          }
-        }
-      }
+      // (Data column header drag + corner resize: handled at the top of this
+      // handler, before the precision anchor and before pan.)
 
       // If the pointer lands on the webcam PiP, preserve PiP drag/resize even
       // when pan mode is active.  We pre-check here so the PiP hit can veto
@@ -9066,7 +9399,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           (tool === 'zoom' && e.button === 0 && zoomed) ||
           // The pan tool, with its drag toggle on. Works at ANY zoom level —
           // no prior zoom-in required.
-          (tool === 'pan' && panModeEnabledRef.current)
+          (tool === 'pan' && panModeEnabledRef.current) ||
+          // The hand toggle in the zoom controls: drag the video at any time, whatever tool is armed.
+          (handPanActiveRef.current && e.button === 0)
         );
       if (shouldPan) {
         isPanningRef.current = true;
@@ -9075,74 +9410,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
-      // ── Measurement column drag (header) + resize (corner) ───────────
-      const mcItemsNow = measurementColumnRef.current;
-      if (mcItemsNow !== null) {
-        const canvas = canvasRef.current;
-        if (canvas) {
-          const cW = cssW(canvas), cH = cssH(canvas);
-          const s = mcScaleRef.current;
-          const mW = Math.round(MC_BASE_W * s);
-          const rowH = Math.round(22 * s);
-          const mH = mcItemsNow.length > 0 ? mcItemsNow.length * rowH + Math.round(28 * s) : Math.round(48 * s);
-          const mX = Math.min(mcPosRef.current.x * cW, cW - mW - 4);
-          const mY = Math.min(mcPosRef.current.y * cH, cH - mH - 4);
-          // NOTE: the header drag and the resize corner are hit-tested EARLIER,
-          // above the pan branch (see "Data column HEADER drag + RESIZE corner"),
-          // because pan mode swallowed them here. Only row hit-testing remains.
-          // Click on a column row → highlight the matching AI line (make it the
-          // active, sole drag target) so the coach picks WHICH line to edit.
-          // Long-press / second click still opens the numeric edit prompt.
-          if (mcItemsNow.length > 0) {
-            // Rows render with the text BASELINE at mY + 28*s + i*rowH (fillText
-            // draws UPWARD from the baseline, render at 5088). The old floor-from-
-            // top band was off by one — a click on a row's text resolved to the
-            // row ABOVE it. Round to the nearest rendered baseline so a click
-            // anywhere on row i's text/value selects row i.
-            const rowIdx = Math.round((pos.y - (mY + Math.round(28 * s))) / rowH);
-            if (pos.x >= mX && pos.x <= mX + mW && rowIdx >= 0 && rowIdx < mcItemsNow.length) {
-              const item = mcItemsNow[rowIdx];
-              // Delete-mode: a row-click removes that measurement.
-              if (columnDeleteModeRef.current && onMeasurementItemDeleteRef.current) {
-                onMeasurementItemDeleteRef.current(item.id);
-                e.preventDefault();
-                return;
-              }
-              // Map the measurement to its overlay line by its STABLE id prefix
-              // (ai-sa/ha/hd/lf/rf/ra), NOT a label substring. Substring matching
-              // mis-routed 'Shoulder-Hip Diff' (contains "shoulder") and
-              // 'Foot Distance' (contains "foot") onto real lines, and rows with no
-              // overlay (elbow/knee interior angles, diff, ruler) matched loosely.
-              // The id prefix is unambiguous and collision-free.
-              const OVERLAY_BY_ID: Record<string, string> = {
-                sa: 'shoulder', ha: 'hip', hd: 'head', lf: 'lfoot', rf: 'rfoot', ra: 'racket',
-              };
-              const oid = item.id.startsWith('ai-')
-                ? (OVERLAY_BY_ID[item.id.split('-')[1]] ?? null)
-                : null;
-              if (oid && showMeasurementOverlaysRef.current) {
-                // Toggle: clicking the already-active line clears the selection.
-                activeOverlayIdRef.current = activeOverlayIdRef.current === oid ? null : oid;
-                renderDirtyRef.current = true;
-                e.preventDefault();
-                return;
-              }
-              // No matching line (e.g. a note or diff row): fall back to numeric edit.
-              if (onMeasurementItemEdit && (item.unit || item.value !== 0)) {
-                const newVal = prompt(`Edit ${item.label}:`, String(item.value));
-                if (newVal !== null && newVal.trim() !== '') {
-                  const parsed = parseFloat(newVal);
-                  if (!isNaN(parsed)) {
-                    onMeasurementItemEdit(item.id, parsed);
-                    e.preventDefault();
-                    return;
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+      // The column's header, body and resize corner are hit-tested EARLIER (see "Data column header drag / corner resize");
+      // a tap on a row runs in onPointerUp (columnRowPress), so pressing a row no longer swallows a drag.
 
       // ── Skeleton TOOL: one-shot click to set + lock focus ──────────────
       // Active-session clicks (the "NO — click player" flow) are consumed
@@ -9435,6 +9704,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         };
       }
 
+      // Text on a finger: the browser's compatibility mousedown arrives after the
+      // finger LIFTS (100–200 ms on a phone), after the draft's focus guard, and its
+      // default moves focus to the canvas: the box blurred, committed empty and
+      // vanished. Cancelling the pointerdown suppresses those mouse events.
+      if (tool === 'text' && e.pointerType !== 'mouse') e.preventDefault();
       beginDrawToolAt(pos, lw);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [beginDrawToolAt, eraseAt, videoRef, webcamPipHitTest, beginWebcamPipDragAt, getPosFromPointerEvent, tryStartWebcamPinch, rollbackTentativeGesture, cancelPrecisionHold]);
@@ -9475,8 +9749,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       // ── Measurement column resize (corner drag) ──────────────────────
       if (mcResizingRef.current && isDraggingRef.current) {
         const r = mcResizingRef.current;
+        const scr = getPosFromPointerEvent(e); // screen space, like the column itself
         // Diagonal drag: right/down enlarges. Scale range 0.6×–2.5×.
-        const delta = ((pos.x - r.startX) + (pos.y - r.startY)) / 2;
+        const delta = ((scr.x - r.startX) + (scr.y - r.startY)) / 2;
         mcScaleRef.current = Math.max(0.6, Math.min(2.5, r.origScale + delta / MC_BASE_W));
         renderDirtyRef.current = true;
         return;
@@ -9486,12 +9761,20 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (mcDraggingRef.current && isDraggingRef.current) {
         const canvas = canvasRef.current;
         if (canvas) {
-          const dx = pos.x - mcDraggingRef.current.startX;
-          const dy = pos.y - mcDraggingRef.current.startY;
-          mcPosRef.current = {
-            x: Math.max(0, Math.min(0.9, mcDraggingRef.current.origX + dx / cssW(canvas))),
-            y: Math.max(0, Math.min(0.9, mcDraggingRef.current.origY + dy / cssH(canvas))),
-          };
+          const scr = getPosFromPointerEvent(e); // screen space, like the column itself
+          const dx = scr.x - mcDraggingRef.current.startX;
+          const dy = scr.y - mcDraggingRef.current.startY;
+          if (mcTapRef.current && Math.hypot(dx, dy) > 6) mcTapRef.current.moved = true;
+          // Kept inside the canvas, black bars included (lib/drawingTools.ts clampColumnPos); the generated video keeps it inside the frame.
+          const cW = cssW(canvas), cH = cssH(canvas);
+          const n = measurementColumnRef.current?.length ?? 0;
+          const sc = mcScaleRef.current;
+          const mW = Math.round(MC_BASE_W * sc);
+          const mH = n > 0 ? n * Math.round(22 * sc) + Math.round(28 * sc) : Math.round(48 * sc);
+          mcPosRef.current = clampColumnPos(
+            { x: mcDraggingRef.current.origX + dx / cW, y: mcDraggingRef.current.origY + dy / cH },
+            { w: mW, h: mH }, { w: cW, h: cH }, videoBoundsRef.current,
+          );
           renderDirtyRef.current = true;
         }
         return;
@@ -9528,6 +9811,16 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
+      // ── Precision: the second finger (commit tap) never moves anything ─────
+      if (
+        precisionAnchorPointerIdRef.current !== null &&
+        e.pointerId !== precisionAnchorPointerIdRef.current &&
+        e.pointerType === 'touch'
+      ) {
+        e.preventDefault();
+        return;
+      }
+
       // ── Precision anchor move: reposition crosshair (offset owned here) ────
       if (
         precisionAnchorPointerIdRef.current === e.pointerId &&
@@ -9540,7 +9833,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         renderDirtyRef.current = true;
         e.preventDefault();
         // Between a two-step shape's begin and commit taps, the endpoint tracks
-        // the crosshair. Pen dabs commit immediately, so there's nothing to drag.
+        // the crosshair; the pen draws freehand the same way (updateActiveStrokeAt appends a point).
         if (isDraggingRef.current && activeStrokeRef.current) {
           updateActiveStrokeAt(ch);
         }
@@ -9594,6 +9887,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             dy,
             dw,
             dh,
+            handPanActiveRef.current,
           );
           panXRef.current = c.x;
           panYRef.current = c.y;
@@ -9770,7 +10064,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (mcDraggingRef.current) {
         mcDraggingRef.current = null;
         isDraggingRef.current = false;
-        onMeasurementColumnDrag?.(mcPosRef.current);
+        const tap = mcTapRef.current;
+        mcTapRef.current = null;
+        if (tap && !tap.moved) { columnRowPressRef.current({ x: tap.x, y: tap.y }); }
+        else onMeasurementColumnDrag?.(mcPosRef.current);
         try { (e.target as HTMLCanvasElement).releasePointerCapture(e.pointerId); } catch { /* noop */ }
         return;
       }
@@ -9804,6 +10101,24 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           poseDbg.event('precision turned off: double-tap'); // TEMP-DEBUG-POSE
           onPrecisionDeactivateRef.current?.();
         }
+        try {
+          (e.target as HTMLCanvasElement).releasePointerCapture(e.pointerId);
+        } catch {
+          /* noop */
+        }
+        return;
+      }
+
+      // ── Precision: the second finger lifting is only the end of a commit tap ──
+      // While the anchor finger is down, the second finger's press already acted (precisionCommitAt). Its
+      // lift must not fall through to the ordinary pointer-up, which finalises the active stroke: that ended
+      // every precision stroke the instant it was started (a zero-length mark per tap, so the pen and the
+      // two-step shapes never drew between the taps).
+      if (
+        precisionAnchorPointerIdRef.current !== null &&
+        e.pointerId !== precisionAnchorPointerIdRef.current &&
+        e.pointerType === 'touch'
+      ) {
         try {
           (e.target as HTMLCanvasElement).releasePointerCapture(e.pointerId);
         } catch {
@@ -10024,16 +10339,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
-      // Pen: each tap is a single dab (begin + commit immediately).
-      if (tool === 'pen') {
-        beginDrawToolAt(ch, baseLw);
-        const pen = activeStrokeRef.current as StrokePen | null;
-        if (pen?.tool === 'pen' && pen.pts.length === 1) {
-          pen.pts.push({ ...ch });
-        }
-        commitActiveStroke();
-        return;
-      }
+      // Pen: like the two-step shapes below. The first tap starts the freehand line at the crosshair, the
+      // anchor finger then draws it (onPointerMove appends a point per move), the next tap or lifting the
+      // anchor ends it. A single start/stop tap with no movement still leaves one dot, as the old dab did.
 
       // Two-step drag tools (line/arrow/arrowAngle/circle/bodyCircle/rect/triangle):
       // first tap begins at the crosshair, second tap finalizes at the crosshair.
@@ -10354,7 +10662,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (webcamActive && webcamPipMobileChrome) queuePipUiSync();
     }, [webcamActive, webcamPipMobileChrome, queuePipUiSync]);
 
-    const zoomBtnSize = precisionTouchDraw ? 32 : 36;
+    // A phone held sideways in a browser leaves ~250 px of height: the bottom-anchored zoom column then
+    // runs off the top of the screen (help, +, − at negative y). On short screens it becomes a row under
+    // the +B / trash row instead, with slightly smaller buttons.
+    const shortScreen = containerHeight > 0 && containerHeight < 420;
+    const zoomBtnSize = compareMode ? 30 : shortScreen || precisionTouchDraw ? 32 : 36;
 
     const zoomControlBtnStyle: React.CSSProperties = {
       width: zoomBtnSize,
@@ -10431,7 +10743,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             cursor:
               activeTool === 'objectMultiplier'
                 ? 'default'
-                : (activeTool === 'pan' && panModeEnabled)
+                : ((activeTool === 'pan' && panModeEnabled) || handPanActive)
                   ? (isPanningRef.current ? 'grabbing' : 'grab')
                   : (cursorFor[activeTool] ?? 'default'),
           }}
@@ -10674,16 +10986,18 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           data-tour-id="tour-zoom"
           style={{
             position: 'absolute',
-            bottom: 'calc(var(--anglemotion-banner-bottom, 80px) + 12px + env(safe-area-inset-bottom, 0px))',
+            ...(shortScreen || compareMode
+              ? { top: 'calc(env(safe-area-inset-top, 0px) + 50px)' }
+              : { bottom: 'calc(var(--anglemotion-banner-bottom, 80px) + 12px + env(safe-area-inset-bottom, 0px))' }),
             right: 'calc(12px + env(safe-area-inset-right, 0px))',
             display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
+            flexDirection: shortScreen && !compareMode ? 'row' : 'column',
+            gap: shortScreen || compareMode ? 4 : 6,
             zIndex: 90,
             pointerEvents: 'auto',
           }}
         >
-          {showTourHelpInZoomCluster ? (
+          {showTourHelpInZoomCluster && !compareMode ? (
             <button
               type="button"
               data-tour-id="tour-help"
@@ -10753,11 +11067,27 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           >
             ⌂
           </button>
+          {onHandPanToggle ? (
+            <button
+              type="button"
+              aria-label="Drag the video (hand)"
+              aria-pressed={handPanActive}
+              title={handPanActive ? 'Hand on: drag moves the video. Tap to go back to your tool.' : 'Hand: drag moves the video, with any tool'}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={onHandPanToggle}
+              style={{
+                ...zoomControlBtnStyle,
+                background: handPanActive ? 'var(--cl-accent, #007AFF)' : zoomControlBtnStyle.background,
+              }}
+            >
+              <Hand size={18} strokeWidth={2.25} aria-hidden />
+            </button>
+          ) : null}
         </div>
         {/* One-tap way back from any canvas zoom, top-left under the top bar:
             the bottom-right ⌂ can be under a fixed banner (iOS "Add to Home
             Screen") at 375 px. */}
-        {zoomedUi ? (
+        {zoomedUi && !compareMode ? (
           <button
             type="button"
             data-testid="zoom-reset-pill"
