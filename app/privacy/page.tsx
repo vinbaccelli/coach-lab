@@ -98,6 +98,22 @@ export default function PrivacyPage() {
           </p>
         </Section>
 
+        <Section title="YouTube API Services">
+          AngleMotion publishes videos to its own YouTube channels (the coach channel Vin Baccelli | Tennis Coach and the
+          AngleMotion channel) using YouTube API Services. Only the channel owner connects the accounts, through
+          Google&rsquo;s sign-in screen, and only the &ldquo;upload videos&rdquo; permission is requested. We store the
+          resulting authorization tokens securely and use them solely to upload and schedule AngleMotion&rsquo;s own
+          videos. We do not collect, store or share viewers&rsquo; personal data through this connection. By using
+          AngleMotion&rsquo;s YouTube content you also agree to the{' '}
+          <a href="https://www.youtube.com/t/terms" style={a}>YouTube Terms of Service</a>{' '}
+          (<a href="https://www.youtube.com/t/terms" style={a}>https://www.youtube.com/t/terms</a>), and
+          Google&rsquo;s use of data is described in the{' '}
+          <a href="https://policies.google.com/privacy" style={a}>Google Privacy Policy</a>{' '}
+          (<a href="https://policies.google.com/privacy" style={a}>https://policies.google.com/privacy</a>). The channel
+          owner can revoke access at any time at{' '}
+          <a href="https://myaccount.google.com/permissions" style={a}>https://myaccount.google.com/permissions</a>.
+        </Section>
+
         <Section title="Data retention and deletion">
           Your saved content is kept while your account is active. To delete your account and all associated data,
           email <a href="mailto:vinbaccelli@gmail.com" style={a}>vinbaccelli@gmail.com</a> and we will remove it within
