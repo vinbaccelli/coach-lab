@@ -80,6 +80,9 @@ export default function TermsPage() {
             <li>Access private YouTube data unrelated to user-selected uploads</li>
             <li>Use YouTube data for advertising or profiling</li>
           </ul>
+          <p style={{ margin: '12px 0 0' }}>
+            Use of YouTube content is also subject to the YouTube Terms of Service (<a href="https://www.youtube.com/t/terms" style={a}>https://www.youtube.com/t/terms</a>).
+          </p>
         </Section>
 
         <Section title="4.2 Google Drive API">
