@@ -30,7 +30,7 @@ test('the coach (a body 1/6 the size, far away) is rejected while the player is 
 });
 
 test('the player coming back at a similar size is accepted again', () => {
-  const s: LiveGateState = { box: { x0: 200, y0: 300, x1: 350, y1: 800 }, t: 1 };
+  const s: LiveGateState = { box: { x0: 200, y0: 300, x1: 350, y1: 800 }, t: 1, ref: 500 };
   assert.equal(liveGateStep(s, body(210, 310, 480), 1.8).accept, true);
 });
 
@@ -45,18 +45,28 @@ test('a player walking away (shrinking a few % per frame) is followed all the wa
 });
 
 test('a pose with too few confident joints is passed through untouched', () => {
-  const s: LiveGateState = { box: { x0: 0, y0: 0, x1: 100, y1: 400 }, t: 0 };
+  const s: LiveGateState = { box: { x0: 0, y0: 0, x1: 100, y1: 400 }, t: 0, ref: 400 };
   const weak = [{ name: 'nose', x: 5, y: 5, score: 0.9 }, { name: 'left_eye', x: 6, y: 4, score: 0.9 }];
   const r = liveGateStep(s, weak, 0.1);
   assert.equal(r.accept, true);
   assert.equal(r.state, s);
 });
 
-test('after RESET seconds without an accepted pose the gate starts over (never stuck)', () => {
-  const s: LiveGateState = { box: { x0: 200, y0: 300, x1: 350, y1: 800 }, t: 0 };
-  const r = liveGateStep(s, body(700, 200, 80), LIVE_GATE_RESET_S + 0.5);
-  assert.equal(r.accept, true);
-  assert.ok(r.state && r.state.t === LIVE_GATE_RESET_S + 0.5);
+test('after RESET seconds the gate starts over, but only a body of the player\'s usual size is taken (never the coach)', () => {
+  const s: LiveGateState = { box: { x0: 200, y0: 300, x1: 350, y1: 800 }, t: 0, ref: 500 };
+  const coach = liveGateStep(s, body(700, 200, 80), LIVE_GATE_RESET_S + 0.5);
+  assert.equal(coach.accept, false, 'a body 1/6 of the usual size is not adopted');
+  assert.equal(coach.state, s);
+  const back = liveGateStep(s, body(100, 250, 300), LIVE_GATE_RESET_S + 0.5);
+  assert.equal(back.accept, true, 'the player at 0.6x of his usual size is taken');
+  assert.ok(back.state && back.state.t === LIVE_GATE_RESET_S + 0.5);
+});
+
+test('a jump in the video (a seek far away) does not let the coach in', () => {
+  let s: LiveGateState | null = null;
+  for (let i = 0; i < 30; i++) s = liveGateStep(s, body(200, 300, 500), i / 30).state;
+  assert.equal(liveGateStep(s, body(700, 200, 80), 12.3).accept, false);
+  assert.equal(liveGateStep(s, body(150, 280, 520), 12.3).accept, true);
 });
 
 test('the first pose after locking is always accepted', () => {

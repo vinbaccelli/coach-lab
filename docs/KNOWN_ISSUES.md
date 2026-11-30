@@ -2529,6 +2529,8 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 
 **Fix.** `lib/liveLockGate.ts`: with a lock on, a live pose is drawn only if it continues the last accepted one (same size within 1.45x, inside the growing search area; the same rule as the AI Track follower). Otherwise it is not drawn. Weak poses (too few joints to outline a body) and the first pose after locking pass untouched; after 4 s without an accepted pose the gate starts over; a seek or re-lock resets it. Wired in `components/Canvas.tsx` onResult. `tests/liveLockGate.test.ts`. After the fix, the same run shows the skeleton on the player and none on the coach.
 
+**Follow-up (user test of the first version).** The first version forgot the player on any seek, so a jump to the end of the clip (player out of the picture) made it adopt the first body it saw, the coach. The gate now keeps a slow average of the player's body height and, when it starts over (a seek, or 4 s without a match), only takes a body within 0.35x to 3x of that height. A seek no longer resets it; a new video does. Checked in headless Chromium by seeking to 12.3 s, 11.4 s and 0.2 s after locking: skeleton on the player each time, never on the coach.
+
 **Limits.** Only while a player is locked (the "Yes" or a click). The gate hides the skeleton rather than showing a guess. A player who returns at a very different size within 4 s is not re-accepted until the gate resets. The headless run lags (software GL), so a stale overlay can show for a moment; not measured on a phone. AI Track (baked) was not changed and not re-measured here.
 
 **Severity.** Medium, fixed pending device test.

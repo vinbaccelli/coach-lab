@@ -4911,7 +4911,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         // LOCKED PLAYER (live path): a pose that is not the player we have been following is not drawn.
         if (keypoints && !bakingRef.current && skeletonLockedRef.current && liveSkeletonActive()) {
           const g = liveGateRef.current;
-          if (!g.wasLocked || g.seekStamp !== lastSeekAtRef.current) { g.s = null; g.wasLocked = true; g.seekStamp = lastSeekAtRef.current; }
+          if (!g.wasLocked) { g.s = null; g.wasLocked = true; } // (a seek keeps the memory: the gate judges the first body after it by the player's usual size)
           const gv = videoRef.current;
           const step = liveGateStep(g.s, keypoints, meta?.videoTime ?? gv?.currentTime ?? 0);
           g.s = step.state;
@@ -6183,6 +6183,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       // the previous clip means nothing on this one (KNOWN_ISSUES 030).
       pendingFocusRef.current = null;
       lockTargetRef.current = null;
+      liveGateRef.current.s = null; // the live lock gate's memory of the player belongs to the previous clip too
       lockCapturePendingRef.current = 0;
       aiTrackFollowRef.current = null;
 
