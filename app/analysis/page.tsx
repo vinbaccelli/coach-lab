@@ -3911,8 +3911,17 @@ function Home() {
   // The bridge handles worker creation, timeout, and fallback internally.
 
   // Auto-show data column when skeleton is enabled
+  // The column is also a switch of its own (Data Column row in the Metrics menu, and the × on the column):
+  // whatever the skeleton did to open it, turning the skeleton OFF closes only a column the skeleton opened,
+  // never one the coach opened on purpose, and the coach can always close it while the skeleton stays on.
+  const columnOpenedBySkeletonRef = useRef(false);
   useEffect(() => {
-    if (skeletonEnabled) setDataColumnActive(true);
+    if (skeletonEnabled) {
+      setDataColumnActive((on) => { if (!on) columnOpenedBySkeletonRef.current = true; return true; });
+    } else if (columnOpenedBySkeletonRef.current) {
+      columnOpenedBySkeletonRef.current = false;
+      setDataColumnActive(false);
+    }
   }, [skeletonEnabled]);
 
   // Foot line is PINNED off on every skeleton-enable — see the state comment
@@ -7280,7 +7289,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     onSkeletonLockToggle:            () => { setSkeletonLocked(false); setSkeletonWaitingForClick(true); canvasRef.current?.setSkeletonWaitingForClick(true); setProcessingStatus('Click on the player to refocus skeleton'); },
     // Data Column is a LIVE display toggle only. It never creates a snapshot —
     // snapshots come only from Create Snapshot / AI Detect (spec §4).
-    onDataColumnToggle:              () => { setDataColumnActive(v => !v); },
+    onDataColumnToggle:              () => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(v => !v); },
     onUndoMeasurement:               () => {
       setMeasurementColumn(prev => {
         const last = prev[prev.length - 1];
@@ -8233,6 +8242,11 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                         color: '#FF3B30',
                         fontSize: 16, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
                       }}>−</button>
+                      <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); }} style={{
+                        width: 24, height: 24, borderRadius: 6, border: 'none',
+                        background: 'rgba(255,255,255,0.2)', color: '#fff',
+                        fontSize: 14, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
+                      }}>×</button>
                     </div>
                     {columnDeleteMode && (
                       <div style={{ marginTop: 4, fontSize: 10, color: '#FF9F9F', pointerEvents: 'none', whiteSpace: 'nowrap' }}>
