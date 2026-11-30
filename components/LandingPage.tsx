@@ -706,6 +706,11 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
           <Link href="/terms">Terms</Link>
           <Link href="/login">Sign in <ArrowUpRight size={13} aria-hidden="true" /></Link>
         </nav>
+        <p className="am-footer-note am-footer-yt">
+          Uses YouTube API Services · <Link href="/privacy">Privacy Policy</Link> ·{' '}
+          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a> ·{' '}
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>
+        </p>
         <p className="am-footer-note">© {new Date().getFullYear()} AngleMotion · Coaching intelligence platform</p>
       </footer>
     </div>
@@ -1021,4 +1026,6 @@ const CSS = `
 }
 .am-footer-links a:hover { color: var(--cl-text-primary); }
 .am-footer-note { width: 100%; margin: 0; font-size: 13px; color: var(--cl-text-secondary); }
+.am-footer-yt a { color: inherit; text-decoration: underline; }
+.am-footer-yt a:hover { color: var(--cl-text-primary); }
 `;
