@@ -44,7 +44,7 @@ export default function PrivacyPage() {
 
       <main style={{ maxWidth: 760, margin: '0 auto', padding: '48px 20px 80px', lineHeight: 1.65 }}>
         <h1 style={{ fontSize: 32, fontWeight: 900, letterSpacing: -0.5, margin: '0 0 6px' }}>Privacy Policy</h1>
-        <p style={{ color: 'rgba(255,255,255,0.55)', fontSize: 13, margin: '0 0 36px' }}>Last updated: October 12, 2026</p>
+        <p style={{ color: 'rgba(255,255,255,0.55)', fontSize: 13, margin: '0 0 36px' }}>Last updated: November 30, 2026</p>
 
         <Section title="Who we are">
           AngleMotion (&ldquo;we&rdquo;, &ldquo;us&rdquo;) is a video-analysis platform for tennis coaches, available at{' '}
@@ -112,6 +112,22 @@ export default function PrivacyPage() {
           (<a href="https://policies.google.com/privacy" style={a}>https://policies.google.com/privacy</a>). The channel
           owner can revoke access at any time at{' '}
           <a href="https://myaccount.google.com/permissions" style={a}>https://myaccount.google.com/permissions</a>.
+        </Section>
+
+        <Section title="TikTok Services">
+          AngleMotion publishes videos to its own TikTok account (@vinbaccellitennis) using TikTok Login Kit and the
+          Content Posting API. Only the account owner connects the account, through TikTok&rsquo;s own authorization
+          screen, and only two permissions are requested: user.info.basic (to show the connected account name) and
+          video.upload (to send a video to the owner&rsquo;s TikTok inbox as a draft). Nothing is published
+          automatically: the owner opens the draft in the TikTok app, edits it and posts it. We store the resulting
+          authorization token securely and use it solely to upload AngleMotion&rsquo;s own videos. We do not collect,
+          store or share viewers&rsquo; personal data through this connection. By using AngleMotion&rsquo;s TikTok
+          content you also agree to TikTok&rsquo;s Terms of Service (
+          <a href="https://www.tiktok.com/legal/terms-of-service" style={a}>https://www.tiktok.com/legal/terms-of-service</a>)
+          and TikTok&rsquo;s Privacy Policy (
+          <a href="https://www.tiktok.com/legal/privacy-policy" style={a}>https://www.tiktok.com/legal/privacy-policy</a>).
+          The account owner can revoke access at any time in the TikTok app under Settings and privacy, Security
+          &amp; permissions, Apps and services permissions.
         </Section>
 
         <Section title="Data retention and deletion">
