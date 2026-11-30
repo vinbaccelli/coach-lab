@@ -2520,3 +2520,13 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Limits.** The reference is the clip's median leg, so it needs the wrong run to be under half of the clip. Not measured on the real pose data or on a phone. The same pattern could exist for elbow/wrist; not seen, not changed.
 
 **Fault assessment.** Detector error on motion blur plus a validator gap (no sustained-error check). **Severity.** Medium (wrong joint shown and wrong angles), fixed pending device test.
+
+## 086 — Skeleton: on a two-player clip the detector hopped to the other person for 2-4 frames and the frames were kept
+
+**Symptom.** Measured on a real two-player serve clip (heavy model, 1280x720): at t=3.6, 3.633 and 3.8 s the shoulders jump ~330 px to another person. The hopped frames agree with each other, so every per-joint check treated them as valid neighbours.
+
+**Fix.** `validateTrack` step -1: a frame whose whole torso is more than 0.8 body heights from the median torso position within +-0.4 s is dropped (all joints invalid, like a missed detection). Tests: the real-pose fixture (fails before, passes after) plus a constant-speed sprint (kept) and a steady clip with 3 hopped frames (dropped). The swing half of old PR #242 landed earlier as #261.
+
+**Limits.** The 0.8 threshold comes from one real clip plus synthetic cases; a second real two-player clip has not been run. Not tested on a phone. A player who genuinely teleports (a camera cut inside the window) would lose those frames. Locking the track to one tracked identity (the other half of the idea) is not done.
+
+**Severity.** Medium (a skeleton briefly on the wrong player), fixed pending device test.
