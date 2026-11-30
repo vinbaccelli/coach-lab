@@ -37,6 +37,7 @@ import { continuePose } from '@/lib/liveDisplay';
 import { AheadBuffer, LookAheadVideo, leadSeconds, lookAheadDisabled, sampleHiddenNow, coverageDegraded, type AheadKp } from '@/lib/lookAheadPose';
 import { modeLabel, lookAheadDecodeOnly, lookAheadLeadOverride, liveEngineSwitch } from '@/lib/skeletonSwitches';
 import { poseBox, splitAtGaps, type LockTarget } from '@/lib/aiTrackLock';
+import { liveGateStep, type LiveGateState } from '@/lib/liveLockGate';
 import { eraseUnderRing } from '@/lib/eraser';
 import { liveColumnRows, overlayTransform, type ColumnRow, type VideoBox } from '@/lib/exportOverlay';
 import { HelpCircle, Hand } from 'lucide-react';
@@ -3025,6 +3026,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
      */
     const lockTargetRef = useRef<LockTarget | null>(null);
     const lockCapturePendingRef = useRef(0);
+    /** Live skeleton, locked player: the last accepted live pose (lib/liveLockGate.ts). Null until the first one after locking. */
+    const liveGateRef = useRef<{ s: LiveGateState | null; seekStamp: number; wasLocked: boolean }>({ s: null, seekStamp: 0, wasLocked: false });
     /** Read-only overlay drawn while a locked AI Track pass runs. */
     const aiTrackFollowRef = useRef<{ box: { x0: number; y0: number; x1: number; y1: number }; label: string } | null>(null);
     /** Fill the pending lock's box/keypoints from a live pose (never writes the display). */
@@ -4904,6 +4907,17 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           // Capability gate: clear the live pose when the live skeleton is active.
           if (liveSkeletonActive()) latestKeypointsRef.current = null;
           return;
+        }
+        // LOCKED PLAYER (live path): a pose that is not the player we have been following is not drawn.
+        if (keypoints && !bakingRef.current && skeletonLockedRef.current && liveSkeletonActive()) {
+          const g = liveGateRef.current;
+          if (!g.wasLocked || g.seekStamp !== lastSeekAtRef.current) { g.s = null; g.wasLocked = true; g.seekStamp = lastSeekAtRef.current; }
+          const gv = videoRef.current;
+          const step = liveGateStep(g.s, keypoints, meta?.videoTime ?? gv?.currentTime ?? 0);
+          g.s = step.state;
+          if (!step.accept) { latestKeypointsRef.current = null; renderDirtyRef.current = true; return; }
+        } else if (!skeletonLockedRef.current) {
+          liveGateRef.current.wasLocked = false;
         }
         if (keypoints) {
           // Cache stays warm regardless of mode (time-indexed history) — EXCEPT

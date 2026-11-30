@@ -166,6 +166,9 @@ export function gateRadius(s: Sighting, t: number): number {
   return boxH(s.box) * Math.min(GATE_MAX, GATE_BASE + GATE_GROW_PER_SEC * unseen);
 }
 
+/** True when `b` plausibly continues the person last seen in `s` at time `t` (size within 1.45x, inside the search radius). */
+export const continues = (s: Sighting, b: Box, t: number): boolean => continuity(s, b, t) !== Infinity;
+
 /** How well a candidate box continues a sighting: distance / radius (≤ 1 to qualify), or Infinity. */
 function continuity(s: Sighting, b: Box, t: number): number {
   const ratio = boxH(b) / boxH(s.box);
