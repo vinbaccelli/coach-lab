@@ -6,6 +6,7 @@ import DecoderReportBlock from '@/components/reports/DecoderReportBlock';
 import VideoBlock from '@/components/reports/VideoBlock';
 import { formatClock, formatDateKey, measure, mutedText } from '@/components/reports/reportStyles';
 import type { ReportBlock } from '@/lib/reports/deriveBlocks';
+import { playerView } from '@/lib/matchAnalysis/playerView';
 
 const body = { fontSize: 15, lineHeight: 1.6, margin: '0 0 12px', ...measure } as const;
 const blockHeading = { margin: '0 0 12px', fontSize: 18, fontWeight: 700, lineHeight: 1.3, letterSpacing: '-0.01em' } as const;
@@ -15,7 +16,8 @@ function localDay(iso: string): string {
   return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export default function ReportBlocks({ blocks, fallbackText }: { blocks: ReportBlock[]; fallbackText: string }) {
+/** `viewer="player"` (share link): a decoder report shows only what was captured, no warnings, notes or empty rows. */
+export default function ReportBlocks({ blocks, fallbackText, viewer = 'coach' }: { blocks: ReportBlock[]; fallbackText: string; viewer?: 'coach' | 'player' }) {
   if (blocks.length === 0) {
     return (
       <div style={{ padding: '8px 0' }}>
@@ -115,6 +117,10 @@ export default function ReportBlocks({ blocks, fallbackText }: { blocks: ReportB
 
           case 'decoderReport':
             // The same renderer the manual match uses, so both match reports look alike.
+            if (viewer === 'player') {
+              const reports = playerView(b.reports);
+              return reports.length ? <DecoderReportBlock key={b.id} reports={reports} integrityWarnings={[]} /> : null;
+            }
             return <DecoderReportBlock key={b.id} reports={b.reports} integrityWarnings={b.integrityWarnings} />;
 
           case 'manualMatch':

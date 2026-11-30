@@ -76,7 +76,7 @@ export default function SharedReportClient({ token, entryId }: { token: string; 
           {report.opponent ? ` · vs ${report.opponent}` : ''}
         </p>
       </header>
-      <ReportBlocks blocks={report.blocks} fallbackText={report.fallbackText} />
+      <ReportBlocks blocks={report.blocks} fallbackText={report.fallbackText} viewer="player" />
     </article>
   );
 }
