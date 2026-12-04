@@ -642,7 +642,11 @@ export default function PostRecordingCropModal({
                     type="button"
                     style={bigBtn('#CC0000', busy || ytBusy || youtube.connecting)}
                     disabled={busy || ytBusy || youtube.connecting}
-                    onClick={() => { if (youtube.connected) void handleUploadYoutube(); else void youtube.connect(); }}
+                    onClick={() => {
+                      if (youtube.connected) { void handleUploadYoutube(); return; }
+                      // Connect inside this click (popups are blocked otherwise), then carry on with the upload: the recording is still here.
+                      void youtube.connect().then((ok) => { if (ok) void handleUploadYoutube(); });
+                    }}
                     title={youtube.connected
                       ? 'Upload this recording (with any crop/trim applied) to your YouTube channel as Unlisted'
                       : 'Authorize AngleMotion to upload to your YouTube channel. Opens a Google window; your recording is not affected.'}

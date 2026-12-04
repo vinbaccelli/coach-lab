@@ -14,6 +14,7 @@ import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { ENABLE_GOOGLE_EXPORTS } from '@/lib/featureFlags';
 import { uploadToResumableSession } from '@/lib/export/youtubeResumableUpload';
 import { YOUTUBE_UPLOAD_COULD_NOT_START } from '@/lib/youtube/uploadOrigin';
+import { markYouTubeGrantStale } from '@/lib/youtube/grantState';
 
 export interface ReportSectionInput {
   heading: string;
@@ -107,6 +108,9 @@ export async function uploadVideoToYouTube(
   };
 
   if (!sessionRes.ok || !sessionBody.uploadUrl) {
+    // The server says the grant is missing or dead. Status alone cannot tell a revoked grant from a live one
+    // (it only checks that a row exists), so remember it here: every Connect button then shows (lib/youtube/grantState.ts).
+    if (sessionBody.needsConnect === true) markYouTubeGrantStale();
     return {
       ok: false,
       error: sessionBody.error ?? YOUTUBE_UPLOAD_COULD_NOT_START,

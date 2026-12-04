@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { openYouTubeConnectPopup } from '@/lib/youtube/connectPopup';
+import { isYouTubeGrantStale, subscribeYouTubeGrant } from '@/lib/youtube/grantState';
 
 /**
  * Whether this coach has authorized YouTube uploads, and how to get them there.
@@ -14,7 +16,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * The analysis session lives entirely in memory (ADR-012 — no cloud persistence
  * in V1). Navigating the tab to Google's consent screen would throw away the
  * coach's Motion Layer draft, annotations and unsaved frames on the way out. The
- * popup keeps the workspace alive and reports back by postMessage.
+ * popup keeps the workspace alive and reports back by postMessage (the popup itself lives in
+ * lib/youtube/connectPopup.ts, shared with the upload tray).
  */
 
 export interface YouTubeConnection {
@@ -37,18 +40,12 @@ interface StatusBody {
   error?: string;
 }
 
-/** Matches the payload posted by app/api/youtube/connect/callback. */
-interface ConnectMessage {
-  type?: string;
-  ok?: boolean;
-  error?: string;
-}
-
-const POPUP_W = 520;
-const POPUP_H = 640;
-
 export function useYouTubeConnection(enabled = true): YouTubeConnection {
-  const [connected, setConnected] = useState(false);
+  // What the server's status says: a stored grant exists. A revoked grant still has its row, so this alone can lie
+  // (see lib/youtube/grantState.ts); the value returned below also requires the grant not to be known-dead.
+  const [serverConnected, setConnected] = useState(false);
+  const grantStale = useSyncExternalStore(subscribeYouTubeGrant, isYouTubeGrantStale, () => false);
+  const connected = serverConnected && !grantStale;
   const [channelTitle, setChannelTitle] = useState<string | null>(null);
   const [loading, setLoading] = useState(enabled);
   const [connecting, setConnecting] = useState(false);
@@ -71,7 +68,7 @@ export function useYouTubeConnection(enabled = true): YouTubeConnection {
         setConnected(isConnected);
         setChannelTitle(body.channelTitle ?? null);
       }
-      return isConnected;
+      return isConnected && !isYouTubeGrantStale();
     } catch {
       if (aliveRef.current) setConnected(false);
       return false;
@@ -86,70 +83,13 @@ export function useYouTubeConnection(enabled = true): YouTubeConnection {
     if (!enabled) return false;
     setError(null);
     setConnecting(true);
-
-    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - POPUP_W) / 2));
-    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - POPUP_H) / 2));
-    const popup = window.open(
-      '/api/youtube/connect',
-      'anglemotion-youtube-connect',
-      `width=${POPUP_W},height=${POPUP_H},left=${left},top=${top},noopener=no`,
-    );
-
-    if (!popup) {
+    // The popup must open synchronously inside the click that called us: openYouTubeConnectPopup does window.open first.
+    const result = await openYouTubeConnectPopup(refresh);
+    if (aliveRef.current) {
       setConnecting(false);
-      setError('Your browser blocked the pop-up. Allow pop-ups for this site, then try again.');
-      return false;
+      if (!result.ok && result.error) setError(result.error);
     }
-
-    return new Promise<boolean>((resolve) => {
-      let settled = false;
-
-      const finish = (ok: boolean, message?: string) => {
-        if (settled) return;
-        settled = true;
-        window.removeEventListener('message', onMessage);
-        window.clearInterval(pollId);
-        if (aliveRef.current) {
-          setConnecting(false);
-          if (message) setError(message);
-        }
-        resolve(ok);
-      };
-
-      const onMessage = async (ev: MessageEvent) => {
-        // Same-origin only: the callback posts with our origin as targetOrigin,
-        // so anything else is not ours and must be ignored.
-        if (ev.origin !== window.location.origin) return;
-        const data = ev.data as ConnectMessage | null;
-        if (!data || data.type !== 'youtube-connect') return;
-
-        if (data.ok) {
-          // Trust the server, not the message: re-read status so `connected`
-          // reflects a row that actually exists.
-          const ok = await refresh();
-          finish(ok, ok ? undefined : 'Connected, but the status check failed. Try again.');
-        } else {
-          finish(false, data.error || 'Could not connect YouTube.');
-        }
-      };
-
-      window.addEventListener('message', onMessage);
-
-      // The coach may close the popup without finishing, in which case no
-      // message ever arrives. Poll for that so the UI never hangs on "Connecting…".
-      const pollId = window.setInterval(() => {
-        if (!popup.closed) return;
-        window.clearInterval(pollId);
-        // A success message can land in the same tick the window closes; give it
-        // a beat before declaring cancellation.
-        window.setTimeout(() => {
-          if (settled) return;
-          void refresh().then((ok) =>
-            finish(ok, ok ? undefined : 'Connection window was closed before finishing.'),
-          );
-        }, 400);
-      }, 500);
-    });
+    return result.ok;
   }, [enabled, refresh]);
 
   const disconnect = useCallback(async (): Promise<boolean> => {
