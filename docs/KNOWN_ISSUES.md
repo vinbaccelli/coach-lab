@@ -2520,3 +2520,17 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Limits.** The reference is the clip's median leg, so it needs the wrong run to be under half of the clip. Not measured on the real pose data or on a phone. The same pattern could exist for elbow/wrist; not seen, not changed.
 
 **Fault assessment.** Detector error on motion blur plus a validator gap (no sustained-error check). **Severity.** Medium (wrong joint shown and wrong angles), fixed pending device test.
+
+## 087 — Live skeleton jumped to the coach at the net when the locked player walked out of the picture
+
+**Symptom.** User clip (12 s forehand drill, 1080p): after tapping "Yes" on "Is the skeleton over the player?", the skeleton followed the player, then moved to the small person at the net as soon as the player left the frame; the data column then showed that person's angles.
+
+**Root cause (reproduced in headless Chromium on the clip, VP9 copy).** The live engine returns ONE person per frame (the most salient). The lock only existed for the AI Track pass (`lib/aiTrackLock.ts`); the live path had none, so when the player left, the person still visible was returned and drawn. Screenshot at ~11.7 s before the fix: skeleton on the coach.
+
+**Fix.** `lib/liveLockGate.ts`: with a lock on, a live pose is drawn only if it continues the last accepted one (same size within 1.45x, inside the growing search area; the same rule as the AI Track follower). Otherwise it is not drawn. Weak poses (too few joints to outline a body) and the first pose after locking pass untouched; after 4 s without an accepted pose the gate starts over; a seek or re-lock resets it. Wired in `components/Canvas.tsx` onResult. `tests/liveLockGate.test.ts`. After the fix, the same run shows the skeleton on the player and none on the coach.
+
+**Follow-up (user test of the first version).** The first version forgot the player on any seek, so a jump to the end of the clip (player out of the picture) made it adopt the first body it saw, the coach. The gate now keeps a slow average of the player's body height and, when it starts over (a seek, or 4 s without a match), only takes a body within 0.35x to 3x of that height. A seek no longer resets it; a new video does. Checked in headless Chromium by seeking to 12.3 s, 11.4 s and 0.2 s after locking: skeleton on the player each time, never on the coach.
+
+**Limits.** Only while a player is locked (the "Yes" or a click). The gate hides the skeleton rather than showing a guess. A player who returns at a very different size within 4 s is not re-accepted until the gate resets. The headless run lags (software GL), so a stale overlay can show for a moment; not measured on a phone. AI Track (baked) was not changed and not re-measured here.
+
+**Severity.** Medium, fixed pending device test.
