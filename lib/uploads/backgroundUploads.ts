@@ -9,7 +9,11 @@
  * One upload at a time (YouTube's quota and a phone's bandwidth). No React here, so it is unit-tested.
  */
 
-export type UploadStatus = 'queued' | 'uploading' | 'saving' | 'done' | 'error';
+/**
+ * 'needs_connect': YouTube is not connected (or the grant was revoked). The file is KEPT in memory; the tray
+ * shows a Connect button, and after a successful connect the job runs again with the same file.
+ */
+export type UploadStatus = 'queued' | 'uploading' | 'saving' | 'done' | 'error' | 'needs_connect';
 
 export interface UploadJob {
   id: string;
@@ -63,10 +67,12 @@ export function createUploadQueue(run: UploadRunner) {
           result = { ok: false, error: e instanceof Error ? e.message : 'YouTube upload failed.' };
         }
         if (!result.ok || !result.url) {
-          const msg = result.needsConnect
-            ? 'Connect YouTube first (in the analysis app export menu), then upload again.'
-            : result.error ?? 'YouTube upload failed.';
-          patch(next.id, { status: 'error', error: msg });
+          if (result.needsConnect) {
+            // Keep the file: a connect (a real click, in the tray) then runs this job again. Later jobs are not blocked.
+            patch(next.id, { status: 'needs_connect', progress: 0, error: 'Connect YouTube to upload this video.' });
+            continue;
+          }
+          patch(next.id, { status: 'error', error: result.error ?? 'YouTube upload failed.' });
           inputs.delete(next.id);
           continue;
         }
@@ -103,12 +109,25 @@ export function createUploadQueue(run: UploadRunner) {
       const j = jobs.find((x) => x.id === id);
       if (!j || j.status === 'queued' || j.status === 'uploading' || j.status === 'saving') return;
       jobs = jobs.filter((x) => x.id !== id);
+      inputs.delete(id); // a job waiting for YouTube to be connected still holds its file: dropping it frees it
       emit();
+    },
+    /** Run every job that was waiting for YouTube to be connected again, with the files it kept. */
+    retryAllNeedingConnect(): void {
+      let any = false;
+      jobs = jobs.map((j) => {
+        if (j.status !== 'needs_connect' || !inputs.has(j.id)) return j;
+        any = true;
+        return { ...j, status: 'queued' as const, progress: 0, error: undefined };
+      });
+      if (!any) return;
+      emit();
+      void pump();
     },
     subscribe(l: () => void): () => void { listeners.add(l); return () => { listeners.delete(l); }; },
     getSnapshot(): UploadJob[] { return jobs; },
-    /** True while something is queued or on its way (the tab must not be closed). */
-    hasActive(): boolean { return jobs.some((j) => j.status === 'queued' || j.status === 'uploading' || j.status === 'saving'); },
+    /** True while something is queued, on its way, or waiting for YouTube to be connected (the tab must not be closed: the file is in memory). */
+    hasActive(): boolean { return jobs.some((j) => j.status === 'queued' || j.status === 'uploading' || j.status === 'saving' || j.status === 'needs_connect'); },
   };
 }
 

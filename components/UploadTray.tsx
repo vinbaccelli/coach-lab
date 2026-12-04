@@ -3,18 +3,33 @@
 /**
  * The tray for background uploads (lib/uploads/backgroundUploads.ts). Mounted once in the app shell, so a video
  * going to YouTube stays visible and keeps uploading while the coach moves between pages or starts an analysis.
- * Finished uploads disappear by themselves; failed ones stay until dismissed. While one runs, closing the tab asks first.
+ * Finished uploads disappear by themselves; failed ones stay until dismissed. A video waiting for YouTube to be connected
+ * shows a Connect button (a real click, so the Google popup is allowed) and goes up by itself once connected.
+ * While one runs, or waits, closing the tab asks first.
  */
 
-import { useEffect, useSyncExternalStore } from 'react';
-import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { CheckCircle2, AlertTriangle, Youtube, X } from 'lucide-react';
 import { uploadQueue, type UploadJob } from '@/lib/uploads/backgroundUploads';
+import { openYouTubeConnectPopup } from '@/lib/youtube/connectPopup';
 
 const EMPTY: UploadJob[] = [];
 
 export default function UploadTray() {
   const jobs = useSyncExternalStore(uploadQueue.subscribe, uploadQueue.getSnapshot, () => EMPTY);
-  const active = jobs.some((j) => j.status === 'queued' || j.status === 'uploading' || j.status === 'saving');
+  const active = jobs.some((j) => j.status === 'queued' || j.status === 'uploading' || j.status === 'saving' || j.status === 'needs_connect');
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  // Called straight from the button's onClick: openYouTubeConnectPopup opens the window before anything is awaited.
+  const connectYouTube = () => {
+    setConnectError(null);
+    setConnecting(true);
+    void openYouTubeConnectPopup().then((r) => {
+      setConnecting(false);
+      if (r.ok) uploadQueue.retryAllNeedingConnect();
+      else setConnectError(r.error ?? 'Could not connect YouTube.');
+    });
+  };
 
   // Closing or reloading the tab ends the upload (the file is in this page's memory): ask first.
   useEffect(() => {
@@ -47,7 +62,7 @@ export default function UploadTray() {
         return (
           <div key={j.id} data-upload-status={j.status} style={{ background: 'rgba(20,20,22,0.94)', color: '#fff', borderRadius: 12, padding: '10px 12px', fontSize: 12, boxShadow: '0 6px 24px rgba(0,0,0,0.35)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {j.status === 'done' ? <CheckCircle2 size={14} color="#4ADE80" /> : j.status === 'error' ? <AlertTriangle size={14} color="#F87171" /> : null}
+              {j.status === 'done' ? <CheckCircle2 size={14} color="#4ADE80" /> : j.status === 'error' || j.status === 'needs_connect' ? <AlertTriangle size={14} color={j.status === 'needs_connect' ? '#FBBF24' : '#F87171'} /> : null}
               <strong style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{j.label}</strong>
               {!busy && (
                 <button type="button" aria-label="Dismiss" onClick={() => uploadQueue.dismiss(j.id)} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', padding: 2 }}>
@@ -61,6 +76,22 @@ export default function UploadTray() {
               {j.status === 'saving' && 'Adding it to the timeline…'}
               {j.status === 'done' && 'Uploaded and added.'}
               {j.status === 'error' && j.error}
+              {j.status === 'needs_connect' && (
+                <>
+                  {j.error}
+                  <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={connectYouTube}
+                      disabled={connecting}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, border: 'none', background: '#CC0000', color: '#fff', fontSize: 12, fontWeight: 700, cursor: connecting ? 'wait' : 'pointer' }}
+                    >
+                      <Youtube size={13} /> {connecting ? 'Connecting…' : 'Connect YouTube'}
+                    </button>
+                    {connectError ? <span style={{ color: '#FCA5A5' }}>{connectError}</span> : null}
+                  </div>
+                </>
+              )}
             </div>
             {(j.status === 'uploading' || j.status === 'saving') && (
               <div style={{ marginTop: 6, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.15)', overflow: 'hidden' }}>

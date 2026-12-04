@@ -953,3 +953,10 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** (1) Wrote tests from the assumption that any swap is detectable, without measuring the corrupted data first (same class as LESSONS 024). (2) The first fix used a reference length from the clip's own best assignment; when limbs are genuinely crossed on every frame that reference is biased low and the correct pose looks "too long": 90 and 40 false repairs, caught only because a test with a genuine-crossing fixture existed.
 **Fix.** Measure the ratios first; use a ruler a swap cannot bias (the bone above, same frame); realistic wide-stance fixtures for the legs.
 **Class of mistake.** A detector validated only on the corruption it should catch, never on the genuine look-alike it must leave alone. Every "repair" rule needs a false-positive fixture written from the legitimate case.
+
+## 027 — A recovery path that re-reads a status the failure cannot change
+
+**Symptom.** "YouTube not connected" with no Connect button, after the grant was revoked at Google.
+**Verified root cause.** Four places handled `needsConnect` by calling `refresh()` and expecting the UI to flip to "Connect"; but the status endpoint answers "is there a stored row", which a revocation does not change, so it kept returning "connected". A fifth place (the background queue) had no recovery at all and threw the file away.
+**Fix.** The place that learns the truth (the failed upload) records it (`lib/youtube/grantState.ts`), and the shared state every button reads takes it into account.
+**Class of mistake.** A "refresh and the UI will fix itself" recovery whose refresh source cannot see the failure; and a background job that fails with an error text for something only a user click can fix (a popup needs a user gesture), instead of keeping its input and waiting. Also: a popup flow that must be tested with the app's real cross-origin headers; with them, a popup can read as closed the moment it opens.
