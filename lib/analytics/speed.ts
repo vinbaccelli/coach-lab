@@ -15,7 +15,7 @@
  * `SPEED_TIERS_VALIDATED_AGAINST_RADAR` as a caveat while it is false.
  */
 import { derivPoly, evalPoly, type BallSegment, type Poly } from '@/lib/analytics/ball/track';
-import { groundScaleAt, type Calibration } from '@/lib/analytics/calibration/court';
+import { groundScaleAt, imageToCourt, type Calibration } from '@/lib/analytics/calibration/court';
 
 export const GRAVITY = 9.81;
 export const SPEED_TIERS_VALIDATED_AGAINST_RADAR = false;
@@ -103,4 +103,45 @@ export function estimateSpeed(seg: BallSegment, o: SpeedOptions): SpeedResult {
     why += ' Calibrate the court to cross-check it.';
   }
   return { tier, kmh, why, metersPerPx: gravityScale, scaleSource: 'gravity', courtMetersPerPx: courtScale, scaleDisagreement: disagreement, t };
+}
+
+// ── Contact -> bounce average speed (works filmed from behind; needs a court calibration) ──────────
+
+export interface HitBounceSpeed {
+  tier: 'estimate' | 'unavailable';
+  kmh: number | null;
+  /** Metres between the contact ground point and the bounce, and the time between them. */
+  meters: number | null;
+  seconds: number | null;
+  bounceT: number | null;
+  why: string;
+}
+
+/**
+ * Average ball speed from contact to the next bounce: court distance / time. Both points must be on the
+ * ground for the court calibration to be valid, so the contact point used is the player's FEET (the ball
+ * is above them at contact, about the same spot on the court). An AVERAGE over the flight: lower than the
+ * speed off the racket (air drag), and always an estimate.
+ */
+export function hitToBounceSpeed(
+  contactT: number,
+  feet: { x: number; y: number } | null,
+  bounces: Array<{ t: number; x: number; y: number }>,
+  calibration: Calibration | null | undefined,
+  maxFlightSec = 2.5,
+): HitBounceSpeed {
+  const none = (why: string): HitBounceSpeed => ({ tier: 'unavailable', kmh: null, meters: null, seconds: null, bounceT: null, why });
+  if (!calibration) return none('Tap the court to get the contact-to-bounce speed.');
+  if (!feet) return none('The player’s feet were not found at contact.');
+  const b = bounces.filter((e) => e.t > contactT + 0.1 && e.t <= contactT + maxFlightSec).sort((p, q) => p.t - q.t)[0];
+  if (!b) return none('No bounce found after this shot.');
+  const p0 = imageToCourt(calibration, feet);
+  const p1 = imageToCourt(calibration, { x: b.x, y: b.y });
+  if (!p0 || !p1) return none('The court calibration cannot map these points.');
+  const meters = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+  const seconds = b.t - contactT;
+  const kmh = (meters / seconds) * 3.6;
+  if (meters < 2 || meters > 32) return { tier: 'unavailable', kmh: null, meters, seconds, bounceT: b.t, why: `The bounce is ${meters.toFixed(1)} m from the player: not a plausible shot (wrong bounce, or the calibration is off).` };
+  if (!(kmh > 5 && kmh < 250)) return { tier: 'unavailable', kmh: null, meters, seconds, bounceT: b.t, why: `${kmh.toFixed(0)} km/h is not plausible.` };
+  return { tier: 'estimate', kmh, meters, seconds, bounceT: b.t, why: `Average from contact to bounce: ${meters.toFixed(1)} m in ${seconds.toFixed(2)} s (court calibration). Lower than the speed off the racket.` };
 }

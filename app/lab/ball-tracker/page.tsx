@@ -1,24 +1,32 @@
 'use client';
 
 /**
- * LAB: ball tracker viewer (AI Analytics plan, steps A1-A3). Not part of the analysis page.
+ * LAB: AI Analytics, everything connected (plan items A1-A3, D1-D5). Not part of the analysis page.
  *
- * Open a tennis clip, press Analyze: the clip plays muted and slowly in a hidden video, each frame goes through
- * the PLACEHOLDER colour detector (lib/ballDetection.ts, yellow-green blobs; our own model replaces it later),
- * and lib/analytics/ball/track.ts links the detections into flights, fills gaps and finds bounces/hits.
- * Optionally tap court points to calibrate (lib/analytics/calibration/court.ts) for the speed cross-check.
+ * Analyze plays the clip muted and slowly in a hidden video and, per frame:
+ *  - D1 lib/analytics/ball/motionDetect.ts: ball candidates that MOVE and look like a ball (balls lying on
+ *    the court, signs and banners are ignored);
+ *  - D2 the existing MediaPipe pose (lib/mediapipePose.ts) on the same frame (every frame up to 30 per
+ *    second of video).
+ * Then: A1 tracks the ball, D3 finds shots (racket-wrist speed peaks, confirmed by the ball), A2 / D4 give
+ * speeds (gravity side-on; contact-to-bounce with court taps). The playback rate drops on its own when
+ * the device cannot keep up, so frames are not skipped.
  *
  * Nothing here is saved or uploaded. The video stays in the browser.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { detectBallInImageData } from '@/lib/ballDetection';
+import { detectMovingBalls } from '@/lib/analytics/ball/motionDetect';
 import { trackBall, evalPoly, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
-import { calibrateCourt, COURT_POINTS, type Calibration, type CourtPointName, type Tap } from '@/lib/analytics/calibration/court';
-import { estimateSpeed, SPEED_TIERS_VALIDATED_AGAINST_RADAR, type SpeedResult } from '@/lib/analytics/speed';
+import { calibrateCourt, type Calibration, type CourtPointName, type Tap } from '@/lib/analytics/calibration/court';
+import { estimateSpeed, hitToBounceSpeed, SPEED_TIERS_VALIDATED_AGAINST_RADAR, type SpeedResult, type HitBounceSpeed } from '@/lib/analytics/speed';
+import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
+import { detectFullPoseOnBitmap } from '@/lib/mediapipePose';
 
-const DETECT_W = 480;
-const ANALYSIS_RATE = 0.25;
+const DETECT_W = 640;
+/** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
+const RATES = [0.25, 0.15, 0.1] as const;
 const TRAIL_SEC = 1.2;
+const POSE_MAX_HZ = 30;
 const TAP_ORDER: CourtPointName[] = [
   'near_left_baseline', 'near_right_baseline', 'far_left_baseline', 'far_right_baseline', 'near_left_service', 'far_right_service',
   'near_right_service', 'far_left_service', 'near_center_service', 'far_center_service', 'near_center_baseline', 'far_center_baseline',
@@ -31,20 +39,32 @@ const TAP_LABEL: Record<CourtPointName, string> = {
   near_center_service: 'near service line, centre', far_center_service: 'far service line, centre',
   near_center_baseline: 'near baseline, centre', far_center_baseline: 'far baseline, centre',
 };
+const BONES: Array<[string, string]> = [
+  ['left_shoulder', 'right_shoulder'], ['left_shoulder', 'left_elbow'], ['left_elbow', 'left_wrist'],
+  ['right_shoulder', 'right_elbow'], ['right_elbow', 'right_wrist'], ['left_shoulder', 'left_hip'], ['right_shoulder', 'right_hip'],
+  ['left_hip', 'right_hip'], ['left_hip', 'left_knee'], ['left_knee', 'left_ankle'], ['right_hip', 'right_knee'], ['right_knee', 'right_ankle'],
+];
+const KIND_SHORT: Record<Shot['kind'], string> = { forehand: 'FH', backhand: 'BH', overhead: 'OH', unknown: '?' };
 
-interface Analysis { frames: BallFrame[]; fps: number; w: number; h: number; result: BallTrackResult; ms: number }
+interface Analysis {
+  frames: BallFrame[]; poses: PoseSample[]; fps: number; w: number; h: number;
+  result: BallTrackResult; shots: Shot[]; ms: number; rate: number; cameraMoves: number; poseMs: number;
+}
 
 const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
 
-export default function BallTrackerLab() {
+export default function AiAnalyticsLab() {
   const [src, setSrc] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useState({ frac: 0, rate: RATES[0] as number, stage: '' });
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [taps, setTaps] = useState<Tap[]>([]);
   const [tapping, setTapping] = useState(false);
-  const [showRaw, setShowRaw] = useState(true);
+  const [showRaw, setShowRaw] = useState(false);
+  const [showSkeleton, setShowSkeleton] = useState(true);
+  /** The court point the next click places (the coach picks a visible one; near corners are often off-screen). */
+  const [tapChoice, setTapChoice] = useState<CourtPointName | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const cancelRef = useRef(false);
@@ -53,9 +73,20 @@ export default function BallTrackerLab() {
 
   const calibration: Calibration | null = useMemo(() => (taps.length >= 4 ? calibrateCourt(taps) : null), [taps]);
 
-  const speeds: Array<{ i: number; r: SpeedResult }> = useMemo(() => {
+  const flightSpeeds: Array<{ i: number; r: SpeedResult }> = useMemo(() => {
     if (!analysis) return [];
     return analysis.result.segments.map((s, i) => ({ i, r: estimateSpeed(s, { fps: analysis.fps, calibration }) }));
+  }, [analysis, calibration]);
+
+  const shotSpeeds: Array<{ shot: Shot; hb: HitBounceSpeed; off: SpeedResult | null }> = useMemo(() => {
+    if (!analysis) return [];
+    const bounces = analysis.result.events.filter((e) => e.kind === 'bounce');
+    return analysis.shots.map((shot) => {
+      const hb = hitToBounceSpeed(shot.t, shot.feet, bounces, calibration);
+      // The flight leaving the racket: the first one starting just after contact.
+      const out = analysis.result.segments.find((s) => s.start >= shot.t - 0.05 && s.start <= shot.t + 0.3);
+      return { shot, hb, off: out ? estimateSpeed(out, { fps: analysis.fps, calibration }) : null };
+    });
   }, [analysis, calibration]);
 
   const onFile = (f: File | null) => {
@@ -67,7 +98,7 @@ export default function BallTrackerLab() {
 
   const analyze = useCallback(async () => {
     if (!src || busy) return;
-    setBusy(true); setError(null); setProgress(0); setAnalysis(null);
+    setBusy(true); setError(null); setAnalysis(null);
     cancelRef.current = false;
     const t0 = performance.now();
     const v = document.createElement('video');
@@ -75,25 +106,68 @@ export default function BallTrackerLab() {
     try {
       await new Promise<void>((res, rej) => { v.onloadedmetadata = () => res(); v.onerror = () => rej(new Error('This browser could not open the video.')); });
       if (typeof v.requestVideoFrameCallback !== 'function') throw new Error('This browser cannot read exact video frames (requestVideoFrameCallback).');
-      const scale = Math.min(1, DETECT_W / v.videoWidth);
-      const cw = Math.max(1, Math.round(v.videoWidth * scale)), ch = Math.max(1, Math.round(v.videoHeight * scale));
+      const vw = v.videoWidth, vh = v.videoHeight;
+      const scale = Math.min(1, DETECT_W / vw);
+      const cw = Math.max(1, Math.round(vw * scale)), ch = Math.max(1, Math.round(vh * scale));
       const c = document.createElement('canvas'); c.width = cw; c.height = ch;
       const ctx = c.getContext('2d', { willReadFrequently: true });
       if (!ctx) throw new Error('No 2D canvas available.');
+
+      setProgress({ frac: 0, rate: RATES[0], stage: 'Loading the skeleton model…' });
+      // Warm the pose model before playback, so the first frames are not dropped while it loads.
+      await detectFullPoseOnBitmap(c, vw, vh).catch(() => null);
+
       const frames: BallFrame[] = [];
+      const poses: PoseSample[] = [];
+      const prev: Uint8ClampedArray[] = [];
       let lastT = -1;
-      v.playbackRate = ANALYSIS_RATE;
+      let lastPoseT = -Infinity;
+      let rateIdx = 0;
+      let busyMs = 0, poseMsSum = 0, poseN = 0, cameraMoves = 0;
+      const dts: number[] = [];
+      v.playbackRate = RATES[rateIdx];
+      setProgress({ frac: 0, rate: RATES[0], stage: 'Analyzing' });
       await new Promise<void>((resolve, reject) => {
-        const cb = (_now: number, meta: VideoFrameCallbackMetadata) => {
+        let working = false;
+        const cb = async (_now: number, meta: VideoFrameCallbackMetadata) => {
           if (cancelRef.current) { v.pause(); resolve(); return; }
-          if (meta.mediaTime > lastT + 1e-4) {
+          if (!v.ended) v.requestVideoFrameCallback(cb);
+          if (working || meta.mediaTime <= lastT + 1e-4) return;
+          working = true;
+          const s0 = performance.now();
+          try {
+            if (lastT >= 0) dts.push(meta.mediaTime - lastT);
             lastT = meta.mediaTime;
             ctx.drawImage(v, 0, 0, cw, ch);
-            const hit = detectBallInImageData(ctx.getImageData(0, 0, cw, ch), cw, ch);
-            frames.push({ t: meta.mediaTime, candidates: hit ? [{ x: hit.x / scale, y: hit.y / scale, score: 0.8 }] : [] });
-            if (v.duration > 0) setProgress(Math.min(1, meta.mediaTime / v.duration));
+            const rgba = ctx.getImageData(0, 0, cw, ch).data;
+            let cands: BallFrame['candidates'] = [];
+            if (prev.length === 2) {
+              const r = detectMovingBalls(rgba, prev[1], prev[0], cw, ch);
+              if (r.cameraMoved) cameraMoves++;
+              cands = r.candidates.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
+            }
+            prev.push(rgba); if (prev.length > 2) prev.shift();
+            frames.push({ t: meta.mediaTime, candidates: cands });
+            if (meta.mediaTime - lastPoseT >= 1 / POSE_MAX_HZ - 1e-3) {
+              const p0 = performance.now();
+              const kps = await detectFullPoseOnBitmap(c, vw, vh).catch(() => null);
+              poseMsSum += performance.now() - p0; poseN++;
+              poses.push({ t: meta.mediaTime, kps });
+              lastPoseT = meta.mediaTime;
+            }
+          } finally {
+            const spent = performance.now() - s0;
+            busyMs = busyMs * 0.8 + spent * 0.2;
+            // Keep up or slow down: the wall time between two video frames at this rate is (1/fps)/rate.
+            const fpsEst = dts.length > 5 ? 1 / Math.max(1e-3, median(dts.slice(-30))) : 30;
+            const budget = (1000 / fpsEst) / RATES[rateIdx];
+            if (busyMs > 0.8 * budget && rateIdx < RATES.length - 1) {
+              rateIdx++;
+              try { v.playbackRate = RATES[rateIdx]; } catch { rateIdx--; }
+            }
+            if (v.duration > 0) setProgress({ frac: Math.min(1, meta.mediaTime / v.duration), rate: RATES[rateIdx], stage: 'Analyzing' });
+            working = false;
           }
-          if (!v.ended) v.requestVideoFrameCallback(cb);
         };
         v.onended = () => resolve();
         v.onerror = () => reject(new Error('Playback failed during analysis.'));
@@ -105,9 +179,11 @@ export default function BallTrackerLab() {
       const diffs: number[] = [];
       for (let i = 1; i < frames.length; i++) diffs.push(frames[i].t - frames[i - 1].t);
       const fps = 1 / Math.max(1e-3, median(diffs));
-      const diag = Math.hypot(v.videoWidth, v.videoHeight);
-      const result = trackBall(frames, { fps, frameDiagPx: diag });
-      setAnalysis({ frames, fps, w: v.videoWidth, h: v.videoHeight, result, ms: performance.now() - t0 });
+      const result = trackBall(frames, { fps, frameDiagPx: Math.hypot(vw, vh) });
+      const shots = detectShots(poses, result);
+      // Lab debugging aid: the raw analysis, readable from the browser console (nothing leaves the page).
+      (window as unknown as { __aiLab?: unknown }).__aiLab = { frames, poses, fps, w: vw, h: vh };
+      setAnalysis({ frames, poses, fps, w: vw, h: vh, result, shots, ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0 });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Analysis failed.');
     } finally {
@@ -116,7 +192,7 @@ export default function BallTrackerLab() {
     }
   }, [src, busy]);
 
-  // Overlay: trail of the tracked ball, bounce / hit markers, raw detections, calibration taps.
+  // Overlay: skeleton, ball trail, bounces, numbered shots, calibration taps.
   useEffect(() => {
     const cv = overlayRef.current, vd = videoRef.current;
     if (!cv || !vd || !analysis) return;
@@ -129,8 +205,21 @@ export default function BallTrackerLab() {
       g.clearRect(0, 0, w, h);
       const t = vd.currentTime;
       const u = Math.max(1, w / 900);
+      if (showSkeleton && analysis.poses.length) {
+        let best = analysis.poses[0];
+        for (const p of analysis.poses) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+        if (best.kps && Math.abs(best.t - t) < 0.1) {
+          const by = new Map(best.kps.map((k) => [k.name, k]));
+          g.strokeStyle = 'rgba(10,132,255,0.9)'; g.lineWidth = 3 * u;
+          for (const [a, b] of BONES) {
+            const p = by.get(a), q = by.get(b);
+            if (!p || !q || p.score < 0.3 || q.score < 0.3) continue;
+            g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke();
+          }
+        }
+      }
       if (showRaw) {
-        g.fillStyle = 'rgba(255,255,255,0.55)';
+        g.fillStyle = 'rgba(255,255,255,0.6)';
         for (const f of analysis.frames) {
           if (f.t > t || f.t < t - TRAIL_SEC) continue;
           for (const c of f.candidates) { g.beginPath(); g.arc(c.x, c.y, 3 * u, 0, 6.3); g.fill(); }
@@ -139,7 +228,7 @@ export default function BallTrackerLab() {
       for (const seg of analysis.result.segments) {
         if (seg.start > t || seg.end < t - TRAIL_SEC) continue;
         g.lineWidth = 3 * u; g.lineCap = 'round';
-        let prev: { x: number; y: number; t: number } | null = null;
+        let prev: { x: number; y: number } | null = null;
         for (const p of seg.points) {
           if (p.t > t) break;
           if (prev && p.t >= t - TRAIL_SEC) {
@@ -154,11 +243,18 @@ export default function BallTrackerLab() {
           g.fillStyle = '#ffd60a'; g.beginPath(); g.arc(evalPoly(seg.fitX, t), evalPoly(seg.fitY, t), 6 * u, 0, 6.3); g.fill();
         }
       }
+      g.font = `bold ${15 * u}px sans-serif`;
       for (const e of analysis.result.events) {
-        if (e.t > t || e.t < t - 1.5) continue;
-        g.strokeStyle = e.kind === 'bounce' ? '#30d158' : '#ff453a'; g.lineWidth = 3 * u;
-        g.beginPath(); g.arc(e.x, e.y, 14 * u, 0, 6.3); g.stroke();
-        g.fillStyle = g.strokeStyle; g.font = `${14 * u}px sans-serif`; g.fillText(e.kind, e.x + 18 * u, e.y - 8 * u);
+        if (e.kind !== 'bounce' || e.t > t || e.t < t - 1.5) continue;
+        g.strokeStyle = '#30d158'; g.lineWidth = 3 * u;
+        g.beginPath(); g.ellipse(e.x, e.y, 16 * u, 8 * u, 0, 0, 6.3); g.stroke();
+      }
+      for (const s of analysis.shots) {
+        if (s.t > t || s.t < t - 1.5) continue;
+        g.strokeStyle = s.ballConfirmed ? '#ff453a' : 'rgba(255,69,58,0.55)'; g.lineWidth = 3 * u;
+        g.setLineDash(s.ballConfirmed ? [] : [5 * u, 5 * u]);
+        g.beginPath(); g.arc(s.contact.x, s.contact.y, 18 * u, 0, 6.3); g.stroke(); g.setLineDash([]);
+        g.fillStyle = '#ff453a'; g.fillText(`#${s.n} ${KIND_SHORT[s.kind]}`, s.contact.x + 22 * u, s.contact.y - 10 * u);
       }
       g.font = `${13 * u}px sans-serif`;
       taps.forEach((tp) => {
@@ -168,24 +264,26 @@ export default function BallTrackerLab() {
     };
     draw();
     return () => cancelAnimationFrame(raf);
-  }, [analysis, showRaw, taps]);
+  }, [analysis, showRaw, showSkeleton, taps]);
 
-  const nextTap = TAP_ORDER.find((n) => !taps.some((t) => t.name === n)) ?? null;
+  const freePoints = TAP_ORDER.filter((n) => !taps.some((t) => t.name === n));
+  const nextTap = tapChoice && freePoints.includes(tapChoice) ? tapChoice : freePoints[0] ?? null;
   const onOverlayClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!tapping || !nextTap || !analysis) return;
     const r = e.currentTarget.getBoundingClientRect();
     setTaps((p) => [...p, { name: nextTap, image: { x: ((e.clientX - r.left) / r.width) * analysis.w, y: ((e.clientY - r.top) / r.height) * analysis.h } }]);
+    setTapChoice(null);
   };
-
-  const tierColor = (t: SpeedResult['tier']) => (t === 'measured' ? '#1f8a3b' : t === 'estimate' ? '#b25e00' : '#6e6e73');
+  const seek = (t: number) => { if (videoRef.current) { videoRef.current.pause(); videoRef.current.currentTime = Math.max(0, t); } };
+  const tierColor = (t: string) => (t === 'measured' ? '#1f8a3b' : t === 'estimate' ? '#b25e00' : '#6e6e73');
 
   return (
     <div style={{ height: '100dvh', overflowY: 'auto', background: 'var(--cl-bg-primary)', color: 'var(--cl-text-primary)' }}>
     <main style={{ maxWidth: 980, margin: '0 auto', padding: '20px 16px 60px' }}>
-      <h1 style={{ fontSize: 22, margin: '0 0 4px' }}>Ball tracker lab</h1>
+      <h1 style={{ fontSize: 22, margin: '0 0 4px' }}>AI Analytics lab</h1>
       <p style={{ opacity: 0.75, margin: '0 0 16px', fontSize: 14 }}>
-        Experimental. Detection uses a placeholder yellow-green colour finder, so expect misses on clips where the ball is small or the background is yellow.
-        What you are testing here is the tracking, trail, bounce/hit detection and speed logic. Nothing is saved or uploaded.
+        Experimental. Ball (moving yellow-green objects), skeleton, shots and speeds, all from this one video. The ball finder is
+        classical (no trained model yet), so expect misses on small or blurred balls. Nothing is saved or uploaded.
       </p>
 
       <input type="file" accept="video/*" onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
@@ -194,7 +292,7 @@ export default function BallTrackerLab() {
         <div style={{ margin: '14px 0', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <button onClick={analyze} disabled={busy} style={btn}>{busy ? 'Analyzing…' : analysis ? 'Analyze again' : 'Analyze'}</button>
           {busy && <button onClick={() => { cancelRef.current = true; }} style={btn}>Cancel</button>}
-          {busy && <span style={{ fontSize: 13, opacity: 0.8 }}>{Math.round(progress * 100)}% (plays at {ANALYSIS_RATE}× speed, so it takes about {ANALYSIS_RATE > 0 ? Math.round(1 / ANALYSIS_RATE) : 0}× the clip length)</span>}
+          {busy && <span style={{ fontSize: 13, opacity: 0.8 }}>{progress.stage} {Math.round(progress.frac * 100)}% · playing at {progress.rate}× so no frame is skipped</span>}
         </div>
       )}
       {error && <p role="alert" style={{ color: '#c62828' }}>{error}</p>}
@@ -212,67 +310,83 @@ export default function BallTrackerLab() {
       {analysis && (
         <>
           <p style={{ fontSize: 13, opacity: 0.8 }}>
-            {analysis.frames.length} frames read at about {analysis.fps.toFixed(1)} fps in {(analysis.ms / 1000).toFixed(1)} s ·
-            {' '}{analysis.frames.filter((f) => f.candidates.length).length} frames with a detection ·
-            {' '}<b>{analysis.result.segments.length}</b> flights, <b>{analysis.result.events.length}</b> bounce/hit moments.
-            {' '}<label><input type="checkbox" checked={showRaw} onChange={(e) => setShowRaw(e.target.checked)} /> show raw detections (white dots)</label>
+            {analysis.frames.length} frames at {analysis.fps.toFixed(0)} fps · analysed in {(analysis.ms / 1000).toFixed(0)} s (ended at {analysis.rate}× speed, skeleton {analysis.poseMs.toFixed(0)} ms/frame) ·
+            {' '}<b>{analysis.shots.length}</b> shots, <b>{analysis.result.segments.length}</b> ball flights, <b>{analysis.result.events.filter((e) => e.kind === 'bounce').length}</b> bounces
+            {analysis.cameraMoves > 0 && <> · {analysis.cameraMoves} frames skipped for camera movement</>}
           </p>
-          <p style={{ fontSize: 12, opacity: 0.7, margin: '0 0 10px' }}>
-            Yellow line = tracked flight (dashed = filled in where the detector missed). Green ring = bounce candidate, red ring = hit/deflection candidate.
+          <div style={{ fontSize: 13, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+            <label><input type="checkbox" checked={showSkeleton} onChange={(e) => setShowSkeleton(e.target.checked)} /> skeleton</label>
+            <label><input type="checkbox" checked={showRaw} onChange={(e) => setShowRaw(e.target.checked)} /> raw ball detections (white dots)</label>
+          </div>
+          <p style={{ fontSize: 12, opacity: 0.7, margin: '6px 0 10px' }}>
+            Red circle + “#3 FH” = shot 3, forehand, at contact (solid = the ball confirms it, dashed = skeleton only). Yellow line = ball flight. Green oval = bounce.
           </p>
 
           <section style={card}>
-            <b>Court calibration (optional, for the speed cross-check)</b>
+            <b>Shots</b>
+            {!SPEED_TIERS_VALIDATED_AGAINST_RADAR && <div style={{ fontSize: 12, color: '#b25e00', margin: '4px 0 6px' }}>Speeds are not yet checked against a radar.</div>}
+            {shotSpeeds.length === 0 && <div style={{ fontSize: 13, opacity: 0.8 }}>No shots found (the skeleton did not see a fast racket-arm swing).</div>}
+            {shotSpeeds.map(({ shot, hb, off }) => (
+              <div key={shot.n} style={{ borderTop: '1px solid var(--cl-border-subtle)', padding: '8px 0', fontSize: 13 }}>
+                <button style={{ ...btn, padding: '2px 8px' }} onClick={() => seek(shot.t - 0.6)}>#{shot.n} · {shot.t.toFixed(2)} s</button>{' '}
+                <b>{shot.kind}</b> ({shot.hand}-handed){' '}
+                · {shot.ballConfirmed ? 'ball confirms contact' : 'skeleton only (ball not seen at contact)'}
+                {shot.contactHeight !== null && <> · contact height {shot.contactHeight < 0.35 ? 'low (below the waist)' : shot.contactHeight > 1 ? 'high (above the shoulders)' : 'waist to chest'}</>}
+                <div>
+                  Contact → bounce: {hb.kmh !== null ? <span style={{ color: tierColor(hb.tier), fontWeight: 600 }}>{hb.kmh.toFixed(0)} km/h (estimate)</span> : <span style={{ color: tierColor('unavailable') }}>unavailable</span>}
+                  <span style={{ opacity: 0.7 }}> · {hb.why}</span>
+                </div>
+                {off && (
+                  <div>
+                    Off the racket (gravity method): {off.kmh !== null ? <span style={{ color: tierColor(off.tier), fontWeight: 600 }}>{off.kmh.toFixed(0)} km/h ({off.tier})</span> : <span style={{ color: tierColor('unavailable') }}>unavailable</span>}
+                    <span style={{ opacity: 0.7 }}> · {off.why}</span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </section>
+
+          <section style={card}>
+            <b>Court calibration (needed for contact → bounce speed)</b>
             <div style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 8px' }}>
-              Pause on a frame where the court lines are visible, press Start, then click each point in order. 4 points is the minimum; 6 lets it tell you which click to redo.
+              Pause on a frame where the court lines are visible, press Start, choose a point you can see from the list, then click it on the video. Repeat. 4 points is the minimum; 6 lets it tell you which click to redo. The camera must not move during the clip.
             </div>
             <button style={btn} onClick={() => setTapping((x) => !x)}>{tapping ? 'Stop tapping' : 'Start tapping'}</button>{' '}
             <button style={btn} onClick={() => setTaps((p) => p.slice(0, -1))} disabled={!taps.length}>Undo last</button>{' '}
             <button style={btn} onClick={() => setTaps([])} disabled={!taps.length}>Clear</button>
-            {tapping && nextTap && <div style={{ marginTop: 8, fontSize: 14 }}>Click: <b>{TAP_LABEL[nextTap]}</b> ({taps.length} placed)</div>}
+            {tapping && nextTap && (
+              <div style={{ marginTop: 8, fontSize: 14 }}>
+                Next click places:{' '}
+                <select value={nextTap} onChange={(e) => setTapChoice(e.target.value as CourtPointName)} style={{ fontSize: 14 }}>
+                  {freePoints.map((n) => <option key={n} value={n}>{TAP_LABEL[n]}</option>)}
+                </select>{' '}
+                ({taps.length} placed). Pick a point you can see, then click it on the video.
+              </div>
+            )}
             {calibration && (
               <div style={{ marginTop: 8, fontSize: 13 }}>
                 Calibrated with {calibration.taps} points. Average click error {calibration.rmsPx.toFixed(1)} px.
                 {calibration.taps >= 6 && calibration.worst.px > 3 && <> Redo: <b>{TAP_LABEL[calibration.worst.name]}</b> ({calibration.worst.px.toFixed(0)} px off).</>}
-                {calibration.taps < 6 && <> Add 2 more points to check the clicks.</>}
+                {calibration.taps < 6 && <> Add more points to check the clicks.</>}
               </div>
             )}
           </section>
 
-          <section style={card}>
-            <b>Flights and speed</b>
-            {!SPEED_TIERS_VALIDATED_AGAINST_RADAR && (
-              <div style={{ fontSize: 12, color: '#b25e00', margin: '4px 0 8px' }}>
-                Speeds are NOT yet checked against a radar. “measured” is a provisional label until that test is done.
-              </div>
-            )}
-            {speeds.length === 0 && <div style={{ fontSize: 13, opacity: 0.8 }}>No ball flights found. Try a clip where the ball is larger or the background is not yellow.</div>}
-            {speeds.map(({ i, r }) => {
+          <details style={card}>
+            <summary style={{ cursor: 'pointer' }}><b>Ball flights ({flightSpeeds.length})</b> (details)</summary>
+            {flightSpeeds.map(({ i, r }) => {
               const s = analysis.result.segments[i];
               return (
-                <div key={i} style={{ borderTop: '1px solid var(--cl-border-subtle)', padding: '8px 0', fontSize: 13 }}>
-                  <button style={{ ...btn, padding: '2px 8px' }} onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.max(0, s.start - 0.2); }}>
-                    {s.start.toFixed(2)}–{s.end.toFixed(2)} s
-                  </button>{' '}
-                  confidence {(s.confidence * 100).toFixed(0)}% · {s.points.filter((p) => !p.interpolated).length} detected + {s.points.filter((p) => p.interpolated).length} filled ·{' '}
-                  <span style={{ color: tierColor(r.tier), fontWeight: 600 }}>{r.tier}</span>
-                  {r.kmh !== null && <b> {r.kmh.toFixed(0)} km/h</b>}
-                  <div style={{ opacity: 0.7 }}>{r.why}</div>
-                  {r.courtMetersPerPx !== null && r.metersPerPx !== null && (
-                    <div style={{ opacity: 0.55 }}>scale from gravity {(r.metersPerPx * 1000).toFixed(2)} mm/px · from court {(r.courtMetersPerPx * 1000).toFixed(2)} mm/px</div>
-                  )}
+                <div key={i} style={{ borderTop: '1px solid var(--cl-border-subtle)', padding: '6px 0', fontSize: 12 }}>
+                  <button style={{ ...btn, padding: '1px 6px', fontSize: 12 }} onClick={() => seek(s.start - 0.2)}>{s.start.toFixed(2)}–{s.end.toFixed(2)} s</button>{' '}
+                  confidence {(s.confidence * 100).toFixed(0)}% · {s.points.filter((p) => !p.interpolated).length} seen + {s.points.filter((p) => p.interpolated).length} filled ·{' '}
+                  <span style={{ color: tierColor(r.tier) }}>{r.tier}{r.kmh !== null ? ` ${r.kmh.toFixed(0)} km/h` : ''}</span>
                 </div>
               );
             })}
-            {analysis.result.events.length > 0 && (
-              <div style={{ borderTop: '1px solid var(--cl-border-subtle)', paddingTop: 8, fontSize: 13 }}>
-                Moments: {analysis.result.events.map((e) => `${e.kind} at ${e.t.toFixed(2)} s`).join(', ')}
-              </div>
-            )}
-          </section>
+          </details>
         </>
       )}
-      <p style={{ fontSize: 12, opacity: 0.5, marginTop: 20 }}>Court points available: {Object.keys(COURT_POINTS).length}.</p>
     </main>
     </div>
   );
