@@ -180,30 +180,37 @@ export function detectShots(poses: PoseSample[], ball: BallTrackResult | null, o
     if (isMax) peaks.push(i);
   }
 
-  const shots: Shot[] = [];
-  for (const i of peaks) {
+  // Slow motion: the swing thresholds and windows above are in real time. A clip whose fastest wrist never reaches the
+  // swing threshold is slowed down (measured: the 8x slow-motion demo peaks at 1.7 torso lengths/s, real forehands at
+  // 10-13), so windows are stretched by the factor that would bring its peak to a real swing (10).
+  const clipMax = sp.reduce<number>((m, v) => (v !== null && v > m ? v : m), 0);
+  const slow = clipMax >= 0.5 && clipMax < o.minPeak ? Math.min(10, 10 / clipMax) : 1;
+
+  const wristAtFor = (time: number): Pt | null => {
+    let best = -1, bd = Infinity;
+    for (let j = 0; j < ordered.length; j++) { const d = Math.abs(ordered[j].t - time); if (d < bd) { bd = d; best = j; } }
+    return best >= 0 && bd <= 0.1 ? kp(ordered[best].kps, `${hand}_wrist`, o.minScore) : null;
+  };
+
+  /** Build one shot at pose sample `i`. `voteSec`: how far back the stroke side is read; `peak`: the swing's top speed. */
+  const makeShot = (i: number, conf: { t: number; at: Pt } | null, voteSec: number, peak: number): Shot | null => {
     const s = ordered[i];
     const w = kp(s.kps, `${hand}_wrist`, o.minScore);
     const tr = torso(s.kps, o.minScore);
-    if (!w || !tr) continue;
-    const wristAt = (time: number): Pt | null => {
-      const near = ordered.reduce((b, p) => (Math.abs(p.t - time) < Math.abs(b.t - time) ? p : b), s);
-      return Math.abs(near.t - time) <= 0.1 ? kp(near.kps, `${hand}_wrist`, o.minScore) : null;
-    };
-    const conf = ballConfirm(ball, s.t, wristAt, tr.len);
+    if (!w || !tr) return null;
     // Pose at the contact moment (the ball's time when confirmed), for classification.
     const at = conf ? ordered.reduce((b, p) => (Math.abs(p.t - conf.t) < Math.abs(b.t - conf.t) ? p : b), s) : s;
     const atContact = classify(at.kps ?? s.kps, hand, o.minScore);
-    // Stroke side is read during the SWING into contact: the frames up to 0.3 s before contact where the racket
+    // Stroke side is read during the SWING into contact: the frames up to `voteSec` before contact where the racket
     // wrist moves at >= 40% of this swing's peak speed (a standing arm says nothing about the stroke). Measured on
     // a real clip: a contact detected 0.1-0.3 s late caught the follow-through, racket over the opposite
     // shoulder, and read a forehand as a backhand.
     const tc = conf ? conf.t : s.t;
-    const fast = 0.4 * (sp[i] ?? 0);
+    const fast = 0.4 * peak;
     const votes = { forehand: 0, backhand: 0, overhead: 0 };
     for (let j = 0; j < ordered.length; j++) {
       const p = ordered[j];
-      if (p.t < tc - 0.3 || p.t > tc - 0.02) continue;
+      if (p.t < tc - voteSec || p.t > tc - 0.02) continue;
       const v = sp[j];
       if (v === null || v < fast) continue;
       const k = classify(p.kps, hand, o.minScore).kind;
@@ -213,8 +220,8 @@ export function detectShots(poses: PoseSample[], ball: BallTrackResult | null, o
     const cls = { kind: votes[best] > 0 ? best : atContact.kind, height: atContact.height };
     const aL = kp(at.kps, 'left_ankle', o.minScore), aR = kp(at.kps, 'right_ankle', o.minScore);
     const wAt = kp(at.kps, `${hand}_wrist`, o.minScore) ?? w;
-    shots.push({
-      n: shots.length + 1,
+    return {
+      n: 0,
       t: conf ? conf.t : s.t,
       kind: cls.kind,
       hand,
@@ -222,9 +229,51 @@ export function detectShots(poses: PoseSample[], ball: BallTrackResult | null, o
       contact: conf ? conf.at : { x: wAt.x, y: wAt.y },
       feet: aL && aR ? mid(aL, aR) : null,
       ballConfirmed: !!conf,
-      peakWristSpeed: sp[i] ?? 0,
+      peakWristSpeed: peak,
       contactHeight: cls.height,
-    });
+    };
+  };
+
+  let shots: Shot[] = [];
+  for (const i of peaks) {
+    const tr = torso(ordered[i].kps, o.minScore);
+    if (!tr) continue;
+    const conf = ballConfirm(ball, ordered[i].t, wristAtFor, tr.len);
+    const shot = makeShot(i, conf, 0.3, sp[i] ?? 0);
+    if (shot) shots.push(shot);
   }
+
+  // Ball first: a hit is the ball changing direction AT the racket wrist, at any speed. The wrist-peak pass needs a
+  // swing at real-time speed with the ball found within 0.3 s of it; in slow motion the ball is hit up to a second
+  // after the wrist's top speed. A direction change with the racket hand there, and the hand moving, is a shot.
+  // Only in slow motion: in a real-time clip the wrist-peak pass already finds every swing, and this pass measured
+  // false shots there (a ball passing the hand of a standing player).
+  if (ball && slow > 1) {
+    const keep = Math.min(2, 0.4 * slow);
+    for (const e of ball.events) {
+      if (e.kind !== 'deflection') continue;
+      if (shots.some((x) => x.ballConfirmed && Math.abs(x.t - e.t) < keep)) continue;
+      let ni = -1, nd = Infinity;
+      for (let j = 0; j < ordered.length; j++) { const d = Math.abs(ordered[j].t - e.t); if (d < nd) { nd = d; ni = j; } }
+      if (ni < 0 || nd > 0.1) continue;
+      const tr = torso(ordered[ni].kps, o.minScore);
+      const w = kp(ordered[ni].kps, `${hand}_wrist`, o.minScore);
+      if (!tr || !w || Math.hypot(e.x - w.x, e.y - w.y) > RACKET_REACH * tr.len) continue;
+      // The racket hand must be moving around the hit (a ball bouncing off a resting hand is not a shot).
+      let local = 0;
+      for (let j = 0; j < ordered.length; j++) {
+        const v = sp[j];
+        if (v !== null && ordered[j].t >= e.t - 0.5 * slow && ordered[j].t <= e.t + 0.1 && v > local) local = v;
+      }
+      if (local < 0.5 * clipMax) continue;
+      const shot = makeShot(ni, { t: e.t, at: { x: e.x, y: e.y } }, 0.3 * slow, local);
+      if (!shot) continue;
+      // The ball now confirms this swing: drop an unconfirmed wrist-peak guess it replaces.
+      shots = shots.filter((x) => x.ballConfirmed || Math.abs(x.t - e.t) > keep);
+      shots.push(shot);
+    }
+  }
+  shots.sort((x, y) => x.t - y.t);
+  shots.forEach((x, k) => { x.n = k + 1; });
   return shots;
 }

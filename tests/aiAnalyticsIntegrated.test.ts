@@ -108,6 +108,31 @@ test('D3: a ball changing direction at the wrist confirms the shot and moves con
   assert.deepEqual(s.contact, { x: 660, y: 345 });
 });
 
+/** The same player filmed in `slow`x slow motion: every movement takes `slow` times longer in media time. */
+function slowPoses(swings: Array<{ t: number; side: 1 | -1 }>, slow: number, dur = 6, fps = 30): PoseSample[] {
+  return Array.from({ length: Math.round(dur * slow * fps) }, (_, i) => ({ t: i / fps, kps: player(i / fps / slow, swings) }));
+}
+
+test('D3: an 8x slow-motion forehand is a shot when the ball changes direction at the racket', () => {
+  // Measured on the real slow-motion demo clip: the wrist peaks at 1.7 torso lengths/s (real forehands: 10-13, the swing
+  // threshold is 6), so no swing was found and there was no contact circle. The ball's own hit is what finds it.
+  const p = slowPoses([{ t: 1, side: 1 }], 8);
+  const hit: BallTrackResult = { segments: [], events: [{ kind: 'deflection', t: 8.4, x: 700, y: 345, angleDeg: 120 }] };
+  const shots = detectShots(p, hit);
+  assert.equal(shots.length, 1, JSON.stringify(shots.map((x) => [x.t, x.kind])));
+  assert.equal(shots[0].ballConfirmed, true);
+  assert.equal(shots[0].kind, 'forehand');
+  assert.equal(shots[0].t, 8.4);
+  assert.deepEqual(shots[0].contact, { x: 700, y: 345 });
+});
+
+test('D3: slow motion without a hit at the racket finds nothing (no ball, or a direction change far from the hand)', () => {
+  const p = slowPoses([{ t: 1, side: 1 }], 8);
+  assert.equal(detectShots(p, null).length, 0);
+  const far: BallTrackResult = { segments: [], events: [{ kind: 'deflection', t: 8.4, x: 100, y: 600, angleDeg: 120 }] };
+  assert.equal(detectShots(p, far).length, 0);
+});
+
 test('D3: standing still produces no shots; the faster wrist is the racket hand', () => {
   assert.equal(detectShots(poses([]), null).length, 0);
   assert.equal(guessHand(poses([{ t: 1, side: 1 }])), 'right');

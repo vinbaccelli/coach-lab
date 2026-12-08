@@ -83,6 +83,32 @@ test('a hit (ball sent back the other way): a deflection, not a bounce', () => {
   assert.ok(Math.abs(r.events[0].t - 0.4) <= 1 / FPS);
 });
 
+test('real slow-motion clip: stray detections after the ball leaves the frame do not erase the flight or its hit', () => {
+  // Real ball detections (AngleMotion demo clip, 1280x720, read at 20 fps, 8.3 s to 11 s): the ball comes in from the
+  // right, is hit at ~9.55 s and leaves the frame at x=1246; a few stray detections follow. Before the fix the stray
+  // tracks were joined onto the end of the outgoing flight (the old reach was "anywhere the ball could possibly go"),
+  // the joined chain failed the curve fit and the outgoing flight and the hit were lost.
+  const rows: Array<[number, number[][]]> = [[8.3,[]],[8.35,[]],[8.4,[[1267,422,1]]],[8.433,[]],[8.483,[[1233,418,1],[648,234,0.39]]],[8.517,[]],[8.567,[[1197,414,1]]],[8.6,[]],[8.65,[[1161,410,1]]],[8.7,[[1142,407,0.98]]],[8.733,[[1124,406,0.98]]],[8.783,[[1107,404,0.98]]],[8.817,[[1090,403,0.98]]],[8.867,[[1072,401,0.99]]],[8.9,[[1055,399,0.99],[649,268,0.37]]],[8.95,[[1037,398,0.99]]],[8.983,[[1027,398,0.51]]],[9.033,[[1003,396,1]]],[9.083,[[983,395,1]]],[9.133,[[968,394,1]]],[9.183,[[951,393,1]]],[9.217,[[934,392,1],[675,273,0.63],[655,268,0.6]]],[9.25,[[917,391,1]]],[9.3,[[900,391,1],[680,273,0.46]]],[9.333,[[883,390,1],[662,264,0.73]]],[9.4,[[850,389,1]]],[9.433,[]],[9.483,[[817,389,1],[847,639,0.82],[857,667,0.67],[867,693,0.63],[852,654,0.6]]],[9.533,[[799,388,1]]],[9.583,[]],[9.633,[[844,379,1]]],[9.667,[[894,374,1]]],[9.717,[[945,368,1],[534,654,0.57]]],[9.75,[[995,362,1],[534,652,0.35]]],[9.8,[[1045,357,1]]],[9.85,[[1095,352,1]]],[9.883,[[1145,347,1]]],[9.933,[[1196,341,1]]],[9.967,[[1246,336,1]]],[10.017,[]],[10.067,[]],[10.1,[]],[10.15,[]],[10.183,[]],[10.233,[]],[10.283,[]],[10.317,[[524,646,0.68],[510,657,0.62]]],[10.367,[]],[10.417,[]],[10.467,[]],[10.517,[]],[10.567,[]],[10.617,[[567,698,0.36]]],[10.65,[[522,641,0.52]]],[10.7,[]],[10.767,[]],[10.8,[]],[10.85,[]],[10.9,[[524,637,0.71]]],[10.95,[]],[11,[]]];
+  const fr: BallFrame[] = rows.map(([t, cs]) => ({ t, candidates: cs.map(([x, y, score]) => ({ x, y, score })) }));
+  const r = trackBall(fr, { fps: 20, frameDiagPx: Math.hypot(1280, 720) });
+  const desc = r.segments.map((s) => `${s.start.toFixed(2)}-${s.end.toFixed(2)}`).join(', ');
+  assert.ok(r.segments.some((s) => s.start < 8.6 && s.end > 9.3 && s.end < 9.7), `incoming flight kept: ${desc}`);
+  assert.ok(r.segments.some((s) => s.start > 9.5 && s.start < 9.8 && s.end > 9.9), `outgoing flight kept: ${desc}`);
+  assert.ok(r.events.some((e) => e.kind === 'deflection' && Math.abs(e.t - 9.57) <= 0.15), 'the hit is found');
+});
+
+test('real slow-motion clip, second read: a long gap must not pull the flight onto a stray detection', () => {
+  // The same clip read a second time (frames arrive at slightly different times when the analysis drops frames). After
+  // the ball leaves the right edge (9.95 s) the next stray detection is 7 frames later and 800 px away. The unbounded
+  // quadratic prediction swung back across that gap, put the stray inside the gate and the flight was dragged onto it.
+  const rows: Array<[number, number[][]]> = [[8.333,[]],[8.367,[[1275,425,0.82]]],[8.417,[[1266,422,1]]],[8.467,[[1249,419,0.99]]],[8.517,[[1231,418,1]]],[8.567,[[1197,414,1]]],[8.617,[[1178,411,0.98]]],[8.667,[[1159,409,0.99]]],[8.733,[[1126,406,1],[640,272,0.59]]],[8.783,[[1107,404,0.98]]],[8.817,[[1090,403,0.98]]],[8.883,[[1072,401,0.99]]],[8.917,[[1055,399,0.99],[649,268,0.37]]],[8.967,[[1037,398,0.99]]],[9.017,[[1027,398,0.51]]],[9.067,[[987,395,1]]],[9.1,[]],[9.15,[[952,393,1],[726,216,0.81]]],[9.2,[[934,392,1],[674,273,0.77],[654,268,0.71]]],[9.233,[[917,391,1]]],[9.283,[[900,391,1],[680,273,0.46]]],[9.317,[[883,390,1],[662,264,0.69]]],[9.383,[[866,389,1]]],[9.433,[[849,389,1]]],[9.467,[[840,389,0.47]]],[9.517,[[815,388,1]]],[9.567,[[827,588,0.71]]],[9.617,[[844,379,1]]],[9.65,[[894,374,1]]],[9.7,[[945,368,1],[534,654,0.57]]],[9.75,[[995,362,1],[534,652,0.35]]],[9.783,[[1045,357,1]]],[9.817,[[1095,352,1]]],[9.867,[[1145,347,1]]],[9.9,[[1196,341,1]]],[9.95,[[1246,336,1]]],[9.983,[[521,658,0.42]]],[10.033,[]],[10.067,[]],[10.117,[]],[10.167,[]],[10.2,[[530,644,0.44]]],[10.267,[[510,659,0.36]]],[10.3,[]],[10.333,[[524,646,0.68],[510,657,0.62]]],[10.383,[]],[10.417,[]],[10.467,[]],[10.517,[]],[10.55,[]],[10.6,[]],[10.65,[]],[10.683,[]],[10.733,[]],[10.767,[]],[10.817,[]],[10.867,[]],[10.917,[[569,685,0.4]]],[10.983,[]],[11.033,[]],[11.083,[]],[11.133,[]],[11.183,[]],[11.233,[]],[11.283,[]],[11.333,[]],[11.383,[]],[11.417,[[712,206,0.56]]],[11.467,[]],[11.517,[]],[11.55,[[598,697,0.67]]],[11.6,[[583,672,0.36]]],[11.633,[[585,674,0.4]]],[11.683,[[599,694,0.59]]],[11.733,[]],[11.8,[[599,690,0.5]]],[11.85,[[736,173,0.36]]],[11.883,[[607,696,0.47]]],[11.933,[[610,698,0.82]]],[11.983,[]],[12.033,[]],[12.067,[[597,664,0.36]]]];
+  const fr: BallFrame[] = rows.map(([t, cs]) => ({ t, candidates: cs.map(([x, y, score]) => ({ x, y, score })) }));
+  const r = trackBall(fr, { fps: 20, frameDiagPx: Math.hypot(1280, 720) });
+  const desc = r.segments.map((s) => `${s.start.toFixed(2)}-${s.end.toFixed(2)}`).join(', ');
+  assert.ok(r.segments.some((s) => s.start > 9.5 && s.start < 9.8 && s.end > 9.9), `outgoing flight kept: ${desc}`);
+  assert.ok(r.events.some((e) => e.kind === 'deflection' && Math.abs(e.t - 9.58) <= 0.15), 'the hit is found');
+});
+
 test('a static yellow sign detected every frame is not a ball', () => {
   const r = trackBall(frames(() => null, 0, 1, { extra: () => [{ x: 1500, y: 200, score: 0.95 }] }), OPTS);
   assert.equal(r.segments.length, 0);

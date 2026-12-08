@@ -206,7 +206,15 @@ function predict(pts: TrackPoint[], t: number): { x: number; y: number } {
     }
   }
   const h = t - a.t;
-  return { x: a.x + vx * h + 0.5 * ax * h * h, y: a.y + vy * h + 0.5 * ay * h * h };
+  // The acceleration comes from three noisy points (and uneven frame times), so it is only trusted for a short
+  // horizon (3 frame intervals); after that the ball is carried on at the speed it then has. Measured: across a
+  // 7-frame gap the unbounded quadratic swung back by hundreds of pixels, which put a stray detection 800 px
+  // from the real flight inside the gate, and the track left the ball and followed the stray.
+  const ha = Math.min(h, 3 * dt1);
+  return {
+    x: a.x + vx * h + 0.5 * ax * ha * ha + ax * ha * (h - ha),
+    y: a.y + vy * h + 0.5 * ay * ha * ha + ay * ha * (h - ha),
+  };
 }
 
 function linkTracks(frames: BallFrame[], o: Opts): TrackPoint[][] {
@@ -256,6 +264,15 @@ function linkTracks(frames: BallFrame[], o: Opts): TrackPoint[][] {
  * the tight prediction gate and starts a NEW track. A track that begins near where another ended,
  * a few frames later, is the same ball: join them, and let the splitter find the kink (and the event).
  */
+/** Speed (px/s) over the last (or first) up-to-4 points of a track; 0 when it cannot be told. */
+function endSpeed(pts: TrackPoint[], atEnd: boolean): number {
+  const k = Math.min(4, pts.length);
+  const a = atEnd ? pts[pts.length - k] : pts[0];
+  const b = atEnd ? pts[pts.length - 1] : pts[k - 1];
+  const dt = b.t - a.t;
+  return dt > 0 ? Math.hypot(b.x - a.x, b.y - a.y) / dt : 0;
+}
+
 function stitchTracks(tracks: TrackPoint[][], o: Opts): TrackPoint[][] {
   const stepPx = (o.maxSpeedDiagPerSec * o.frameDiagPx) / o.fps;
   const MIN_LEN = 3; // a stray single detection never extends a flight
@@ -276,7 +293,12 @@ function stitchTracks(tracks: TrackPoint[][], o: Opts): TrackPoint[][] {
         const frames = Math.round((first.t - end.t) * o.fps);
         if (frames < 1 || frames > o.maxGapFrames + 1) return;
         const d = Math.hypot(first.x - end.x, first.y - end.y);
-        const reach = stepPx * frames;
+        // How far the ball can have gone: at the speed SEEN at the two ends (a hit can speed it up, hence the max and
+        // the 1.6), never more than the fastest possible ball. Measured: with only the fastest-possible bound, a flight
+        // leaving the frame at x=1246 was joined to a stray detection at x=524 a third of a second later, and the
+        // joined chain failed the curve fit and took the real flight with it.
+        const vEnd = Math.max(endSpeed(live[a], true), endSpeed(pts, false));
+        const reach = Math.min(stepPx * frames, 1.6 * vEnd * (first.t - end.t) + 6 * o.noisePx);
         if (d > reach) return;
         const cost = d / reach - 0.05 * Math.min(pts.length, 10);
         if (cost < bestCost) { bestCost = cost; best = b; }
