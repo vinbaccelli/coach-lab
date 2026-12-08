@@ -386,6 +386,8 @@ export interface CanvasHandle {
       frozen?: ExportOverlayFrozen;
       /** Where no AI Track covers the time: the pose detected while exporting (lib/exportPose.ts). */
       livePose?: (mediaTime: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
+      /** AI Analytics Generate: draw `livePose` first, the stored AI Track only where it has none (default: the reverse). */
+      preferLivePose?: boolean;
       hold?: {
         strokes: readonly unknown[];
         box: VideoBox | null;
@@ -4229,7 +4231,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           // panel decides); the display options still follow the screen. No live
           // pose, no pose worker: lookupBakedPose is a pure read of the stored track.
           if (opts.skeleton && !bakingRef.current && frozen.videoW > 0 && frozen.videoH > 0) {
-            const kps = lookupBakedPose(mediaTime) ?? opts.livePose?.(mediaTime) ?? null;
+            const kps = (opts.preferLivePose ? opts.livePose?.(mediaTime) ?? lookupBakedPose(mediaTime) : lookupBakedPose(mediaTime) ?? opts.livePose?.(mediaTime)) ?? null;
             if (kps && kps.length) {
               ctx.translate(dx, dy);
               drawSkeletonOverlay(ctx, kps, frozen.videoW, frozen.videoH, dw, dh, {
@@ -4244,7 +4246,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           }
           if (opts.dataColumn) {
             // Values of the baked AI Track pose at this time (shared computeJointAngles, unchanged).
-            const pose = lookupBakedPose(mediaTime) ?? opts.livePose?.(mediaTime) ?? null;
+            const pose = (opts.preferLivePose ? opts.livePose?.(mediaTime) ?? lookupBakedPose(mediaTime) : lookupBakedPose(mediaTime) ?? opts.livePose?.(mediaTime)) ?? null;
             ctx.setTransform(tf.sx, 0, 0, tf.sy, tf.tx, tf.ty);
             drawColumn(ctx, frozen.box, liveColumnRows(opts.dataColumn.ownRows, pose), opts.dataColumn.title);
           }
@@ -7645,7 +7647,25 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const aiDraw = aiAnalyticsOverlayRef.current;
           if (aiDraw) {
             ctx.save();
-            try { aiDraw(ctx, video.currentTime, { dx, dy, sx, sy }); } catch { /* skip this frame's effects */ }
+            try {
+              aiDraw(ctx, video.currentTime, {
+                dx, dy, sx, sy,
+                // The app's own AI Track skeleton look (same function, same skeleton settings), read-only.
+                skeleton: (c, kps) => {
+                  c.save();
+                  c.translate(dx, dy);
+                  drawSkeletonOverlay(c, kps, vW, vH, dw, dh, {
+                    showAngles: false,
+                    showHeadLine: skeletonShowHeadLineRef.current,
+                    showHeadDirection: skeletonShowHeadDirectionRef.current,
+                    showFootLine: footLinesDrawOn(),
+                    classicColors: skeletonClassicColorsRef.current,
+                    parts: skeletonPartsRef.current,
+                  });
+                  c.restore();
+                },
+              });
+            } catch { /* skip this frame's effects */ }
             ctx.restore();
           }
           const follow = aiTrackFollowRef.current;

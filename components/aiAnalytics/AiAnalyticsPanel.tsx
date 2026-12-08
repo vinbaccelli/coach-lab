@@ -11,17 +11,22 @@
  *  - its own Generate: one button that analyses the section if needed, then renders the video with the
  *    AI Analytics effects through the shared video renderer (lib/cropExport.ts exportEditedVideo). The
  *    Metrics export panel is not involved.
+ *  - the section is the timeline's green handles (the same section AI Track and Metrics use);
+ *  - the skeleton is drawn with the app's AI Track skeleton look (Canvas drawSkeletonOverlay), and Generate can
+ *    also carry the coach's drawings and data column (Canvas drawExportOverlay), like the Metrics export.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
-import { makeAnalyticsOverlay, KIND_SHORT, type AiOverlayDraw, type AiOverlayOptions } from '@/lib/analytics/overlay';
+import { makeAnalyticsOverlay, analyticsPoseAt, KIND_SHORT, type AiOverlayDraw, type AiOverlayOptions } from '@/lib/analytics/overlay';
+import type { CanvasHandle } from '@/components/Canvas';
+import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
 import { estimateSpeed } from '@/lib/analytics/speed';
 import { exportEditedVideo } from '@/lib/cropExport';
 import { exportQualityOptions } from '@/lib/exportEstimate';
 import { drawVideoWatermark } from '@/lib/videoWatermark';
 
-const SPEEDS = [1, 0.5, 0.25] as const;
+const SPEEDS = [1, 0.5, 0.25, 0.1] as const;
 
 export interface AiAnalyticsPanelProps {
   /** The uploaded video file's URL, or null (YouTube / embedded / nothing loaded). */
@@ -32,13 +37,22 @@ export interface AiAnalyticsPanelProps {
   getCurrentTime: () => number;
   /** Seek the main video (paused) to t. */
   onSeek: (t: number) => void;
+  /** Play / pause the main video at a rate (review). */
+  onPlay: (rate: number) => void;
+  onPause: () => void;
   /** Hand the canvas a read-only draw function (null = draw nothing). */
   setOverlay: (draw: AiOverlayDraw | null) => void;
+  /** The timeline's section (null = the whole video). */
+  section: { start: number; end: number } | null;
+  /** The canvas's export overlay: the coach's drawings, the AI Track skeleton look and the data column. */
+  drawExportOverlay: CanvasHandle['drawExportOverlay'];
+  /** The coach's own data-column rows for the export. */
+  getLiveColumn: () => { rows: readonly ColumnRow[]; title: string };
 }
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, setOverlay }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, setOverlay, section: tlSection, drawExportOverlay, getLiveColumn }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   const result = st.src === videoSrc ? st.result : null;
@@ -48,6 +62,11 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const [error, setError] = useState<string | null>(null);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
   const [file, setFile] = useState<{ url: string; name: string; blob: Blob } | null>(null);
+  const [rate, setRate] = useState<(typeof SPEEDS)[number]>(0.25);
+  const [playing, setPlaying] = useState(false);
+  const [incDrawings, setIncDrawings] = useState(true);
+  const [incColumn, setIncColumn] = useState(false);
+  const resultVideoRef = useRef<HTMLVideoElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const busy = phase === 'analyzing' || phase === 'rendering';
 
@@ -56,10 +75,34 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   useEffect(() => { setOverlay(draw); }, [draw, setOverlay]);
   useEffect(() => () => setOverlay(null), [setOverlay]);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
+  useEffect(() => () => { onPause(); }, [onPause]);
+  useEffect(() => { if (resultVideoRef.current) resultVideoRef.current.playbackRate = rate; }, [rate, file]);
+
+  // The section is the timeline's green handles; none set = the whole video.
+  const section = useMemo(() => ({ start: tlSection ? tlSection.start : null, end: tlSection ? tlSection.end : null }), [tlSection]);
+
+  // Review: play the section on the video at the chosen speed, looping back to its start.
+  const reviewStart = result?.start ?? section.start ?? 0;
+  const reviewEnd = result?.end ?? section.end ?? Infinity;
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0; let restarting = false;
+    const tick = () => {
+      const t = getCurrentTime();
+      if (!restarting && (t >= reviewEnd - 0.03 || t < reviewStart - 0.2)) {
+        restarting = true;
+        onSeek(reviewStart);
+        window.setTimeout(() => { restarting = false; onPlay(rate); }, 200);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    onPlay(rate);
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); };
+  }, [playing, rate, reviewStart, reviewEnd, getCurrentTime, onSeek, onPlay]);
+  const togglePlay = () => { if (playing) { setPlaying(false); onPause(); } else { onSeek(reviewStart); window.setTimeout(() => setPlaying(true), 150); } };
   useEffect(() => () => { if (file) URL.revokeObjectURL(file.url); }, [file]);
 
-  const section = st.section;
-  const setSection = (s: { start: number | null; end: number | null }) => setAiAnalytics({ section: s });
   const sameSection = (r: typeof result) => !!r
     && Math.abs(r.start - (section.start ?? 0)) < 0.05
     && (section.end === null || Math.abs(r.end - section.end) < 0.05);
@@ -98,7 +141,13 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       const quality = exportQualityOptions(r.w, r.h).find((q) => q.id === '1080p' && !q.disabled)
         ?? exportQualityOptions(r.w, r.h).find((q) => q.id === '720p' && !q.disabled)
         ?? exportQualityOptions(r.w, r.h)[2];
-      const fx = makeAnalyticsOverlay(r, st.options);
+      // The skeleton, the coach's drawings and the data column come from the canvas's own export overlay (the same
+      // drawing code as the Metrics export); the ball effects come from ours. The analysed player's pose is
+      // preferred over any stored AI Track, so the skeleton is the player the analysis followed.
+      setPlaying(false); onPause();
+      const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false });
+      const frozen = drawExportOverlay(null, r.start, 1, 1, { skeleton: false, drawings: false });
+      const col = incColumn && st.options.skeleton ? getLiveColumn() : null;
       const out = await exportEditedVideo(src, {
         trim: { start: r.start, end: r.end },
         maxHeight: quality.maxHeight,
@@ -108,6 +157,14 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         playbackRate: speed,
         includeAudio: false,
         drawOverlay: (ctx, t, w, h) => {
+          drawExportOverlay(ctx, t, w, h, {
+            skeleton: st.options.skeleton,
+            drawings: incDrawings,
+            frozen,
+            preferLivePose: true,
+            livePose: (tt) => analyticsPoseAt(r!, tt),
+            ...(col ? { dataColumn: { ownRows: col.rows, title: col.title } } : null),
+          });
           fx(ctx, t, { dx: 0, dy: 0, sx: w / r!.w, sy: h / r!.h });
           drawVideoWatermark(ctx, w, h);
         },
@@ -151,12 +208,11 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
       <div>
         <div style={label}>Section</div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button style={btn} disabled={busy} onClick={() => setSection({ ...section, start: getCurrentTime() })}>Start here</button>
-          <button style={btn} disabled={busy} onClick={() => setSection({ ...section, end: getCurrentTime() })}>End here</button>
-          {(section.start !== null || section.end !== null) && <button style={btn} disabled={busy} onClick={() => setSection({ start: null, end: null })}>Whole video</button>}
+        <div style={note}>
+          {section.start !== null && section.end !== null
+            ? `${section.start.toFixed(2)} s – ${section.end.toFixed(2)} s (the green handles on the timeline)`
+            : 'Whole video. Drag the green handles on the timeline to analyze only one section.'}
         </div>
-        <div style={{ ...note, marginTop: 4 }}>{(section.start ?? 0).toFixed(2)} s – {section.end !== null ? `${section.end.toFixed(2)} s` : 'end of the video'}</div>
       </div>
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -177,11 +233,21 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         <>
           <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {([['skeleton', 'Skeleton'], ['trail', 'Ball trail'], ['shots', 'Shot numbers at contact'], ['bounces', 'Bounces'], ['unconfirmed', 'Swings without the ball']] as const).map(([k, l]) => (
+            {([['skeleton', 'Skeleton'], ['trail', 'Ball trail'], ['shots', 'Contact circles + shot numbers'], ['speeds', 'Speed next to the shot'], ['bounces', 'Bounce circles'], ['unconfirmed', 'Swings without the ball']] as const).map(([k, l]) => (
               <label key={k} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <input type="checkbox" checked={st.options[k]} onChange={(e) => setOpt(k, e.target.checked)} /> {l}
               </label>
             ))}
+          </div>
+          <div>
+            <div style={label}>Review</div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button style={{ ...btn, minWidth: 74 }} disabled={busy} onClick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
+              {SPEEDS.map((s2) => (
+                <button key={s2} onClick={() => setRate(s2)} style={{ ...btn, padding: '4px 10px', ...(rate === s2 ? { background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', borderColor: 'var(--cl-accent)' } : null) }}>{s2}×</button>
+              ))}
+            </div>
+            <div style={{ ...note, marginTop: 4 }}>Plays the section on the video with the effects above, and loops. The effects switch on and off live.</div>
           </div>
           <div>
             <div style={label}>Shots</div>
@@ -204,8 +270,16 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
       <div style={{ borderTop: '1px solid var(--cl-border-subtle)', paddingTop: 10 }}>
         <div style={label}>Generate video</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginBottom: 6 }}>
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input type="checkbox" checked={incDrawings} onChange={(e) => setIncDrawings(e.target.checked)} /> Include my drawings
+          </label>
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input type="checkbox" checked={incColumn} onChange={(e) => setIncColumn(e.target.checked)} /> Include the data column (needs the skeleton)
+          </label>
+        </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={note}>Speed</span>
+          <span style={note}>Video speed</span>
           {SPEEDS.map((s) => (
             <button key={s} disabled={busy} onClick={() => setSpeed(s)} style={{ ...btn, padding: '4px 10px', ...(speed === s ? { background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', borderColor: 'var(--cl-accent)' } : null) }}>{s}×</button>
           ))}
@@ -213,12 +287,21 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         <button style={{ ...btn, marginTop: 8, width: '100%', fontWeight: 700, background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', borderColor: 'var(--cl-accent)' }} disabled={busy} onClick={() => void onGenerate()}>
           Generate
         </button>
-        <div style={{ ...note, marginTop: 4 }}>{result && sameSection(result) ? 'Uses this analysis.' : 'Analyzes the section first, then generates.'} The video is silent for now.</div>
+        <div style={{ ...note, marginTop: 4 }}>{result && sameSection(result) ? 'Uses this analysis and the effects switched on above.' : 'Analyzes the section first, then generates.'} The video is silent for now.</div>
         {file && (
-          <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-            <button style={btn} onClick={download}>Download</button>
-            {shareFile && <button style={btn} onClick={() => void share()}>Share / Save</button>}
-            <a href={file.url} target="_blank" rel="noreferrer" style={{ ...btn, textDecoration: 'none' }}>Open</a>
+          <div style={{ marginTop: 8 }}>
+            <video ref={resultVideoRef} src={file.url} controls playsInline loop style={{ width: '100%', borderRadius: 8, background: '#000' }} />
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
+              <span style={note}>Preview speed</span>
+              {SPEEDS.map((s2) => (
+                <button key={s2} onClick={() => setRate(s2)} style={{ ...btn, padding: '4px 10px', ...(rate === s2 ? { background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', borderColor: 'var(--cl-accent)' } : null) }}>{s2}×</button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+              <button style={btn} onClick={download}>Download</button>
+              {shareFile && <button style={btn} onClick={() => void share()}>Share / Save</button>}
+              <a href={file.url} target="_blank" rel="noreferrer" style={{ ...btn, textDecoration: 'none' }}>Open</a>
+            </div>
           </div>
         )}
       </div>

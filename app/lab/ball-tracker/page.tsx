@@ -120,7 +120,7 @@ export default function AiAnalyticsLab() {
   useEffect(() => {
     const cv = overlayRef.current, vd = videoRef.current;
     if (!cv || !vd || !analysis) return;
-    const fx = makeAnalyticsOverlay({ ...analysis, ball: analysis.result }, { skeleton: showSkeleton, trail: true, shots: true, bounces: true, unconfirmed: showUnconfirmed, raw: showRaw });
+    const fx = makeAnalyticsOverlay({ ...analysis, ball: analysis.result }, { skeleton: showSkeleton, trail: true, shots: true, bounces: true, speeds: false, unconfirmed: showUnconfirmed, raw: showRaw });
     let raf = 0;
     const draw = () => {
       raf = requestAnimationFrame(draw);

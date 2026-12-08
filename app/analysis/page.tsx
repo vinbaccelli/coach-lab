@@ -1428,6 +1428,12 @@ function Home() {
   // AI Analytics panel hooks (stable identities so the panel's effects do not re-run every render).
   const getMainVideoTime = useCallback(() => videoRef.current?.currentTime ?? 0, []);
   const seekMainVideoPaused = useCallback((t: number) => { videoRef.current?.pause(); void seekVideoTo(t); }, [seekVideoTo]);
+  const playMainVideo = useCallback((rate: number) => {
+    const v = videoRef.current; if (!v) return;
+    try { v.playbackRate = rate; } catch { /* keep the current rate */ }
+    void v.play().catch(() => {});
+  }, []);
+  const pauseMainVideo = useCallback(() => { videoRef.current?.pause(); }, []);
   const setAiAnalyticsOverlay = useCallback((draw: import('@/lib/analytics/overlay').AiOverlayDraw | null) => {
     canvasRef.current?.setAiAnalyticsOverlay?.(draw);
   }, []);
@@ -7241,7 +7247,18 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           : null}
         getCurrentTime={getMainVideoTime}
         onSeek={seekMainVideoPaused}
+        onPlay={playMainVideo}
+        onPause={pauseMainVideo}
         setOverlay={setAiAnalyticsOverlay}
+        section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
+        drawExportOverlay={(ctx, t, w, h, o) => canvasRef.current?.drawExportOverlay?.(ctx, t, w, h, o)
+          ?? { box: { dx: 0, dy: 0, dw: 0, dh: 0 }, videoW: 0, videoH: 0, drawingCount: 0, strokes: [], angles: [] }}
+        getLiveColumn={() => ({
+          rows: analysisModeRef.current.kind === 'live'
+            ? measurementColumnRef.current.filter((m) => m.type !== 'skeleton-angle')
+            : [],
+          title: 'Data Column',
+        })}
       />
     </LazyPanelBoundary>
   );
@@ -7334,8 +7351,10 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         // frame count + section first, then presses "AI auto-detect" — nothing
         // runs by itself.
       } else if (screen === 'aianalytics') {
-        // Like Metrics: Motion Layer stops owning the canvas while another tool's screen is open.
+        // Like Metrics: Motion Layer stops owning the canvas while another tool's screen is open. The timeline's
+        // green section handles show (the same section AI Track and Metrics use).
         setStroMotionActive(false);
+        setMetricsSectionOpened(true);
       } else if (screen === 'aimetrics') {
         setStroMotionActive(false);
         setMetricsSectionOpened(true);

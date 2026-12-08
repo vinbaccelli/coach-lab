@@ -3,12 +3,18 @@
 For comparing with other ideas.
 
 **In the app (I1-I6):** toolbar → **AI Analytics** (next to Metrics and Motion Layer; same plan gate as AI Track).
-Pick a section (Start here / End here), **Analyze**, review the shots, toggle the effects, then **Generate**: one
-button that analyses the section if needed and renders a video with the AI Analytics effects
-(`components/aiAnalytics/AiAnalyticsPanel.tsx`, engine `lib/analytics/runAnalysis.ts`, effects
-`lib/analytics/overlay.ts`). It is separate from Metrics: its own analysis, its own results, its own Generate; the
-effects show only while its screen is open. The video renderer underneath (`lib/cropExport.ts`) is shared on
-purpose, so a later combined Generate (Metrics + Motion Layer + AI Analytics) can switch each tool's layer on or off. Everything below runs **in the browser** on the coach's own device: no server,
+The section is the **green handles on the timeline** (the same section AI Track and Metrics use; none set = the whole
+video). **Analyze**, then **Review** (Play the section at 1× / 0.5× / 0.25× / 0.1×, looping), switch the effects on and off
+live (skeleton, ball trail, contact circles + shot numbers, speed next to the shot, bounce circles, swings without the ball),
+then **Generate**: one button that analyses the section if needed and renders a video with the effects, the coach's
+drawings and (optionally) the data column. After Generate the video plays in the panel (speed buttons) with Download / Share
+(`components/aiAnalytics/AiAnalyticsPanel.tsx`, engine `lib/analytics/runAnalysis.ts`, effects `lib/analytics/overlay.ts`).
+The skeleton is drawn with the app's own AI Track skeleton look (`Canvas.tsx` `drawSkeletonOverlay`: colours, foot lines, the
+coach's skeleton settings) from the analysis's own poses; drawings and the data column come from the canvas's export overlay
+(`drawExportOverlay`, shared with the Metrics export). It is separate from Metrics: its own analysis, its own results; the
+effects show only while its screen is open. The video renderer underneath (`lib/cropExport.ts`) is shared on purpose, so a
+later combined Generate (Metrics + Motion Layer on its stroke + AI Analytics over the whole video) can switch each tool's
+layer on or off. Not done yet: Motion Layer's stroke inside the AI Analytics Generate. Everything below runs **in the browser** on the coach's own device: no server,
 no per-use cost, the video never leaves the device. Lab page: `/lab/ball-tracker` (login only). Research
 background: `docs/RESEARCH_ai_analytics.md`.
 
@@ -74,6 +80,7 @@ courts (needs the recording set, `docs/AI_ANALYTICS_RECORDING_GUIDE.md`).
 7. The contact point (where the ring is drawn) is sometimes placed on the wrong ball (seen once near the far end
    of the court in a generated video), even when the shot time is right.
 8. Generated videos are silent for now; court taps for speed from behind exist only in the lab page.
+9. The data column in Generate is the coach's own rows plus the joint angles of the analysed player; not checked on phones yet.
 
 ## 5. Ideas worth comparing (for your research)
 
