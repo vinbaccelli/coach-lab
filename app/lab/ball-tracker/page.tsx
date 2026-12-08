@@ -6,8 +6,9 @@
  * Analyze plays the clip muted and slowly in a hidden video and, per frame:
  *  - D1 lib/analytics/ball/motionDetect.ts: ball candidates that MOVE and look like a ball (balls lying on
  *    the court, signs and banners are ignored);
- *  - D2 the existing MediaPipe pose (lib/mediapipePose.ts) on the same frame (every frame up to 30 per
- *    second of video).
+ *  - D2 AI Track's own skeleton pipeline on the same frame: multi-person MediaPipe + the locked-player
+ *    follow (lib/aiTrackLock.ts: the biggest person at the start is the player, everyone else is a known
+ *    "other"), then AI Track's gap split + outlier repair + zero-lag smoothing (lib/trackSmoothing.ts).
  * Then: A1 tracks the ball, D3 finds shots (racket-wrist speed peaks, confirmed by the ball), A2 / D4 give
  * speeds (gravity side-on; contact-to-bounce with court taps). The playback rate drops on its own when
  * the device cannot keep up, so frames are not skipped.
@@ -20,7 +21,9 @@ import { trackBall, evalPoly, type BallFrame, type BallTrackResult } from '@/lib
 import { calibrateCourt, type Calibration, type CourtPointName, type Tap } from '@/lib/analytics/calibration/court';
 import { estimateSpeed, hitToBounceSpeed, SPEED_TIERS_VALIDATED_AGAINST_RADAR, type SpeedResult, type HitBounceSpeed } from '@/lib/analytics/speed';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
-import { detectFullPoseOnBitmap } from '@/lib/mediapipePose';
+import { detectLockedPose, TRACK_QUALITY } from '@/lib/mediapipePose';
+import { followStep, MAX_TRACK_POSES, poseBox, splitAtGaps, startFollow, TRACK_GAP_SPLIT_SEC, type Box, type FollowState } from '@/lib/aiTrackLock';
+import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
 
 const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
@@ -63,6 +66,9 @@ export default function AiAnalyticsLab() {
   const [tapping, setTapping] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
   const [showSkeleton, setShowSkeleton] = useState(true);
+  const [showUnconfirmed, setShowUnconfirmed] = useState(false);
+  /** Section to analyse, like AI Track's section (null = clip start / end). */
+  const [section, setSection] = useState<{ start: number | null; end: number | null }>({ start: null, end: null });
   /** The court point the next click places (the coach picks a visible one; near corners are often off-screen). */
   const [tapChoice, setTapChoice] = useState<CourtPointName | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -113,9 +119,15 @@ export default function AiAnalyticsLab() {
       const ctx = c.getContext('2d', { willReadFrequently: true });
       if (!ctx) throw new Error('No 2D canvas available.');
 
+      const secStart = Math.max(0, section.start ?? 0);
+      const secEnd = Math.min(v.duration || Infinity, section.end ?? Infinity);
+      if (!(secEnd > secStart + 0.2)) throw new Error('The section is too short: set the end after the start.');
       setProgress({ frac: 0, rate: RATES[0], stage: 'Loading the skeleton model…' });
-      // Warm the pose model before playback, so the first frames are not dropped while it loads.
-      await detectFullPoseOnBitmap(c, vw, vh).catch(() => null);
+      // Go to the section start and warm AI Track's multi-person model there, so the first frames are not
+      // dropped while it loads.
+      await new Promise<void>((res) => { v.onseeked = () => res(); v.currentTime = secStart; setTimeout(res, 3000); });
+      await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, () => -1).catch(() => null);
+      let follow: FollowState | null = null;
 
       const frames: BallFrame[] = [];
       const poses: PoseSample[] = [];
@@ -131,6 +143,7 @@ export default function AiAnalyticsLab() {
         let working = false;
         const cb = async (_now: number, meta: VideoFrameCallbackMetadata) => {
           if (cancelRef.current) { v.pause(); resolve(); return; }
+          if (meta.mediaTime >= secEnd) { v.pause(); resolve(); return; }
           if (!v.ended) v.requestVideoFrameCallback(cb);
           if (working || meta.mediaTime <= lastT + 1e-4) return;
           working = true;
@@ -150,9 +163,24 @@ export default function AiAnalyticsLab() {
             frames.push({ t: meta.mediaTime, candidates: cands });
             if (meta.mediaTime - lastPoseT >= 1 / POSE_MAX_HZ - 1e-3) {
               const p0 = performance.now();
-              const kps = await detectFullPoseOnBitmap(c, vw, vh).catch(() => null);
+              const t = meta.mediaTime;
+              const r = await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, (cands) => {
+                if (!follow) {
+                  // First sighting: the biggest person (nearest the camera) is the player being filmed.
+                  let best = -1, bestH = 0;
+                  cands.forEach((k, i) => { const b = poseBox(k); if (b && b.y1 - b.y0 > bestH) { bestH = b.y1 - b.y0; best = i; } });
+                  if (best >= 0) {
+                    const others = cands.filter((_, j) => j !== best).map((k) => poseBox(k)).filter((b): b is Box => !!b);
+                    follow = startFollow(poseBox(cands[best])!, t, others);
+                  }
+                  return best;
+                }
+                const step = followStep(follow, cands, t);
+                follow = step.state;
+                return step.index;
+              }).catch(() => ({ pose: null }));
               poseMsSum += performance.now() - p0; poseN++;
-              poses.push({ t: meta.mediaTime, kps });
+              poses.push({ t, kps: r.pose });
               lastPoseT = meta.mediaTime;
             }
           } finally {
@@ -165,7 +193,8 @@ export default function AiAnalyticsLab() {
               rateIdx++;
               try { v.playbackRate = RATES[rateIdx]; } catch { rateIdx--; }
             }
-            if (v.duration > 0) setProgress({ frac: Math.min(1, meta.mediaTime / v.duration), rate: RATES[rateIdx], stage: 'Analyzing' });
+            const span = (Number.isFinite(secEnd) ? secEnd : v.duration) - secStart;
+            if (span > 0) setProgress({ frac: Math.min(1, (meta.mediaTime - secStart) / span), rate: RATES[rateIdx], stage: 'Analyzing' });
             working = false;
           }
         };
@@ -180,7 +209,13 @@ export default function AiAnalyticsLab() {
       for (let i = 1; i < frames.length; i++) diffs.push(frames[i].t - frames[i - 1].t);
       const fps = 1 / Math.max(1e-3, median(diffs));
       const result = trackBall(frames, { fps, frameDiagPx: Math.hypot(vw, vh) });
-      const shots = detectShots(poses, result);
+      // AI Track's post-processing: split at gaps, then outlier repair + zero-lag smoothing per run.
+      const seen: TrackSample[] = poses.filter((p) => p.kps).map((p) => ({ t: p.t, kps: p.kps! }));
+      const smoothPoses: PoseSample[] = splitAtGaps(seen, TRACK_GAP_SPLIT_SEC).flatMap((run) => smoothBakedTrack(run));
+      poses.length = 0; poses.push(...smoothPoses);
+      // Shots the ball confirms are numbered 1..n; swings the skeleton saw without the ball get n = 0.
+      let k = 0;
+      const shots = detectShots(poses, result).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
       // Lab debugging aid: the raw analysis, readable from the browser console (nothing leaves the page).
       (window as unknown as { __aiLab?: unknown }).__aiLab = { frames, poses, fps, w: vw, h: vh };
       setAnalysis({ frames, poses, fps, w: vw, h: vh, result, shots, ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0 });
@@ -190,7 +225,7 @@ export default function AiAnalyticsLab() {
       v.pause(); v.removeAttribute('src'); v.load();
       setBusy(false);
     }
-  }, [src, busy]);
+  }, [src, busy, section]);
 
   // Overlay: skeleton, ball trail, bounces, numbered shots, calibration taps.
   useEffect(() => {
@@ -251,10 +286,11 @@ export default function AiAnalyticsLab() {
       }
       for (const s of analysis.shots) {
         if (s.t > t || s.t < t - 1.5) continue;
+        if (!s.ballConfirmed && !showUnconfirmed) continue;
         g.strokeStyle = s.ballConfirmed ? '#ff453a' : 'rgba(255,69,58,0.55)'; g.lineWidth = 3 * u;
         g.setLineDash(s.ballConfirmed ? [] : [5 * u, 5 * u]);
         g.beginPath(); g.arc(s.contact.x, s.contact.y, 18 * u, 0, 6.3); g.stroke(); g.setLineDash([]);
-        g.fillStyle = '#ff453a'; g.fillText(`#${s.n} ${KIND_SHORT[s.kind]}`, s.contact.x + 22 * u, s.contact.y - 10 * u);
+        g.fillStyle = '#ff453a'; g.fillText(s.n ? `#${s.n} ${KIND_SHORT[s.kind]}` : `swing? ${KIND_SHORT[s.kind]}`, s.contact.x + 22 * u, s.contact.y - 10 * u);
       }
       g.font = `${13 * u}px sans-serif`;
       taps.forEach((tp) => {
@@ -264,7 +300,7 @@ export default function AiAnalyticsLab() {
     };
     draw();
     return () => cancelAnimationFrame(raf);
-  }, [analysis, showRaw, showSkeleton, taps]);
+  }, [analysis, showRaw, showSkeleton, showUnconfirmed, taps]);
 
   const freePoints = TAP_ORDER.filter((n) => !taps.some((t) => t.name === n));
   const nextTap = tapChoice && freePoints.includes(tapChoice) ? tapChoice : freePoints[0] ?? null;
@@ -290,7 +326,11 @@ export default function AiAnalyticsLab() {
 
       {src && (
         <div style={{ margin: '14px 0', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button onClick={analyze} disabled={busy} style={btn}>{busy ? 'Analyzing…' : analysis ? 'Analyze again' : 'Analyze'}</button>
+          <button style={btn} disabled={busy} onClick={() => setSection((x) => ({ ...x, start: videoRef.current?.currentTime ?? null }))}>Start here</button>
+          <button style={btn} disabled={busy} onClick={() => setSection((x) => ({ ...x, end: videoRef.current?.currentTime ?? null }))}>End here</button>
+          {(section.start !== null || section.end !== null) && <button style={btn} disabled={busy} onClick={() => setSection({ start: null, end: null })}>Whole clip</button>}
+          <span style={{ fontSize: 13, opacity: 0.8 }}>Section: {(section.start ?? 0).toFixed(2)} s – {section.end !== null ? `${section.end.toFixed(2)} s` : 'end'}</span>
+          <button onClick={analyze} disabled={busy} style={{ ...btn, fontWeight: 600 }}>{busy ? 'Analyzing…' : analysis ? 'Analyze again' : 'Analyze'}</button>
           {busy && <button onClick={() => { cancelRef.current = true; }} style={btn}>Cancel</button>}
           {busy && <span style={{ fontSize: 13, opacity: 0.8 }}>{progress.stage} {Math.round(progress.frac * 100)}% · playing at {progress.rate}× so no frame is skipped</span>}
         </div>
@@ -302,7 +342,7 @@ export default function AiAnalyticsLab() {
           <video ref={videoRef} src={src} controls playsInline muted style={{ maxWidth: '100%', maxHeight: '62vh', background: '#000' }} />
           {analysis && (
             <canvas ref={overlayRef} onClick={onOverlayClick}
-              style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: 'calc(100% - 54px)', pointerEvents: tapping ? 'auto' : 'none', cursor: tapping ? 'crosshair' : 'default' }} />
+              style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', pointerEvents: tapping ? 'auto' : 'none', cursor: tapping ? 'crosshair' : 'default' }} />
           )}
         </div>
       )}
@@ -317,16 +357,17 @@ export default function AiAnalyticsLab() {
           <div style={{ fontSize: 13, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
             <label><input type="checkbox" checked={showSkeleton} onChange={(e) => setShowSkeleton(e.target.checked)} /> skeleton</label>
             <label><input type="checkbox" checked={showRaw} onChange={(e) => setShowRaw(e.target.checked)} /> raw ball detections (white dots)</label>
+            <label><input type="checkbox" checked={showUnconfirmed} onChange={(e) => setShowUnconfirmed(e.target.checked)} /> swings without the ball (dashed)</label>
           </div>
           <p style={{ fontSize: 12, opacity: 0.7, margin: '6px 0 10px' }}>
-            Red circle + “#3 FH” = shot 3, forehand, at contact (solid = the ball confirms it, dashed = skeleton only). Yellow line = ball flight. Green oval = bounce.
+            Red circle + “#3 FH” = shot 3, forehand, at contact (the ball was seen reaching and leaving the racket). Yellow line = ball flight. Green oval = bounce.
           </p>
 
           <section style={card}>
             <b>Shots</b>
             {!SPEED_TIERS_VALIDATED_AGAINST_RADAR && <div style={{ fontSize: 12, color: '#b25e00', margin: '4px 0 6px' }}>Speeds are not yet checked against a radar.</div>}
-            {shotSpeeds.length === 0 && <div style={{ fontSize: 13, opacity: 0.8 }}>No shots found (the skeleton did not see a fast racket-arm swing).</div>}
-            {shotSpeeds.map(({ shot, hb, off }) => (
+            {shotSpeeds.filter((x) => x.shot.n).length === 0 && <div style={{ fontSize: 13, opacity: 0.8 }}>No shots confirmed by the ball.</div>}
+            {shotSpeeds.filter((x) => x.shot.n).map(({ shot, hb, off }) => (
               <div key={shot.n} style={{ borderTop: '1px solid var(--cl-border-subtle)', padding: '8px 0', fontSize: 13 }}>
                 <button style={{ ...btn, padding: '2px 8px' }} onClick={() => seek(shot.t - 0.6)}>#{shot.n} · {shot.t.toFixed(2)} s</button>{' '}
                 <b>{shot.kind}</b> ({shot.hand}-handed){' '}
@@ -344,6 +385,16 @@ export default function AiAnalyticsLab() {
                 )}
               </div>
             ))}
+            {analysis.shots.some((x) => !x.n) && (
+              <details style={{ marginTop: 8, fontSize: 13 }}>
+                <summary style={{ cursor: 'pointer' }}>Swings without the ball seen ({analysis.shots.filter((x) => !x.n).length}): may be shadow swings or missed balls</summary>
+                {analysis.shots.filter((x) => !x.n).map((sh) => (
+                  <div key={sh.t} style={{ padding: '4px 0' }}>
+                    <button style={{ ...btn, padding: '1px 6px', fontSize: 12 }} onClick={() => seek(sh.t - 0.6)}>{sh.t.toFixed(2)} s</button> {sh.kind}
+                  </div>
+                ))}
+              </details>
+            )}
           </section>
 
           <section style={card}>

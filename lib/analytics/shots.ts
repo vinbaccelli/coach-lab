@@ -193,7 +193,24 @@ export function detectShots(poses: PoseSample[], ball: BallTrackResult | null, o
     const conf = ballConfirm(ball, s.t, wristAt, tr.len);
     // Pose at the contact moment (the ball's time when confirmed), for classification.
     const at = conf ? ordered.reduce((b, p) => (Math.abs(p.t - conf.t) < Math.abs(b.t - conf.t) ? p : b), s) : s;
-    const cls = classify(at.kps ?? s.kps, hand, o.minScore);
+    const atContact = classify(at.kps ?? s.kps, hand, o.minScore);
+    // Stroke side is read during the SWING into contact: the frames up to 0.3 s before contact where the racket
+    // wrist moves at >= 40% of this swing's peak speed (a standing arm says nothing about the stroke). Measured on
+    // a real clip: a contact detected 0.1-0.3 s late caught the follow-through, racket over the opposite
+    // shoulder, and read a forehand as a backhand.
+    const tc = conf ? conf.t : s.t;
+    const fast = 0.4 * (sp[i] ?? 0);
+    const votes = { forehand: 0, backhand: 0, overhead: 0 };
+    for (let j = 0; j < ordered.length; j++) {
+      const p = ordered[j];
+      if (p.t < tc - 0.3 || p.t > tc - 0.02) continue;
+      const v = sp[j];
+      if (v === null || v < fast) continue;
+      const k = classify(p.kps, hand, o.minScore).kind;
+      if (k !== 'unknown') votes[k]++;
+    }
+    const best = (Object.keys(votes) as Array<keyof typeof votes>).sort((x, y) => votes[y] - votes[x])[0];
+    const cls = { kind: votes[best] > 0 ? best : atContact.kind, height: atContact.height };
     const aL = kp(at.kps, 'left_ankle', o.minScore), aR = kp(at.kps, 'right_ankle', o.minScore);
     const wAt = kp(at.kps, `${hand}_wrist`, o.minScore) ?? w;
     shots.push({
