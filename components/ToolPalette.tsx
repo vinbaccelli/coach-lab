@@ -165,10 +165,12 @@ interface ToolPaletteProps {
   onToggleToolbarLabels?: () => void;
   /** Stromotion panel content (full workflow UI). */
   stroMotionPanel?: React.ReactNode;
+  /** AI Analytics screen content (components/aiAnalytics/AiAnalyticsPanel). Absent = the tool is hidden. */
+  aiAnalyticsPanel?: React.ReactNode;
   /** Called when the user navigates to a toolbar screen. */
-  onNavigate?: (screen: 'home' | 'pan' | 'recording' | 'style' | 'draw' | 'drawContext' | 'angle' | 'skeleton' | 'tools' | 'stromotion' | 'aimetrics' | 'webcam') => void;
+  onNavigate?: (screen: 'home' | 'pan' | 'recording' | 'style' | 'draw' | 'drawContext' | 'angle' | 'skeleton' | 'tools' | 'stromotion' | 'aimetrics' | 'aianalytics' | 'webcam') => void;
   /** The toolbar went BACK (Back button, or reset to home): the screen now shown. `onNavigate` only reports screens opened. */
-  onNavigateBack?: (screen: 'home' | 'pan' | 'recording' | 'style' | 'draw' | 'drawContext' | 'angle' | 'skeleton' | 'tools' | 'stromotion' | 'aimetrics' | 'webcam') => void;
+  onNavigateBack?: (screen: 'home' | 'pan' | 'recording' | 'style' | 'draw' | 'drawContext' | 'angle' | 'skeleton' | 'tools' | 'stromotion' | 'aimetrics' | 'aianalytics' | 'webcam') => void;
   /**
    * Pan/Hand tool controls. The pan screen owns ALL viewport navigation —
    * zoom in, zoom out, the drag toggle and reset — so entering it is the one
@@ -234,6 +236,7 @@ type NavScreen =
   | 'tools'
   | 'stromotion'
   | 'aimetrics'
+  | 'aianalytics'
   | 'webcam';
 
 const TOOLBAR_ICON_PROPS = {
@@ -1226,6 +1229,7 @@ export default function ToolPalette(props: ToolPaletteProps) {
     toolbarLabelsExpanded = false,
     onToggleToolbarLabels,
     stroMotionPanel,
+    aiAnalyticsPanel,
     onNavigate,
     onNavigateBack,
     stroMotionEnabled = false,
@@ -1871,6 +1875,9 @@ export default function ToolPalette(props: ToolPaletteProps) {
           <BackHeader chrome={chrome} title="Tools" icon={<LayoutGrid size={18} />} />
           <Row chrome={chrome} k="met-t" icon={<BarChart3 size={18} />} tooltip="Skeleton, drawing tools, and measurements" label="Metrics" onPress={() => push('aimetrics')} />
           <Row chrome={chrome} k="sm-t" feature="motionLayer" icon={<Layers size={18} />} tooltip="Create multi-frame ghost overlay composites" label="Motion Layer" onPress={() => { onExitDrawContext?.(); push('stromotion'); }} />
+          {aiAnalyticsPanel ? (
+            <Row chrome={chrome} k="aa-t" feature="aiTrack" icon={<Sparkles size={18} />} tooltip="Ball, skeleton and shots, then generate a video" label="AI Analytics" onPress={() => { onExitDrawContext?.(); push('aianalytics'); }} />
+          ) : null}
         </ToolbarScrollArea>
         <GlobalActionsFooter chrome={chrome} />
       </div>
@@ -1986,6 +1993,20 @@ export default function ToolPalette(props: ToolPaletteProps) {
     );
   }
 
+  if (top === 'aianalytics') {
+    return (
+      <div style={shellStyle} data-phone-expanded={phoneExpanded || undefined}>
+        <CollapseControl chrome={chrome} />
+        <ToolbarScrollArea io={io} mobileChrome={mobileChrome}>
+          <ToolbarLead chrome={chrome} />
+          <BackHeader chrome={chrome} title="AI Analytics" icon={<Sparkles size={18} />} />
+          {aiAnalyticsPanel}
+        </ToolbarScrollArea>
+        <GlobalActionsFooter chrome={chrome} />
+      </div>
+    );
+  }
+
   if (top === 'aimetrics') {
     const metricIcon = denseMobile || io ? 16 : 18;
     return (
@@ -2088,6 +2109,15 @@ export default function ToolPalette(props: ToolPaletteProps) {
           label="Motion Layer"
           onPress={() => { onExitDrawContext?.(); push('stromotion'); }}
         />
+        {aiAnalyticsPanel ? (
+          <Row chrome={chrome}
+            k="aa-h"
+            feature="aiTrack"
+            icon={<Sparkles size={denseMobile ? 16 : 20} />}
+            label="AI Analytics"
+            onPress={() => { onExitDrawContext?.(); push('aianalytics'); }}
+          />
+        ) : null}
         {recordingHubContent ? (
           <div data-tour-id="recording-hub" style={phoneLayout || mobileChrome ? { display: 'flex', flexDirection: 'column', gap: 4 } : undefined}>
             <Row chrome={chrome}

@@ -13,6 +13,7 @@ import { drawVideoWatermark } from '@/lib/videoWatermark';
 import { computeSkeletonAngles, formatAngleValue } from '@/lib/skeletonAngles';
 import { emitTourSignal, reportTourState } from '@/lib/tourSignals';
 import type { BallPosition } from '@/lib/ballDetection';
+import type { AiOverlayDraw } from '@/lib/analytics/overlay';
 import type { BallTrailMode, WebcamPipMode } from '@/components/ToolPalette';
 import type { SwingSegment } from '@/lib/swingDetection';
 import { detectSwingSegments } from '@/lib/swingDetection';
@@ -356,6 +357,9 @@ export interface CanvasHandle {
   captureLockTarget: (keepPoint: boolean) => void;
   /** Read-only overlay: the box AI Track is following during a locked pass (video px), or null. */
   setAiTrackFollow: (f: { box: { x0: number; y0: number; x1: number; y1: number }; label: string } | null) => void;
+  /** AI Analytics effects (components/aiAnalytics): a READ-ONLY draw function the render loop calls with the
+   *  video's on-screen rect; null draws nothing. Never writes a pose or any mode state. */
+  setAiAnalyticsOverlay: (draw: AiOverlayDraw | null) => void;
   getBakedTrackInfo: () => { samples: number; start: number; end: number } | null;
   getBakedPoseAt: (t: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
   isRangeBaked: (start: number, end: number) => boolean;
@@ -3027,6 +3031,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     const lockCapturePendingRef = useRef(0);
     /** Read-only overlay drawn while a locked AI Track pass runs. */
     const aiTrackFollowRef = useRef<{ box: { x0: number; y0: number; x1: number; y1: number }; label: string } | null>(null);
+    const aiAnalyticsOverlayRef = useRef<AiOverlayDraw | null>(null);
     /** Fill the pending lock's box/keypoints from a live pose (never writes the display). */
     const noteLivePoseForLock = (kps: Array<{ x: number; y: number; score: number; name: string }> | null) => {
       if (lockCapturePendingRef.current <= 0 || !kps) return;
@@ -4115,6 +4120,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       },
       setAiTrackFollow: (f) => {
         aiTrackFollowRef.current = f;
+        renderDirtyRef.current = true;
+      },
+      setAiAnalyticsOverlay: (draw) => {
+        aiAnalyticsOverlayRef.current = draw;
         renderDirtyRef.current = true;
       },
       clearBakedTrack: () => {
@@ -7631,6 +7640,14 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             ctx.fillText(label, tx + 6, ty + 10);
             ctx.restore();
           };
+          // AI Analytics effects (READ-ONLY, lib/analytics/overlay.ts): drawn in video px through the same
+          // rect as the tag below; a throw must never break the render loop.
+          const aiDraw = aiAnalyticsOverlayRef.current;
+          if (aiDraw) {
+            ctx.save();
+            try { aiDraw(ctx, video.currentTime, { dx, dy, sx, sy }); } catch { /* skip this frame's effects */ }
+            ctx.restore();
+          }
           const follow = aiTrackFollowRef.current;
           if (follow && bakingRef.current) {
             drawTag(follow.box, follow.label, true);

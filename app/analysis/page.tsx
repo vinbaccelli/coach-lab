@@ -55,6 +55,7 @@ import { deleteDraftRecord } from '@/lib/stroMotionDraft/persistStore';
 import type { VideoFingerprint } from '@/lib/stroMotionDraft/persist';
 import RestoreBanner from '@/components/stroMotion/RestoreBanner';
 const StroMotionPanel = React.lazy(() => import('@/components/StroMotionPanel'));
+const AiAnalyticsPanel = React.lazy(() => import('@/components/aiAnalytics/AiAnalyticsPanel'));
 const SnapshotScrollPanel = React.lazy(() => import('@/components/metrics/SnapshotScrollPanel'));
 const GenerateWorkspace = React.lazy(() => import('@/components/metrics/GenerateWorkspace'));
 // Static (not lazy): Generate must open with no chunk fetch on the click.
@@ -1423,6 +1424,13 @@ function Home() {
     v.addEventListener('seeked', onSeeked);
     v.currentTime = t;
   }), []);
+
+  // AI Analytics panel hooks (stable identities so the panel's effects do not re-run every render).
+  const getMainVideoTime = useCallback(() => videoRef.current?.currentTime ?? 0, []);
+  const seekMainVideoPaused = useCallback((t: number) => { videoRef.current?.pause(); void seekVideoTo(t); }, [seekVideoTo]);
+  const setAiAnalyticsOverlay = useCallback((draw: import('@/lib/analytics/overlay').AiOverlayDraw | null) => {
+    canvasRef.current?.setAiAnalyticsOverlay?.(draw);
+  }, []);
 
   /** Generate: for each snapshot, seek + restore its drawings + capture a screenshot. */
   const handleGenerateSnapshots = useCallback(async () => {
@@ -7221,6 +7229,23 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
   // ── Centralized ToolPalette prop assembly ──────────────────────────────
   // Single source of truth: edit here and all three toolbar instances
   // (desktop left, mobile strip, desktop-reels) pick up the change.
+  // AI Analytics (components/aiAnalytics/AiAnalyticsPanel): its own tool. It only hands the canvas a READ-ONLY
+  // draw function (Canvas setAiAnalyticsOverlay) and seeks the main video; it never touches Metrics, AI Track's
+  // bake or any pose display.
+  const aiAnalyticsPanelEl = (
+    <LazyPanelBoundary label="AI Analytics">
+      <AiAnalyticsPanel
+        videoSrc={videoSrc && !youtubeVideoIdA && !genericEmbedSrcA ? videoSrc : null}
+        blockedReason={youtubeVideoIdA || genericEmbedSrcA
+          ? 'This is a YouTube or embedded video, so it can’t be analysed here. Upload the video file to use AI Analytics.'
+          : null}
+        getCurrentTime={getMainVideoTime}
+        onSeek={seekMainVideoPaused}
+        setOverlay={setAiAnalyticsOverlay}
+      />
+    </LazyPanelBoundary>
+  );
+
   const toolPaletteBaseProps = {
     canUseFeature,
     onLockedFeature:                 setUpgradeFeature,
@@ -7282,6 +7307,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     skeletonShowLeftLeg,
     onSkeletonShowLeftLegChange:     setSkeletonShowLeftLeg,
     stroMotionPanel: stroMotionPanelEl,
+    aiAnalyticsPanel: aiAnalyticsPanelEl,
     authContent: <AuthButton iconOnly={compactToolbarRail} />,
     // Back to the toolbar's home screen: Metrics was left, its green handles hide again
     // (they still show when snapshots exist or the skeleton is on, as before).
@@ -7307,6 +7333,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         // SPEC: opening StroMotion only opens the toolbar. The coach configures
         // frame count + section first, then presses "AI auto-detect" — nothing
         // runs by itself.
+      } else if (screen === 'aianalytics') {
+        // Like Metrics: Motion Layer stops owning the canvas while another tool's screen is open.
+        setStroMotionActive(false);
       } else if (screen === 'aimetrics') {
         setStroMotionActive(false);
         setMetricsSectionOpened(true);

@@ -1,6 +1,14 @@
 # AI Analytics lab: what it is built from (2026-12-08)
 
-For comparing with other ideas. Everything below runs **in the browser** on the coach's own device: no server,
+For comparing with other ideas.
+
+**In the app (I1-I6):** toolbar → **AI Analytics** (next to Metrics and Motion Layer; same plan gate as AI Track).
+Pick a section (Start here / End here), **Analyze**, review the shots, toggle the effects, then **Generate**: one
+button that analyses the section if needed and renders a video with the AI Analytics effects
+(`components/aiAnalytics/AiAnalyticsPanel.tsx`, engine `lib/analytics/runAnalysis.ts`, effects
+`lib/analytics/overlay.ts`). It is separate from Metrics: its own analysis, its own results, its own Generate; the
+effects show only while its screen is open. The video renderer underneath (`lib/cropExport.ts`) is shared on
+purpose, so a later combined Generate (Metrics + Motion Layer + AI Analytics) can switch each tool's layer on or off. Everything below runs **in the browser** on the coach's own device: no server,
 no per-use cost, the video never leaves the device. Lab page: `/lab/ball-tracker` (login only). Research
 background: `docs/RESEARCH_ai_analytics.md`.
 
@@ -63,6 +71,9 @@ courts (needs the recording set, `docs/AI_ANALYTICS_RECORDING_GUIDE.md`).
 4. Speed from behind needs court taps and a camera that does not move or zoom.
 5. On a phone, analysis takes about 4-10× the section length.
 6. No racket tracking yet.
+7. The contact point (where the ring is drawn) is sometimes placed on the wrong ball (seen once near the far end
+   of the court in a generated video), even when the shot time is right.
+8. Generated videos are silent for now; court taps for speed from behind exist only in the lab page.
 
 ## 5. Ideas worth comparing (for your research)
 
