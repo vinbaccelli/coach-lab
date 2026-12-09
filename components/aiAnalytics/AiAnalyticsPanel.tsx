@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
-import { makeAnalyticsOverlay, analyticsPoseAt, KIND_SHORT, type AiOverlayDraw, type AiOverlayOptions } from '@/lib/analytics/overlay';
+import { makeAnalyticsOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiOverlayDraw, type AiOverlayOptions } from '@/lib/analytics/overlay';
 import type { CanvasHandle } from '@/components/Canvas';
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
@@ -240,12 +240,16 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         <>
           {result.stoppedEarly && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
           <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {([['skeleton', 'Skeleton'], ['trail', 'Ball trail'], ['shots', 'Contact circles + shot numbers'], ['speeds', 'Speed next to the shot'], ['bounces', 'Bounce circles'], ['unconfirmed', 'Swings without the ball']] as const).map(([k, l]) => (
-              <label key={k} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <input type="checkbox" checked={st.options[k]} onChange={(e) => setOpt(k, e.target.checked)} /> {l}
-              </label>
-            ))}
+          <div>
+            <div style={label}>Effects</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {EFFECTS.map((e) => (
+                <label key={e.label} style={{ display: 'flex', gap: 6, alignItems: 'center', opacity: e.ready ? 1 : 0.55 }}>
+                  <input type="checkbox" disabled={!e.ready || !e.key} checked={e.ready && e.key ? st.options[e.key] : false} onChange={(ev) => e.key && setOpt(e.key, ev.target.checked)} />
+                  <span>{e.label}{e.note ? <span style={{ ...note, marginLeft: 4 }}>({e.note})</span> : null}</span>
+                </label>
+              ))}
+            </div>
           </div>
           <div>
             <div style={label}>Review</div>

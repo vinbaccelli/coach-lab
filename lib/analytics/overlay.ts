@@ -11,6 +11,7 @@ import { evalPoly } from '@/lib/analytics/ball/track';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { Shot } from '@/lib/analytics/shots';
 import { estimateSpeed } from '@/lib/analytics/speed';
+import { ballTail, playerRing } from '@/lib/analytics/effects';
 
 /** Where the video frame sits in the target canvas: canvas = (d + video * s). */
 export interface AiOverlayMap {
@@ -31,13 +32,33 @@ export interface AiOverlayOptions {
   bounces: boolean;
   /** Rough speed (km/h) next to the shot number. */
   speeds: boolean;
+  /** The circle on the floor under the player's feet. */
+  playerRing: boolean;
   /** Skeleton-only swings (no ball seen) as dashed rings. */
   unconfirmed: boolean;
   /** Raw ball candidates (debug). */
   raw: boolean;
 }
 
-export const DEFAULT_AI_OVERLAY: AiOverlayOptions = { skeleton: true, trail: true, shots: true, bounces: true, speeds: true, unconfirmed: false, raw: false };
+export const DEFAULT_AI_OVERLAY: AiOverlayOptions = { skeleton: true, trail: true, shots: true, bounces: true, speeds: true, playerRing: true, unconfirmed: false, raw: false };
+
+/**
+ * The effects list the panel shows, one checkbox each. `ready: false` = planned: shown disabled with the reason, so the list
+ * grows one effect at a time. `needs` says what an effect needs that the clip may not have.
+ */
+export interface EffectInfo { key: keyof AiOverlayOptions | null; label: string; ready: boolean; note?: string }
+export const EFFECTS: EffectInfo[] = [
+  { key: 'skeleton', label: 'Skeleton', ready: true },
+  { key: 'playerRing', label: 'Circle under the player', ready: true },
+  { key: 'trail', label: 'Ball tail', ready: true },
+  { key: 'shots', label: 'Contact circle + shot number', ready: true },
+  { key: 'bounces', label: 'Bounce circle', ready: true },
+  { key: 'speeds', label: 'Speed next to the shot', ready: true, note: 'rough estimate' },
+  { key: null, label: 'Net clearance (cm above the net)', ready: false, note: 'coming: needs the court marked' },
+  { key: null, label: 'Stats panel (strokes, forehand / backhand, speeds)', ready: false, note: 'coming' },
+  { key: null, label: 'Ball placement map', ready: false, note: 'coming: needs the court marked' },
+  { key: 'unconfirmed', label: 'Swings without the ball', ready: true },
+];
 
 const TRAIL_SEC = 1.2;
 const MARK_SEC = 1.5;
@@ -112,25 +133,35 @@ export function makeAnalyticsOverlay(a: AnalyticsResult, o: AiOverlayOptions = D
       }
     }
 
+    if (o.playerRing) {
+      const r = playerRing(poseNear(a, t)?.kps);
+      if (r) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(190,100,255,0.9)'; ctx.shadowBlur = 12 * px;
+        ctx.strokeStyle = 'rgba(205,130,255,0.95)'; ctx.lineWidth = 3 * px;
+        ctx.fillStyle = 'rgba(190,100,255,0.14)';
+        ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.lineWidth = 2 * px;
+        ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx * 0.6, r.ry * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     if (o.trail) {
-      for (const seg of a.ball.segments) {
-        if (seg.start > t || seg.end < t - TRAIL_SEC) continue;
+      const tail = ballTail(a.ball.segments, t, a.w);
+      if (tail.length) {
+        const first = tail[0].t, span = Math.max(1e-6, t - first);
         ctx.lineWidth = 3 * px;
-        let prev: { x: number; y: number } | null = null;
-        for (const p of seg.points) {
-          if (p.t > t) break;
-          if (prev && p.t >= t - TRAIL_SEC) {
-            ctx.strokeStyle = `rgba(255,214,10,${Math.max(0.15, 1 - (t - p.t) / TRAIL_SEC)})`;
-            ctx.setLineDash(p.interpolated ? [6 * px, 6 * px] : []);
-            ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y); ctx.stroke();
-          }
-          prev = p;
+        for (let i = 1; i < tail.length; i++) {
+          ctx.strokeStyle = `rgba(255,214,10,${Math.max(0.15, 1 - (t - tail[i].t) / span)})`;
+          ctx.beginPath(); ctx.moveTo(tail[i - 1].x, tail[i - 1].y); ctx.lineTo(tail[i].x, tail[i].y); ctx.stroke();
         }
-        ctx.setLineDash([]);
-        if (t >= seg.start && t <= seg.end) {
-          ctx.fillStyle = '#ffd60a';
-          ctx.beginPath(); ctx.arc(evalPoly(seg.fitX, t), evalPoly(seg.fitY, t), 6 * px, 0, Math.PI * 2); ctx.fill();
-        }
+        // The ball itself: a dot and a ring, so it is clear which object is being tracked.
+        const head = tail[tail.length - 1];
+        ctx.fillStyle = '#ffd60a';
+        ctx.beginPath(); ctx.arc(head.x, head.y, 5 * px, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,214,10,0.95)'; ctx.lineWidth = 2.5 * px;
+        ctx.beginPath(); ctx.arc(head.x, head.y, 13 * px, 0, Math.PI * 2); ctx.stroke();
       }
     }
 

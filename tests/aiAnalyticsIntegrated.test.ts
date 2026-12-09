@@ -193,3 +193,48 @@ test('player pick: a short loss (an occlusion under a second) keeps the same pla
   assert.ok(r.filter((x) => x.t > 1.05 && x.t < 1.45).every((x) => x.index === -1), 'the bystander is not taken for the player');
   assert.ok(r.filter((x) => x.t > 1.6).every((x) => x.index === 0), 'the player is followed again');
 });
+
+// ── effect geometry (lib/analytics/effects.ts) ──────────────────────────────────────────────────────
+import { ballTail, playerRing, TAIL_MIN_SEC, TAIL_MIN_WIDTH_SHARE } from '@/lib/analytics/effects';
+import type { BallSegment } from '@/lib/analytics/ball/track';
+
+/** A flight piece drifting along a line: `n` points from (x0,y0), `dx`,`dy` per point, 1/30 s apart. */
+function piece(t0: number, n: number, x0: number, y0: number, dx: number, dy: number, confidence = 0.6): BallSegment {
+  const points = Array.from({ length: n }, (_, i) => ({ t: t0 + i / 30, x: x0 + dx * i, y: y0 + dy * i, rawX: 0, rawY: 0, score: 0.9, interpolated: false }));
+  return { track: 0, start: points[0].t, end: points[n - 1].t, points, fitX: [0], fitY: [0], rmsPx: 1, confidence } as unknown as BallSegment;
+}
+
+test('effects: in slow motion the ball tail is chained from the short pieces and reaches back past the 1.2 s window', () => {
+  // A ball drifting 0.5 px per frame, cut into 0.5 s pieces: 1.2 s of it is only 18 px, far below the minimum tail length,
+  // so the tail keeps chaining earlier pieces until they run out.
+  const pieces = [0, 1, 2, 3, 4].map((k) => piece(k * 0.5, 15, 100 + k * 7.5, 600, 0.5, 0));
+  const tail = ballTail(pieces, 2.4, 720);
+  assert.ok(tail.every((p, i) => i === 0 || p.t > tail[i - 1].t), 'points in time order');
+  assert.ok(tail[tail.length - 1].t <= 2.4);
+  assert.ok(2.4 - tail[0].t >= TAIL_MIN_SEC, 'at least the minimum time');
+  assert.ok(tail[0].t < 0.1, `reaches back to the first piece: starts at ${tail[0].t}`);
+  assert.ok(tail.length > 60, 'all the pieces chained');
+});
+
+test('effects: at normal speed the tail is just the recent flight; nothing when the ball is not tracked', () => {
+  const fast = piece(0, 40, 50, 300, 12, 2); // 12 px per frame: 360 px/s
+  const tail = ballTail([fast], 1.0, 720);
+  assert.ok(tail.length > 0 && tail[0].t >= 1.0 - 6 - 1e-9);
+  assert.ok(Math.hypot(tail[tail.length - 1].x - tail[0].x, tail[tail.length - 1].y - tail[0].y) >= TAIL_MIN_WIDTH_SHARE * 720);
+  assert.deepEqual(ballTail([fast], 5, 720), [], 'not tracked at t=5');
+  assert.deepEqual(ballTail([], 1, 720), []);
+});
+
+test('effects: the circle under the player sits at the feet and scales with the body; hidden feet = no circle', () => {
+  const kp = (name: string, x: number, y: number, score = 0.9) => ({ name, x, y, score });
+  const body = (scale: number) => [
+    kp('left_shoulder', 400 - 50 * scale, 300), kp('right_shoulder', 400 + 50 * scale, 300), kp('left_hip', 400 - 35 * scale, 300 + 100 * scale), kp('right_hip', 400 + 35 * scale, 300 + 100 * scale),
+    kp('left_ankle', 400 - 30 * scale, 300 + 260 * scale), kp('right_ankle', 400 + 30 * scale, 300 + 260 * scale),
+  ];
+  const a = playerRing(body(1))!, b = playerRing(body(2))!;
+  assert.ok(Math.abs(a.cx - 400) < 1e-9 && a.cy > 300 + 260, 'centred between the feet, at floor level');
+  assert.ok(Math.abs(b.rx / a.rx - 2) < 0.05, 'twice the body, twice the circle');
+  assert.ok(a.ry < a.rx, 'seen at a slant: wider than tall');
+  assert.equal(playerRing(body(1).filter((p) => p.name !== 'left_ankle')), null);
+  assert.equal(playerRing(null), null);
+});
