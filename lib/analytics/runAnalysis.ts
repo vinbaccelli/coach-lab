@@ -31,6 +31,13 @@ const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
 export const ANALYSIS_RATES = [0.25, 0.15, 0.1] as const;
 const POSE_MAX_HZ = 30;
+/** No frame for this long (and not inside a skeleton call) = playback has stalled: try to resume it. */
+const STALL_MS = 6000;
+/** At the end of the section the last frame may never arrive: finish after this long without one. */
+const STALL_AT_END_MS = 1500;
+const STALLS_BEFORE_GIVING_UP = 3;
+/** The resume after holding the video still must settle within this, or the video is no longer held still. */
+const RESUME_TIMEOUT_MS = 2000;
 
 export interface AnalyticsResult {
   /** The section that was analysed (media seconds). */
@@ -50,6 +57,8 @@ export interface AnalyticsResult {
   rate: number;
   cameraMoves: number;
   poseMs: number;
+  /** The video stopped delivering frames on this device: `end` is where the analysis got to, not the section's end. */
+  stoppedEarly: boolean;
 }
 
 export interface AnalysisProgress { frac: number; rate: number; stage: string }
@@ -93,12 +102,34 @@ export async function runAnalysis(
     v.playbackRate = ANALYSIS_RATES[rateIdx];
     report({ frac: 0, rate: ANALYSIS_RATES[0], stage: 'Analyzing' });
 
+    // The analysis must always end. WebKit can refuse or delay the resume after the video was held still for the
+    // skeleton, and then no further frame ever arrives (seen on an iPhone: stuck at 99-100%). So: the resume gets a
+    // timeout (after which the video is no longer held still), and a watchdog notices when frames stop coming, tries to
+    // resume, and finishes with what was read after a few failures.
+    let lastActivity = performance.now();
+    let poseRunning = false;
+    let holdStill = true;
+    let stoppedEarly = false;
+    let watchdog = 0;
+    try {
     await new Promise<void>((resolve, reject) => {
       let working = false;
+      let stalls = 0;
+      watchdog = window.setInterval(() => {
+        if (poseRunning || opts.signal?.aborted) return;
+        const idle = performance.now() - lastActivity;
+        if ((v.ended || v.currentTime >= secEnd - 0.15) && idle > STALL_AT_END_MS) { v.pause(); resolve(); return; }
+        if (idle > STALL_MS) {
+          stalls++; holdStill = false; lastActivity = performance.now();
+          if (stalls > STALLS_BEFORE_GIVING_UP) { stoppedEarly = true; v.pause(); resolve(); return; }
+          void v.play().catch(() => { /* counted as another stall if frames do not come */ });
+        }
+      }, 1000);
       const onAbort = () => { v.pause(); resolve(); };
       opts.signal?.addEventListener('abort', onAbort, { once: true });
       const cb = async (_now: number, meta: VideoFrameCallbackMetadata) => {
         if (opts.signal?.aborted) return;
+        lastActivity = performance.now();
         if (meta.mediaTime >= secEnd) { v.pause(); resolve(); return; }
         if (!v.ended) v.requestVideoFrameCallback(cb);
         if (working || meta.mediaTime <= lastT + 1e-4) return;
@@ -130,7 +161,8 @@ export async function runAnalysis(
             // The skeleton model blocks the page for 0.1-0.5 s. Frames that pass meanwhile are never seen (measured:
             // a 60 fps clip read at 20 fps, the ball jumping 3 frames between samples and the tracker losing it), so
             // the video is held still on this frame while the model runs, then resumed.
-            try { v.pause(); } catch { /* keep playing */ }
+            poseRunning = true;
+            if (holdStill) { try { v.pause(); } catch { /* keep playing */ } }
             const r = await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, (people) => {
               // First sighting: the biggest person (nearest the camera) is the player being filmed; if the follow is
               // lost for a second the biggest person is taken again (lib/analytics/followPlayer.ts).
@@ -138,12 +170,21 @@ export async function runAnalysis(
               player = pick.state;
               return pick.index;
             }).catch(() => ({ pose: null }));
-            if (!opts.signal?.aborted && !v.ended) { try { await v.play(); } catch { /* the next frame callback never comes: surfaces below as too few frames */ } }
+            if (holdStill && !opts.signal?.aborted && !v.ended) {
+              const resumed = await Promise.race([
+                v.play().then(() => true, () => false),
+                new Promise<boolean>((r) => window.setTimeout(() => r(false), RESUME_TIMEOUT_MS)),
+              ]);
+              if (!resumed) holdStill = false; // this browser does not resume reliably: stop holding the video still
+            }
+            poseRunning = false;
+            lastActivity = performance.now();
             poseMsSum += performance.now() - p0; poseN++;
             rawPoses.push({ t, kps: r.pose });
             lastPoseT = t;
           }
         } catch (e) {
+          poseRunning = false;
           reject(e);
         } finally {
           busyMs = busyMs * 0.8 + (workMs >= 0 ? workMs : performance.now() - s0) * 0.2;
@@ -164,6 +205,7 @@ export async function runAnalysis(
       v.requestVideoFrameCallback(cb);
       v.play().catch(reject);
     });
+    } finally { window.clearInterval(watchdog); }
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
     if (frames.length < 10) throw new Error('Too few video frames were read.');
 
@@ -180,9 +222,9 @@ export async function runAnalysis(
     let k = 0;
     const shots = detectShots(poses, ball).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
     return {
-      start: secStart, end: Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
+      start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
       frames, poses, fps, w: vw, h: vh, ball, shots,
-      ms: performance.now() - t0, rate: ANALYSIS_RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0,
+      ms: performance.now() - t0, rate: ANALYSIS_RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly,
     };
   } finally {
     v.pause(); v.removeAttribute('src'); v.load();

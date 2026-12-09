@@ -238,6 +238,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
       {result && (
         <>
+          {result.stoppedEarly && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
           <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {([['skeleton', 'Skeleton'], ['trail', 'Ball trail'], ['shots', 'Contact circles + shot numbers'], ['speeds', 'Speed next to the shot'], ['bounces', 'Bounce circles'], ['unconfirmed', 'Swings without the ball']] as const).map(([k, l]) => (
