@@ -2,6 +2,8 @@
 // noise, missed frames, bounces, hits, false detections and two balls at once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { trackBall, fitPoly, evalPoly, derivPoly, type BallFrame } from '@/lib/analytics/ball/track';
 
 const W = 1920, H = 1080;
@@ -109,6 +111,17 @@ test('real slow-motion clip, second read: a long gap must not pull the flight on
   assert.ok(r.events.some((e) => e.kind === 'deflection' && Math.abs(e.t - 9.58) <= 0.15), 'the hit is found');
 });
 
+test('real extreme slow motion: a ball drifting 0.3 px per frame makes no fake hits or bounces', () => {
+  // Real ball detections from a back-view slow-motion clip (720x1280 at 30 fps, 5 s to 14 s of one stroke): the ball is
+  // ~12 px wide and moves ~0.3 px per frame, less than the detector noise. The tracker cuts it into dozens of short
+  // pieces, and between pieces the "direction change" is noise: it reported 16 deflections (fake hits) in this one
+  // stroke, and each became a wrong contact circle. A direction change only counts when both pieces really move.
+  const rows: Array<[number, number[][]]> = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'tests/fixtures/slowMotionBallDetections.json'), 'utf8'));
+  const fr: BallFrame[] = rows.map(([t, cs]) => ({ t, candidates: cs.map(([x, y, score]) => ({ x, y, score })) }));
+  const r = trackBall(fr, { fps: 30, frameDiagPx: Math.hypot(720, 1280) });
+  assert.equal(r.events.length, 0, `fake events: ${r.events.map((e) => `${e.kind}@${e.t.toFixed(2)}`).join(' ')}`);
+});
+
 test('a static yellow sign detected every frame is not a ball', () => {
   const r = trackBall(frames(() => null, 0, 1, { extra: () => [{ x: 1500, y: 200, score: 0.95 }] }), OPTS);
   assert.equal(r.segments.length, 0);
@@ -180,4 +193,42 @@ test('robustness sweep: 10% missed frames + false detections in 25% of frames, 4
     }
     assert.ok(ok / SEEDS >= 0.95, `${fps} fps: exactly one correct bounce in ${ok}/${SEEDS}`);
   }
+});
+
+// ── frame sampling (lib/analytics/ball/frameSampling.ts) ───────────────────────────────────────────────
+import { detectionLag, DUPLICATE_FRAME_DIFF, evenFrameTimes, meanFrameDiff, MAX_DETECTION_LAG } from '@/lib/analytics/ball/frameSampling';
+
+test('frame sampling: a repeated picture reads as a duplicate, a real change does not', () => {
+  const a = new Uint8ClampedArray(64 * 64 * 4).fill(100);
+  const same = new Uint8ClampedArray(a);
+  const noisy = new Uint8ClampedArray(a); for (let i = 0; i < noisy.length; i += 4) noisy[i] += (i / 4) % 2; // +0/+1 on one channel: compression noise
+  const moved = new Uint8ClampedArray(a); for (let i = 0; i < moved.length; i += 4 * 64 * 8) for (let j = 0; j < 4 * 64 * 2; j++) moved[i + j] = 220; // a band changed
+  assert.equal(meanFrameDiff(a, same), 0);
+  assert.ok(meanFrameDiff(a, noisy) < DUPLICATE_FRAME_DIFF, 'compression-level noise is still a duplicate');
+  assert.ok(meanFrameDiff(a, moved) > DUPLICATE_FRAME_DIFF, 'a real change is a new frame');
+});
+
+test('frame sampling: the finder compares pictures about 0.05 s apart, 1 to 6 frames', () => {
+  assert.equal(detectionLag(20), 1);
+  assert.equal(detectionLag(30), 2);
+  assert.equal(detectionLag(60), 3);
+  assert.equal(detectionLag(120), 6);
+  assert.equal(detectionLag(240), MAX_DETECTION_LAG);
+  assert.equal(detectionLag(0), 1);
+  assert.equal(detectionLag(NaN), 1);
+});
+
+test('frame sampling: a 24 fps film shown at 60 Hz (gaps of 2 and 3 frames) gets even times; a real gap keeps its time', () => {
+  // Pictures at container frames 0,2,5,7,10,...: one film frame apart, but the media times alternate 2 and 3 frames.
+  const t: number[] = []; let f = 0;
+  for (let i = 0; i < 60; i++) { t.push(f / 60); f += i % 2 === 0 ? 2 : 3; }
+  const e = evenFrameTimes(t);
+  const gaps = e.slice(1).map((x, i) => x - e[i]);
+  assert.ok(Math.max(...gaps) - Math.min(...gaps) < 0.002, `even gaps: ${Math.min(...gaps)}..${Math.max(...gaps)}`);
+  assert.ok(Math.abs(gaps[20] - 1 / 24) < 0.001, 'one film frame apart');
+  // A real gap (a second missing in the middle) is not smoothed over.
+  const g = t.map((x, i) => (i >= 30 ? x + 1 : x));
+  const eg = evenFrameTimes(g);
+  assert.ok(Math.abs(eg[31] - g[31]) < 0.03 && Math.abs(eg[29] - g[29]) < 0.03, 'times next to a real gap stay near their real times');
+  assert.deepEqual(evenFrameTimes([0, 1, 2]), [0, 1, 2], 'too few pictures: unchanged');
 });

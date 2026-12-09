@@ -17,11 +17,14 @@
  * The playback rate steps down (0.25x -> 0.15x -> 0.1x) when the device cannot keep up, so frames are not
  * skipped. Cancelable (AbortSignal).
  */
+import { MAX_TRACK_POSES, splitAtGaps, TRACK_GAP_SPLIT_SEC } from '@/lib/aiTrackLock';
+import { NO_PLAYER, pickPlayer, type PlayerPick } from '@/lib/analytics/followPlayer';
+import { detectionLag, DUPLICATE_FRAME_DIFF, evenFrameTimes, MAX_DETECTION_LAG, meanFrameDiff } from '@/lib/analytics/ball/frameSampling';
 import { detectMovingBalls } from '@/lib/analytics/ball/motionDetect';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
 import { detectLockedPose, TRACK_QUALITY } from '@/lib/mediapipePose';
-import { followStep, MAX_TRACK_POSES, poseBox, splitAtGaps, startFollow, TRACK_GAP_SPLIT_SEC, type Box, type FollowState } from '@/lib/aiTrackLock';
+
 import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
 
 const DETECT_W = 640;
@@ -83,7 +86,7 @@ export async function runAnalysis(
     const frames: BallFrame[] = [];
     const rawPoses: PoseSample[] = [];
     const prev: Uint8ClampedArray[] = [];
-    let follow: FollowState | null = null;
+    let player: PlayerPick = NO_PLAYER;
     let lastT = -1, lastPoseT = -Infinity, rateIdx = 0;
     let busyMs = 0, poseMsSum = 0, poseN = 0, cameraMoves = 0;
     const dts: number[] = [];
@@ -101,37 +104,41 @@ export async function runAnalysis(
         if (working || meta.mediaTime <= lastT + 1e-4) return;
         working = true;
         const s0 = performance.now();
+        let workMs = -1;
         try {
-          if (lastT >= 0) dts.push(meta.mediaTime - lastT);
-          lastT = meta.mediaTime;
           ctx.drawImage(v, 0, 0, cw, ch);
           const rgba = ctx.getImageData(0, 0, cw, ch).data;
+          // The same picture shown again (a 20 fps clip in a 60 fps container): not a new frame.
+          if (prev.length && meanFrameDiff(rgba, prev[prev.length - 1]) < DUPLICATE_FRAME_DIFF) return;
+          if (lastT >= 0) dts.push(meta.mediaTime - lastT);
+          lastT = meta.mediaTime;
           let cands: BallFrame['candidates'] = [];
-          if (prev.length === 2) {
-            const r = detectMovingBalls(rgba, prev[1], prev[0], cw, ch);
+          // Compare pictures about 0.05 s apart, whatever the frame rate (slow ball motion needs a longer gap).
+          const fpsNow = dts.length > 5 ? 1 / Math.max(1e-3, median(dts.slice(-30))) : 30;
+          const lag = detectionLag(fpsNow);
+          if (prev.length >= 2 * lag) {
+            const r = detectMovingBalls(rgba, prev[prev.length - lag], prev[prev.length - 2 * lag], cw, ch);
             if (r.cameraMoved) cameraMoves++;
             cands = r.candidates.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
           }
-          prev.push(rgba); if (prev.length > 2) prev.shift();
+          prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
           frames.push({ t: meta.mediaTime, candidates: cands });
+          workMs = performance.now() - s0; // the ball step alone: the skeleton holds the video still, so it costs no frames
           if (meta.mediaTime - lastPoseT >= 1 / POSE_MAX_HZ - 1e-3) {
             const p0 = performance.now();
             const t = meta.mediaTime;
+            // The skeleton model blocks the page for 0.1-0.5 s. Frames that pass meanwhile are never seen (measured:
+            // a 60 fps clip read at 20 fps, the ball jumping 3 frames between samples and the tracker losing it), so
+            // the video is held still on this frame while the model runs, then resumed.
+            try { v.pause(); } catch { /* keep playing */ }
             const r = await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, (people) => {
-              if (!follow) {
-                // First sighting: the biggest person (nearest the camera) is the player being filmed.
-                let best = -1, bestH = 0;
-                people.forEach((k, i) => { const b = poseBox(k); if (b && b.y1 - b.y0 > bestH) { bestH = b.y1 - b.y0; best = i; } });
-                if (best >= 0) {
-                  const others = people.filter((_, j) => j !== best).map((k) => poseBox(k)).filter((b): b is Box => !!b);
-                  follow = startFollow(poseBox(people[best])!, t, others);
-                }
-                return best;
-              }
-              const step = followStep(follow, people, t);
-              follow = step.state;
-              return step.index;
+              // First sighting: the biggest person (nearest the camera) is the player being filmed; if the follow is
+              // lost for a second the biggest person is taken again (lib/analytics/followPlayer.ts).
+              const pick = pickPlayer(player, people, t);
+              player = pick.state;
+              return pick.index;
             }).catch(() => ({ pose: null }));
+            if (!opts.signal?.aborted && !v.ended) { try { await v.play(); } catch { /* the next frame callback never comes: surfaces below as too few frames */ } }
             poseMsSum += performance.now() - p0; poseN++;
             rawPoses.push({ t, kps: r.pose });
             lastPoseT = t;
@@ -139,7 +146,7 @@ export async function runAnalysis(
         } catch (e) {
           reject(e);
         } finally {
-          busyMs = busyMs * 0.8 + (performance.now() - s0) * 0.2;
+          busyMs = busyMs * 0.8 + (workMs >= 0 ? workMs : performance.now() - s0) * 0.2;
           // Keep up or slow down: the wall time between two video frames at this rate is (1/fps)/rate.
           const fpsEst = dts.length > 5 ? 1 / Math.max(1e-3, median(dts.slice(-30))) : 30;
           const budget = (1000 / fpsEst) / ANALYSIS_RATES[rateIdx];
@@ -160,6 +167,9 @@ export async function runAnalysis(
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
     if (frames.length < 10) throw new Error('Too few video frames were read.');
 
+    // Pictures that are evenly spaced in truth (24 fps film at 60 Hz, repeats skipped above) get even times.
+    const even = evenFrameTimes(frames.map((f) => f.t));
+    frames.forEach((f, i) => { f.t = even[i]; });
     const diffs: number[] = [];
     for (let i = 1; i < frames.length; i++) diffs.push(frames[i].t - frames[i - 1].t);
     const fps = 1 / Math.max(1e-3, median(diffs));

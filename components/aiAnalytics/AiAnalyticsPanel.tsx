@@ -67,6 +67,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const [incDrawings, setIncDrawings] = useState(true);
   const [incColumn, setIncColumn] = useState(false);
   const resultVideoRef = useRef<HTMLVideoElement | null>(null);
+  // What Generate was asked for and what the renderer did, so a video that is not the length of the selection says why.
+  const [report, setReport] = useState<{ start: number; end: number; asked: number; used: number | null; lines: string[] } | null>(null);
+  const [fileSec, setFileSec] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const busy = phase === 'analyzing' || phase === 'rendering';
 
@@ -131,6 +134,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     const ac = new AbortController(); abortRef.current = ac;
     setError(null);
     if (file) { URL.revokeObjectURL(file.url); setFile(null); }
+    setReport(null); setFileSec(null);
     try {
       let r = result;
       if (!sameSection(r)) { setPhase('analyzing'); r = await analyze(ac.signal); }
@@ -148,8 +152,10 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false });
       const frozen = drawExportOverlay(null, r.start, 1, 1, { skeleton: false, drawings: false });
       const col = incColumn && st.options.skeleton ? getLiveColumn() : null;
+      const diagLines: string[] = [];
       const out = await exportEditedVideo(src, {
         trim: { start: r.start, end: r.end },
+        onDiag: (m) => { if (diagLines.length < 60 && /render start|speed probe|audio|no frame|stalled|ended/i.test(m)) diagLines.push(m); },
         maxHeight: quality.maxHeight,
         videoBitsPerSecond: quality.videoBitsPerSecond,
         signal: ac.signal,
@@ -171,6 +177,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         onRenderProgress: (f) => setProgress({ label: 'Generating the video…', frac: f }),
       });
       if (ac.signal.aborted) { setPhase('idle'); return; }
+      setReport({ start: r.start, end: r.end, asked: speed, used: out.ok ? out.rate ?? null : null, lines: diagLines });
       if (!out.ok) throw new Error(out.error);
       const name = `anglemotion-ai-analytics-${Date.now()}.${out.ext}`;
       setFile({ url: URL.createObjectURL(out.blob), name, blob: out.blob });
@@ -290,7 +297,28 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         <div style={{ ...note, marginTop: 4 }}>{result && sameSection(result) ? 'Uses this analysis and the effects switched on above.' : 'Analyzes the section first, then generates.'} The video is silent for now.</div>
         {file && (
           <div style={{ marginTop: 8 }}>
-            <video ref={resultVideoRef} src={file.url} controls playsInline loop style={{ width: '100%', borderRadius: 8, background: '#000' }} />
+            <video ref={resultVideoRef} src={file.url} controls playsInline loop style={{ width: '100%', borderRadius: 8, background: '#000' }}
+              onLoadedMetadata={(e) => { const d = e.currentTarget.duration; setFileSec(Number.isFinite(d) ? d : null); }} />
+            {report && (() => {
+              const selected = report.end - report.start;
+              const used = report.used ?? report.asked;
+              const expected = selected / used;
+              const short = fileSec !== null && Math.abs(fileSec - expected) > Math.max(0.5, 0.04 * expected);
+              return (
+                <div style={{ ...note, marginTop: 6, color: short ? '#c62828' : undefined }}>
+                  Selected {report.start.toFixed(2)}–{report.end.toFixed(2)} s ({selected.toFixed(1)} s) at {used}× → should be {expected.toFixed(1)} s.
+                  {fileSec !== null ? ` Generated: ${fileSec.toFixed(1)} s.` : ' Generated length not readable by this browser.'}
+                  {report.used !== null && report.used !== report.asked ? ` This device could not play at ${report.asked}×; it used ${report.used}×.` : ''}
+                  {short && (
+                    <details style={{ marginTop: 4 }}>
+                      <summary style={{ cursor: 'pointer' }}>The video is not the length selected. Details to send to Vin</summary>
+                      <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11, margin: '4px 0' }}>{[`selected ${report.start.toFixed(3)}-${report.end.toFixed(3)} s, asked ${report.asked}x, used ${used}x, generated ${fileSec?.toFixed(2)} s`, ...report.lines].join('\n')}</pre>
+                      <button style={btn} onClick={() => { try { void navigator.clipboard.writeText(document.querySelector('details[open] pre')?.textContent ?? ''); } catch { /* copy by hand */ } }}>Copy</button>
+                    </details>
+                  )}
+                </div>
+              );
+            })()}
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
               <span style={note}>Preview speed</span>
               {SPEEDS.map((s2) => (

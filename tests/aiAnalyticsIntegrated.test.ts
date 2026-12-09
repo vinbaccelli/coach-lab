@@ -158,3 +158,38 @@ test('D4: no calibration, no bounce, or an implausible bounce -> unavailable wit
   // The bounce BEFORE the contact is not this shot's bounce.
   assert.match(hitToBounceSpeed(2, img(4, 0), [{ t: 1.5, ...img(4, 17) }], cal).why, /No bounce/);
 });
+
+// ── player pick (lib/analytics/followPlayer.ts) ─────────────────────────────────────────────────────
+import { NO_PLAYER, pickPlayer, REACQUIRE_SEC, type PlayerPick } from '@/lib/analytics/followPlayer';
+
+/** A person standing at (cx, top) with body height h: four confident joints (head, hands, feet) give the box. */
+function person(cx: number, top: number, h: number): Array<{ x: number; y: number; score: number }> {
+  return [{ x: cx, y: top, score: 0.9 }, { x: cx - h * 0.2, y: top + h * 0.5, score: 0.9 }, { x: cx + h * 0.2, y: top + h * 0.5, score: 0.9 }, { x: cx, y: top + h, score: 0.9 }];
+}
+function run(frames: Array<{ t: number; people: Array<ReturnType<typeof person>> }>) {
+  let st: PlayerPick = NO_PLAYER;
+  return frames.map((f) => { const r = pickPlayer(st, f.people, f.t); st = r.state; return { t: f.t, index: r.index }; });
+}
+
+test('player pick: a player first seen only partly in view is picked again after a second, not lost for good', () => {
+  // First sighting at 0.4 s: 100 px of a player walking in. Then the full 300 px player, every 1/30 s.
+  const frames = [{ t: 0.4, people: [person(200, 500, 100)] }];
+  for (let t = 0.43; t < 4; t += 1 / 30) frames.push({ t, people: [person(220, 300, 300)] });
+  const r = run(frames);
+  const firstGood = r.find((x, i) => i > 0 && x.index === 0)!;
+  assert.ok(firstGood && firstGood.t >= 0.4 + REACQUIRE_SEC - 1e-6 && firstGood.t < 0.4 + REACQUIRE_SEC + 0.1, `re-picked at ${firstGood?.t}`);
+  assert.ok(r.filter((x) => x.t > 1.6).every((x) => x.index === 0), 'followed from then on');
+});
+
+test('player pick: a short loss (an occlusion under a second) keeps the same player; a bystander never replaces them', () => {
+  const frames: Array<{ t: number; people: Array<ReturnType<typeof person>> }> = [];
+  for (let t = 0; t < 3; t += 1 / 30) {
+    const player = person(300 + 20 * t, 300, 300);
+    const bystander = person(900, 330, 280);
+    frames.push({ t, people: t > 1 && t < 1.5 ? [bystander] : [player, bystander] });
+  }
+  const r = run(frames);
+  // While only the bystander is in view the player is "not in view" (index -1), and after 1.5 s the player is followed again: index 0.
+  assert.ok(r.filter((x) => x.t > 1.05 && x.t < 1.45).every((x) => x.index === -1), 'the bystander is not taken for the player');
+  assert.ok(r.filter((x) => x.t > 1.6).every((x) => x.index === 0), 'the player is followed again');
+});

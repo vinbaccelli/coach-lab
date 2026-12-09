@@ -479,10 +479,16 @@ export function trackBall(frames: BallFrame[], options: TrackOptions): BallTrack
   const meetPx = Math.max(6 * o.noisePx, 0.008 * o.frameDiagPx);
   const maxJoin = (o.maxGapFrames + 1) / o.fps;
   const taken = new Set<BallSegment>();
+  // A direction change is only meaningful when the ball really moves on both sides of it. A piece that travels less
+  // than a few detector-noise widths has a direction made of noise. Measured on a real slow-motion clip (the ball
+  // drifting 0.3 px per frame, cut into 43 short pieces): 16 fake "hits" in one stroke.
+  const minPieceTravel = 20 * o.noisePx;
+  const moves = (s: BallSegment) => travel(s.points) >= minPieceTravel;
   for (const a of [...segments].sort((p, q) => p.end - q.end)) {
+    if (!moves(a)) continue;
     let best: { b: BallSegment; t: number; d: number } | null = null;
     for (const b of segments) {
-      if (b === a || taken.has(b) || b.start < a.end - 1e-9 || b.start - a.end > maxJoin) continue;
+      if (b === a || taken.has(b) || b.start < a.end - 1e-9 || b.start - a.end > maxJoin || !moves(b)) continue;
       const c = closestApproach(a, b, o);
       if (c.d <= meetPx && (!best || c.d < best.d)) best = { b, ...c };
     }
