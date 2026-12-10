@@ -1,13 +1,13 @@
 # Complimentary access grants
 
-Gives a coach **Pro tools by email**, with no subscription, no trial timer and no
-end date. It works before the person has ever signed in: access is matched on
+Gives a coach **Pro tools by email**, with no subscription and no trial timer. It can have an **end date** (`expires_at`); without one it has none. It works before the person has ever signed in: access is matched on
 the email in their sign-in token.
 
 - **Table:** `public.access_grants`, created by `supabase/migrations/20261015120000_access_grants.sql`.
   - One row per lowercase email.
   - `tier` is always `'pro'`.
   - `revoked_at` switches the grant off.
+  - `expires_at` (added 2026-12-10, null = no end) switches it off by itself; `my_access_grant()` and the player-host check (`lib/players/coachHost.ts`) both honour it. Rules: `lib/accessGrants.ts`.
   - RLS is on with no policies, so only the service role and `my_access_grant()` can read it.
 - **Check:** `getEntitlement` in `lib/entitlements.server.ts` calls `my_access_grant()`. The order is:
   1. The coach's own Pro or Academy subscription wins.
@@ -17,6 +17,9 @@ the email in their sign-in token.
 
   A lookup error counts as no grant and is logged.
 - **Not billing:** a grant never creates a Stripe subscription, a `subscriptions` row or an invoice. It gives no ebook download, which stays with yearly subscribers.
+
+## Add a grant: the admin page
+`/admin/affiliates` → **Free access**: email, number of days (empty = no end), optional note → **Give Pro**. Re-adding an email renews it. The table shows ACTIVE / EXPIRED / REVOKED and a Revoke button. API: `/api/admin/access-grants` (same admin gate as invoices). Requires the 20261210 migration.
 
 ## Add a grant (Supabase SQL editor)
 

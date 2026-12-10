@@ -14,7 +14,7 @@ export async function coachMayHostUploads(db: Db, coachId: string): Promise<bool
     const email = u?.user?.email?.toLowerCase() ?? null;
     if (isAdmin(email)) return true;
     if (email) {
-      const { data: g } = await db.from('access_grants').select('tier').eq('email', email).is('revoked_at', null).maybeSingle<{ tier: string }>();
+      const { data: g } = await db.from('access_grants').select('tier').eq('email', email).is('revoked_at', null).or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`).maybeSingle<{ tier: string }>();
       if (g?.tier === 'pro') return true;
     }
     const { data: sub, error } = await db.from('subscriptions').select('*').eq('user_id', coachId).maybeSingle<SubscriptionSnapshot>();
