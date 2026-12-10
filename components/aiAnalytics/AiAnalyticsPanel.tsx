@@ -17,8 +17,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
-import { makeAnalyticsOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiOverlayDraw, type AiOverlayOptions } from '@/lib/analytics/overlay';
+import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiOverlayDraw, type AiOverlayOptions } from '@/lib/analytics/overlay';
 import type { CanvasHandle } from '@/components/Canvas';
+import CourtMarkDialog, { type MarkFrame } from '@/components/aiAnalytics/CourtMarkDialog';
+import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
 import { estimateSpeed } from '@/lib/analytics/speed';
@@ -40,6 +42,8 @@ export interface AiAnalyticsPanelProps {
   /** Play / pause the main video at a rate (review). */
   onPlay: (rate: number) => void;
   onPause: () => void;
+  /** A still of the video's current frame, for marking the court. */
+  getFrame: () => MarkFrame | null;
   /** Hand the canvas a read-only draw function (null = draw nothing). */
   setOverlay: (draw: AiOverlayDraw | null) => void;
   /** The timeline's section (null = the whole video). */
@@ -52,7 +56,7 @@ export interface AiAnalyticsPanelProps {
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, setOverlay, section: tlSection, drawExportOverlay, getLiveColumn }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, section: tlSection, drawExportOverlay, getLiveColumn }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   const result = st.src === videoSrc ? st.result : null;
@@ -74,7 +78,10 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const busy = phase === 'analyzing' || phase === 'rendering';
 
   // Effects on the canvas while this panel is open; nothing once it closes.
-  const draw = useMemo(() => (result ? makeAnalyticsOverlay(result, st.options) : null), [result, st.options]);
+  const court = st.court;
+  const cal = useMemo(() => calibrateCamera(court.marks), [court.marks]);
+  const [markOpen, setMarkOpen] = useState(false);
+  const draw = useMemo(() => (result ? makeAnalyticsOverlay(result, st.options, cal) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [result, st.options, cal]);
   useEffect(() => { setOverlay(draw); }, [draw, setOverlay]);
   useEffect(() => () => setOverlay(null), [setOverlay]);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
@@ -149,7 +156,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       // drawing code as the Metrics export); the ball effects come from ours. The analysed player's pose is
       // preferred over any stored AI Track, so the skeleton is the player the analysis followed.
       setPlaying(false); onPause();
-      const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false });
+      const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false }, cal);
       const frozen = drawExportOverlay(null, r.start, 1, 1, { skeleton: false, drawings: false });
       const col = incColumn && st.options.skeleton ? getLiveColumn() : null;
       const diagLines: string[] = [];
@@ -222,6 +229,31 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         </div>
       </div>
 
+      <div>
+        <div style={label}>Court and net</div>
+        <div style={note}>
+          {cal
+            ? `Marked: ${cal.floorMarks} floor marks, error ${cal.rmsPx.toFixed(1)} px${cal.P ? `; net height from ${cal.raisedMarks} net marks` : '; net height not marked'}.${cal.worst.px > 4 ? ` Check: ${MARK_LABELS[cal.worst.name]} (${cal.worst.px.toFixed(0)} px off).` : ''}`
+            : 'Not marked. Marking the court (and the net) is needed for the ball placement map, net clearance and speed from behind. Pause the video on a frame that shows the lines first.'}
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+          <button style={btn} disabled={busy} onClick={() => setMarkOpen(true)}>{cal ? 'Edit marks' : 'Mark court and net'}</button>
+          {court.marks.length > 0 && <button style={btn} disabled={busy} onClick={() => setAiAnalytics({ court: { ...court, marks: [] } })}>Clear marks</button>}
+        </div>
+        {cal && (
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
+            <input type="checkbox" checked={st.options.courtLines} onChange={(e) => setOpt('courtLines', e.target.checked)} /> Show the court and net lines on the video (to check the marks)
+          </label>
+        )}
+        <label style={{ ...note, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
+          Filmed in slow motion? How many times slower than real life:
+          <input type="number" min={1} max={40} step={0.5} value={court.slowFactor} disabled={busy}
+            onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setAiAnalytics({ court: { ...court, slowFactor: Math.min(40, Math.max(1, v)) } }); }}
+            style={{ width: 64, padding: '4px 6px', borderRadius: 6, border: '1px solid var(--cl-border)' }} />
+          <span>(1 = normal speed; iPhone 240 fps played at 30 fps = 8)</span>
+        </label>
+      </div>
+
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <button style={btn} disabled={busy} onClick={() => void onAnalyze()}>{result && sameSection(result) ? 'Analyze again' : 'Analyze'}</button>
         {busy && <button style={btn} onClick={cancel}>Cancel</button>}
@@ -245,7 +277,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
             <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               {EFFECTS.map((e) => (
                 <label key={e.label} style={{ display: 'flex', gap: 6, alignItems: 'center', opacity: e.ready ? 1 : 0.55 }}>
-                  <input type="checkbox" disabled={!e.ready || !e.key} checked={e.ready && e.key ? st.options[e.key] : false} onChange={(ev) => e.key && setOpt(e.key, ev.target.checked)} />
+                  <input type="checkbox" disabled={!e.ready || !e.key || (e.key === 'courtLines' && !cal)} checked={e.ready && e.key ? st.options[e.key] : false} onChange={(ev) => e.key && setOpt(e.key, ev.target.checked)} />
                   <span>{e.label}{e.note ? <span style={{ ...note, marginLeft: 4 }}>({e.note})</span> : null}</span>
                 </label>
               ))}
@@ -338,6 +370,11 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
           </div>
         )}
       </div>
+      {markOpen && (
+        <CourtMarkDialog getFrame={getFrame} marks={court.marks}
+          onSave={(marks) => { setAiAnalytics({ court: { ...court, marks } }); setMarkOpen(false); }}
+          onClose={() => setMarkOpen(false)} />
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { Shot } from '@/lib/analytics/shots';
 import { estimateSpeed } from '@/lib/analytics/speed';
 import { ballTail, playerRing } from '@/lib/analytics/effects';
+import { courtLines, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 
 /** Where the video frame sits in the target canvas: canvas = (d + video * s). */
 export interface AiOverlayMap {
@@ -34,13 +35,15 @@ export interface AiOverlayOptions {
   speeds: boolean;
   /** The circle on the floor under the player's feet. */
   playerRing: boolean;
+  /** The marked court and net drawn over the video, to check the marks by eye. */
+  courtLines: boolean;
   /** Skeleton-only swings (no ball seen) as dashed rings. */
   unconfirmed: boolean;
   /** Raw ball candidates (debug). */
   raw: boolean;
 }
 
-export const DEFAULT_AI_OVERLAY: AiOverlayOptions = { skeleton: true, trail: true, shots: true, bounces: true, speeds: true, playerRing: true, unconfirmed: false, raw: false };
+export const DEFAULT_AI_OVERLAY: AiOverlayOptions = { skeleton: true, trail: true, shots: true, bounces: true, speeds: true, playerRing: true, courtLines: false, unconfirmed: false, raw: false };
 
 /**
  * The effects list the panel shows, one checkbox each. `ready: false` = planned: shown disabled with the reason, so the list
@@ -57,6 +60,7 @@ export const EFFECTS: EffectInfo[] = [
   { key: null, label: 'Net clearance (cm above the net)', ready: false, note: 'coming: needs the court marked' },
   { key: null, label: 'Stats panel (strokes, forehand / backhand, speeds)', ready: false, note: 'coming' },
   { key: null, label: 'Ball placement map', ready: false, note: 'coming: needs the court marked' },
+  { key: 'courtLines', label: 'Court and net lines (to check the marks)', ready: true, note: 'needs the court marked' },
   { key: 'unconfirmed', label: 'Swings without the ball', ready: true },
 ];
 
@@ -95,7 +99,21 @@ export function shotSpeedLabels(a: AnalyticsResult): Map<number, string> {
   return out;
 }
 
-export function makeAnalyticsOverlay(a: AnalyticsResult, o: AiOverlayOptions = DEFAULT_AI_OVERLAY): AiOverlayDraw {
+/** Only the marked court and net, over the video (before any analysis exists), to check the marks by eye. */
+export function makeCourtOverlay(court: CameraCalibration): AiOverlayDraw {
+  const lines = courtLines(court);
+  return (ctx, _t, map) => {
+    const px = 1 / Math.max(1e-6, map.sx);
+    ctx.save();
+    ctx.translate(map.dx, map.dy); ctx.scale(map.sx, map.sy);
+    ctx.strokeStyle = 'rgba(52,199,89,0.9)'; ctx.lineWidth = 2 * px; ctx.lineCap = 'round';
+    for (const [p, q] of lines) { ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke(); }
+    ctx.restore();
+  };
+}
+
+export function makeAnalyticsOverlay(a: AnalyticsResult, o: AiOverlayOptions = DEFAULT_AI_OVERLAY, court: CameraCalibration | null = null): AiOverlayDraw {
+  const lines = o.courtLines && court ? courtLines(court) : [];
   const speedText = o.speeds ? shotSpeedLabels(a) : new Map<number, string>();
   return (ctx, t, map) => {
     if (t < a.start - 0.05 || t > a.end + MARK_SEC) return;
@@ -131,6 +149,13 @@ export function makeAnalyticsOverlay(a: AnalyticsResult, o: AiOverlayOptions = D
         if (f.t > t || f.t < t - TRAIL_SEC) continue;
         for (const c of f.candidates) { ctx.beginPath(); ctx.arc(c.x, c.y, 3 * px, 0, Math.PI * 2); ctx.fill(); }
       }
+    }
+
+    if (lines.length) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(52,199,89,0.9)'; ctx.lineWidth = 2 * px; ctx.setLineDash([]);
+      for (const [p, q] of lines) { ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke(); }
+      ctx.restore();
     }
 
     if (o.playerRing) {

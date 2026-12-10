@@ -7,15 +7,27 @@
  */
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import { DEFAULT_AI_OVERLAY, type AiOverlayOptions } from '@/lib/analytics/overlay';
+import type { Mark } from '@/lib/analytics/calibration/camera';
+
+/**
+ * The court and net marks and the slow-motion factor belong to the CAMERA, not to one clip: they are kept when another clip
+ * is loaded (several clips from the same tripod position), and cleared by the coach. Marks are in video pixels.
+ */
+export interface CourtState {
+  marks: Mark[];
+  /** Filmed in slow motion: how many times slower than real life (1 = normal). */
+  slowFactor: number;
+}
 
 export interface AiAnalyticsState {
   src: string | null;
+  court: CourtState;
   section: { start: number | null; end: number | null };
   result: AnalyticsResult | null;
   options: AiOverlayOptions;
 }
 
-let state: AiAnalyticsState = { src: null, section: { start: null, end: null }, result: null, options: DEFAULT_AI_OVERLAY };
+let state: AiAnalyticsState = { src: null, court: { marks: [], slowFactor: 1 }, section: { start: null, end: null }, result: null, options: DEFAULT_AI_OVERLAY };
 const listeners = new Set<() => void>();
 
 export function getAiAnalytics(): AiAnalyticsState { return state; }
@@ -33,6 +45,6 @@ export function setAiAnalytics(patch: Partial<AiAnalyticsState>): void {
 /** A different video: drop everything that belonged to the previous one. */
 export function bindAiAnalyticsVideo(src: string | null): void {
   if (state.src === src) return;
-  state = { src, section: { start: null, end: null }, result: null, options: state.options };
+  state = { src, court: state.court, section: { start: null, end: null }, result: null, options: state.options };
   listeners.forEach((l) => l());
 }

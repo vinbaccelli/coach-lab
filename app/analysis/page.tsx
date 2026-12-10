@@ -1428,6 +1428,17 @@ function Home() {
   // AI Analytics panel hooks (stable identities so the panel's effects do not re-run every render).
   const getMainVideoTime = useCallback(() => videoRef.current?.currentTime ?? 0, []);
   const seekMainVideoPaused = useCallback((t: number) => { videoRef.current?.pause(); void seekVideoTo(t); }, [seekVideoTo]);
+  /** A still of the main video's current frame (at most 1600 px wide) for marking the court (AI Analytics). */
+  const getMainVideoFrame = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth || !v.videoHeight || v.readyState < 2) return null;
+    const sc = Math.min(1, 1600 / v.videoWidth);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(v.videoWidth * sc); canvas.height = Math.round(v.videoHeight * sc);
+    const g = canvas.getContext('2d'); if (!g) return null;
+    g.drawImage(v, 0, 0, canvas.width, canvas.height);
+    return { canvas, nativeW: v.videoWidth, nativeH: v.videoHeight };
+  }, []);
   const playMainVideo = useCallback((rate: number) => {
     const v = videoRef.current; if (!v) return;
     try { v.playbackRate = rate; } catch { /* keep the current rate */ }
@@ -7249,6 +7260,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         onSeek={seekMainVideoPaused}
         onPlay={playMainVideo}
         onPause={pauseMainVideo}
+        getFrame={getMainVideoFrame}
         setOverlay={setAiAnalyticsOverlay}
         section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
         drawExportOverlay={(ctx, t, w, h, o) => canvasRef.current?.drawExportOverlay?.(ctx, t, w, h, o)

@@ -46,6 +46,7 @@ video file
 | Court calibration | The coach taps 4+ known court points; we compute the image→court map (a homography). With 6+ taps it tells which tap to redo. Valid for points on the ground only. | Projective geometry (normalised DLT) | `lib/analytics/calibration/court.ts` | Our own code |
 | **Speed, side view** | A flying ball falls at 9.81 m/s². Its fall in the picture gives the metres-per-pixel at its distance, so speed needs no calibration. Cross-checked with the court when taps exist. | Physics | `lib/analytics/speed.ts` | Our own code |
 | **Speed, from behind** | Distance on the court from the player's feet at contact to the next bounce, divided by the time. An average over the flight (lower than off the racket). Needs court taps. | Court map + timing | `lib/analytics/speed.ts` | Our own code |
+| **Court and net marking (E5)** | The coach pauses on a frame, opens **Mark court and net** and taps the corners / service lines / net posts (floor, blue) and the net post tops and centre top (orange, 1.07 m and 0.914 m). Floor marks give the court map; two or more net tops add the height direction, which gives the whole camera (any 3D point to a pixel, and a pixel plus a height back to the court). The green court and net lines are drawn over the frame while marking and, if switched on, over the video, so a wrong mark shows as a line that misses. Marks stay for the next clip (same camera position); the slow-motion factor box is stored for the net clearance. Needs a camera that does not move or zoom. | Projective geometry (normalised DLT for the floor, linear solve for the height column) | `lib/analytics/calibration/camera.ts`, `components/aiAnalytics/CourtMarkDialog.tsx` | Our own code |
 | Confidence labels | Every speed is "measured", "estimate" or "unavailable" with a reason (frame rate, view, calibration, track quality). **Not yet checked against a radar.** | Rules | `lib/analytics/speed.ts` | Our own code |
 
 Not used on purpose: YOLO (AGPL licence), any ball model trained on TV footage (legal review: not cleared),
@@ -79,7 +80,7 @@ courts (needs the recording set, `docs/AI_ANALYTICS_RECORDING_GUIDE.md`).
 6. No racket tracking yet.
 7. The contact point (where the ring is drawn) is sometimes placed on the wrong ball (seen once near the far end
    of the court in a generated video), even when the shot time is right.
-8. Generated videos are silent for now; court taps for speed from behind exist only in the lab page.
+8. Generated videos are silent for now. Court marking is in the app now (E5), but nothing uses the marks yet except the court lines: the ball placement map, net clearance and speed from behind come next.
 9. The data column in Generate is the coach's own rows plus the joint angles of the analysed player; not checked on phones yet.
 
 ## 5. Ideas worth comparing (for your research)
