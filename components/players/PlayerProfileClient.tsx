@@ -213,15 +213,18 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
     try {
       // no-store: the entries list must be the database's, not a cached copy (a report saved
       // a moment ago has to be there).
+      // Sessions are asked for at the same time (not after the player): the two used to run one after the other
+      // and the page said "loading" until both finished. The profile now shows as soon as the player arrives.
+      const sessionsReq = fetch(`/api/players/${playerId}/sessions`)
+        .then(async (r) => (r.ok ? ((await r.json()).sessions ?? []) : []))
+        .catch(() => []);
       const res = await fetch(`/api/players/${playerId}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || (REPORTS_IN_APP && (data.error || !data.player))) throw new Error(data.error === 'Offline' ? 'You appear to be offline.' : data.error ?? 'Not found');
       setPlayer(data.player);
       setEntries(data.entries ?? []);
-      const sessRes = await fetch(`/api/players/${playerId}/sessions`);
-      const sessData = await sessRes.json();
-      if (sessRes.ok) setSessions(sessData.sessions ?? []);
-      else setSessions([]);
+      setLoading(false);
+      setSessions(await sessionsReq);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Failed');
     } finally {

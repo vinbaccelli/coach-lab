@@ -7832,7 +7832,10 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     // the video. Growing the rail in the flow resized the canvas on every frame of the 200 ms
     // width transition, and each resize re-composited every Motion Layer at native size
     // (measured: 5 composites, 79 MiB of readbacks and a 2 s block per tap).
-    const railOverlay = phoneGate && compactToolbarRail;
+    // Not only on a phone: any device that gets the narrow phone-style rail (a touch tablet up to 1024 px wide, a narrow desktop
+    // window, the desktop 9:16 preview) needs the labels to open OVER the video too. With `phoneGate` alone (the phone memory
+    // check) an iPad in portrait kept the 60 px rail with overflow hidden: the button flipped and the labels were cut off.
+    const railOverlay = (phoneGate || phoneToolbarLayout) && compactToolbarRail;
     return (
       <aside
         ref={tempDebugAsideElRef} /* TEMP-DEBUG: direct handle to read real rendered rail width — remove later */
