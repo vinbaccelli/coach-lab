@@ -55,6 +55,7 @@ import { deleteDraftRecord } from '@/lib/stroMotionDraft/persistStore';
 import type { VideoFingerprint } from '@/lib/stroMotionDraft/persist';
 import RestoreBanner from '@/components/stroMotion/RestoreBanner';
 const StroMotionPanel = React.lazy(() => import('@/components/StroMotionPanel'));
+const AiAnalyticsPanel = React.lazy(() => import('@/components/aiAnalytics/AiAnalyticsPanel'));
 const SnapshotScrollPanel = React.lazy(() => import('@/components/metrics/SnapshotScrollPanel'));
 const GenerateWorkspace = React.lazy(() => import('@/components/metrics/GenerateWorkspace'));
 // Static (not lazy): Generate must open with no chunk fetch on the click.
@@ -1423,6 +1424,30 @@ function Home() {
     v.addEventListener('seeked', onSeeked);
     v.currentTime = t;
   }), []);
+
+  // AI Analytics panel hooks (stable identities so the panel's effects do not re-run every render).
+  const getMainVideoTime = useCallback(() => videoRef.current?.currentTime ?? 0, []);
+  const seekMainVideoPaused = useCallback((t: number) => { videoRef.current?.pause(); void seekVideoTo(t); }, [seekVideoTo]);
+  /** A still of the main video's current frame (at most 1600 px wide) for marking the court (AI Analytics). */
+  const getMainVideoFrame = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth || !v.videoHeight || v.readyState < 2) return null;
+    const sc = Math.min(1, 1600 / v.videoWidth);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(v.videoWidth * sc); canvas.height = Math.round(v.videoHeight * sc);
+    const g = canvas.getContext('2d'); if (!g) return null;
+    g.drawImage(v, 0, 0, canvas.width, canvas.height);
+    return { canvas, nativeW: v.videoWidth, nativeH: v.videoHeight };
+  }, []);
+  const playMainVideo = useCallback((rate: number) => {
+    const v = videoRef.current; if (!v) return;
+    try { v.playbackRate = rate; } catch { /* keep the current rate */ }
+    void v.play().catch(() => {});
+  }, []);
+  const pauseMainVideo = useCallback(() => { videoRef.current?.pause(); }, []);
+  const setAiAnalyticsOverlay = useCallback((draw: import('@/lib/analytics/overlay').AiOverlayDraw | null) => {
+    canvasRef.current?.setAiAnalyticsOverlay?.(draw);
+  }, []);
 
   /** Generate: for each snapshot, seek + restore its drawings + capture a screenshot. */
   const handleGenerateSnapshots = useCallback(async () => {
@@ -7221,6 +7246,35 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
   // ── Centralized ToolPalette prop assembly ──────────────────────────────
   // Single source of truth: edit here and all three toolbar instances
   // (desktop left, mobile strip, desktop-reels) pick up the change.
+  // AI Analytics (components/aiAnalytics/AiAnalyticsPanel): its own tool. It only hands the canvas a READ-ONLY
+  // draw function (Canvas setAiAnalyticsOverlay) and seeks the main video; it never touches Metrics, AI Track's
+  // bake or any pose display.
+  const aiAnalyticsPanelEl = (
+    <LazyPanelBoundary label="AI Analytics">
+      <AiAnalyticsPanel
+        videoSrc={videoSrc && !youtubeVideoIdA && !genericEmbedSrcA ? videoSrc : null}
+        blockedReason={youtubeVideoIdA || genericEmbedSrcA
+          ? 'This is a YouTube or embedded video, so it can’t be analysed here. Upload the video file to use AI Analytics.'
+          : null}
+        getCurrentTime={getMainVideoTime}
+        onSeek={seekMainVideoPaused}
+        onPlay={playMainVideo}
+        onPause={pauseMainVideo}
+        getFrame={getMainVideoFrame}
+        setOverlay={setAiAnalyticsOverlay}
+        section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
+        drawExportOverlay={(ctx, t, w, h, o) => canvasRef.current?.drawExportOverlay?.(ctx, t, w, h, o)
+          ?? { box: { dx: 0, dy: 0, dw: 0, dh: 0 }, videoW: 0, videoH: 0, drawingCount: 0, strokes: [], angles: [] }}
+        getLiveColumn={() => ({
+          rows: analysisModeRef.current.kind === 'live'
+            ? measurementColumnRef.current.filter((m) => m.type !== 'skeleton-angle')
+            : [],
+          title: 'Data Column',
+        })}
+      />
+    </LazyPanelBoundary>
+  );
+
   const toolPaletteBaseProps = {
     canUseFeature,
     onLockedFeature:                 setUpgradeFeature,
@@ -7282,6 +7336,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     skeletonShowLeftLeg,
     onSkeletonShowLeftLegChange:     setSkeletonShowLeftLeg,
     stroMotionPanel: stroMotionPanelEl,
+    aiAnalyticsPanel: aiAnalyticsPanelEl,
     authContent: <AuthButton iconOnly={compactToolbarRail} />,
     // Back to the toolbar's home screen: Metrics was left, its green handles hide again
     // (they still show when snapshots exist or the skeleton is on, as before).
@@ -7307,6 +7362,11 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         // SPEC: opening StroMotion only opens the toolbar. The coach configures
         // frame count + section first, then presses "AI auto-detect" — nothing
         // runs by itself.
+      } else if (screen === 'aianalytics') {
+        // Like Metrics: Motion Layer stops owning the canvas while another tool's screen is open. The timeline's
+        // green section handles show (the same section AI Track and Metrics use).
+        setStroMotionActive(false);
+        setMetricsSectionOpened(true);
       } else if (screen === 'aimetrics') {
         setStroMotionActive(false);
         setMetricsSectionOpened(true);
@@ -7772,7 +7832,10 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     // the video. Growing the rail in the flow resized the canvas on every frame of the 200 ms
     // width transition, and each resize re-composited every Motion Layer at native size
     // (measured: 5 composites, 79 MiB of readbacks and a 2 s block per tap).
-    const railOverlay = phoneGate && compactToolbarRail;
+    // Not only on a phone: any device that gets the narrow phone-style rail (a touch tablet up to 1024 px wide, a narrow desktop
+    // window, the desktop 9:16 preview) needs the labels to open OVER the video too. With `phoneGate` alone (the phone memory
+    // check) an iPad in portrait kept the 60 px rail with overflow hidden: the button flipped and the labels were cut off.
+    const railOverlay = (phoneGate || phoneToolbarLayout) && compactToolbarRail;
     return (
       <aside
         ref={tempDebugAsideElRef} /* TEMP-DEBUG: direct handle to read real rendered rail width — remove later */

@@ -1,0 +1,502 @@
+/**
+ * AI Analytics — offline ball tracker core (docs/RESEARCH_ai_analytics.md §6, plan item A1).
+ *
+ * Input: per-frame ball CANDIDATES from any detector (several per frame allowed, each with a score).
+ * Output: ball flight SEGMENTS (smooth, gap-filled, with a confidence) and the EVENTS between them
+ * (bounce / deflection candidates).
+ *
+ * Detector-independent on purpose: the model that proposes candidates can be replaced (colour
+ * blobs today, our own trained model later) without touching this file. Clean-room code: written
+ * from the general techniques named in the research report (gated nearest-neighbour association,
+ * piecewise polynomial fitting, residual-based splitting), no third-party code or weights.
+ *
+ * Offline: the whole clip is known, so it fits each flight with least squares over ALL its points
+ * (zero lag, like AI Track's centred smoothing) instead of a causal filter.
+ *
+ * Coordinates are video pixels, y down. Times are media seconds. Pure: no DOM, unit-tested.
+ */
+
+export interface BallCandidate { x: number; y: number; score: number }
+export interface BallFrame { t: number; candidates: BallCandidate[] }
+
+export interface TrackPoint {
+  t: number;
+  /** Fitted (smoothed) position. */
+  x: number;
+  y: number;
+  /** What the detector reported (absent on interpolated points). */
+  rawX?: number;
+  rawY?: number;
+  /** Detector score; 0 on interpolated points. */
+  score: number;
+  /** True when the detector missed this frame and the point comes from the flight's fit. */
+  interpolated: boolean;
+}
+
+/** Polynomial in (t - t0) / s, lowest power first. */
+export interface Poly { coef: number[]; t0: number; s: number }
+
+export interface BallSegment {
+  /** Which linked track it came from (segments of one track can have events between them). */
+  track: number;
+  start: number;
+  end: number;
+  points: TrackPoint[];
+  fitX: Poly;
+  fitY: Poly;
+  /** Root-mean-square distance, detected points to the fit, in pixels. */
+  rmsPx: number;
+  /** 0..1: coverage of the frames it spans × fit quality × length. */
+  confidence: number;
+}
+
+export type BallEventKind = 'bounce' | 'deflection';
+export interface BallEvent {
+  /** Image-space label only: a candidate, to be confirmed with pose / racket / court (research §8). */
+  kind: BallEventKind;
+  t: number;
+  x: number;
+  y: number;
+  /** Direction change at the event, degrees. */
+  angleDeg: number;
+}
+
+export interface BallTrackResult { segments: BallSegment[]; events: BallEvent[] }
+
+export interface TrackOptions {
+  /** Frames per second of the analysed frames (sets the per-frame motion budget). */
+  fps: number;
+  /** Video diagonal in pixels (every pixel tolerance scales with it). */
+  frameDiagPx: number;
+  /** Candidates below this score are ignored. */
+  minScore?: number;
+  /** Fastest plausible ball motion, in video diagonals per second. */
+  maxSpeedDiagPerSec?: number;
+  /** A track survives this many frames without a detection. */
+  maxGapFrames?: number;
+  /** Fewest detected points in a kept segment. */
+  minSegmentPoints?: number;
+  /** Expected detector noise in pixels. Fit tolerance is twice this. */
+  noisePx?: number;
+  /** Polynomial degree per flight (3 absorbs perspective on long flights; a bounce kink still breaks it). */
+  degree?: number;
+  /** Below this direction change between two segments, no event is reported. */
+  minEventAngleDeg?: number;
+  /** A track must move at least this many diagonals overall (drops static yellow logos and signs). */
+  minTravelDiag?: number;
+}
+
+const DEFAULTS = {
+  minScore: 0.3,
+  maxSpeedDiagPerSec: 3,
+  maxGapFrames: 6,
+  minSegmentPoints: 5,
+  degree: 3,
+  minEventAngleDeg: 20,
+  minTravelDiag: 0.03,
+};
+
+type Opts = Required<TrackOptions>;
+
+function withDefaults(o: TrackOptions): Opts {
+  const noisePx = o.noisePx ?? Math.max(1, o.frameDiagPx * 0.0012);
+  return { ...DEFAULTS, ...o, noisePx } as Opts;
+}
+
+// ── Least-squares polynomial fit ────────────────────────────────────────────
+
+/** Solve A x = b (small dense system, partial pivoting). Null when singular. */
+function solve(A: number[][], b: number[]): number[] | null {
+  const n = b.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    if (Math.abs(M[p][c]) < 1e-12) return null;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / M[c][c];
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((row, i) => row[n] / row[i]);
+}
+
+/** Least-squares polynomial of `degree` (lowered when there are too few points). */
+export function fitPoly(ts: number[], vs: number[], degree: number): Poly {
+  const n = ts.length;
+  const t0 = n ? ts.reduce((a, b) => a + b, 0) / n : 0;
+  const span = n > 1 ? Math.max(...ts) - Math.min(...ts) : 0;
+  const s = span > 0 ? span / 2 : 1;
+  for (let d = Math.min(degree, n - 1); d >= 0; d--) {
+    const m = d + 1;
+    const A = Array.from({ length: m }, () => new Array<number>(m).fill(0));
+    const b = new Array<number>(m).fill(0);
+    for (let i = 0; i < n; i++) {
+      const u = (ts[i] - t0) / s;
+      const pw: number[] = [1];
+      for (let k = 1; k <= 2 * d; k++) pw.push(pw[k - 1] * u);
+      for (let r = 0; r < m; r++) {
+        b[r] += vs[i] * pw[r];
+        for (let c = 0; c < m; c++) A[r][c] += pw[r + c];
+      }
+    }
+    const coef = solve(A, b);
+    if (coef) return { coef, t0, s };
+  }
+  return { coef: [n ? vs[0] : 0], t0, s };
+}
+
+export function evalPoly(p: Poly, t: number): number {
+  const u = (t - p.t0) / p.s;
+  let v = 0;
+  for (let k = p.coef.length - 1; k >= 0; k--) v = v * u + p.coef[k];
+  return v;
+}
+
+/** d/dt in units per second. */
+export function derivPoly(p: Poly, t: number): number {
+  const u = (t - p.t0) / p.s;
+  let v = 0;
+  for (let k = p.coef.length - 1; k >= 1; k--) v = v * u + k * p.coef[k];
+  return v / p.s;
+}
+
+interface Fit { fx: Poly; fy: Poly; sse: number; rms: number }
+
+function fitPoints(pts: TrackPoint[], degree: number): Fit {
+  const ts = pts.map((p) => p.t);
+  const fx = fitPoly(ts, pts.map((p) => p.rawX ?? p.x), degree);
+  const fy = fitPoly(ts, pts.map((p) => p.rawY ?? p.y), degree);
+  let sse = 0;
+  for (const p of pts) {
+    const dx = (p.rawX ?? p.x) - evalPoly(fx, p.t);
+    const dy = (p.rawY ?? p.y) - evalPoly(fy, p.t);
+    sse += dx * dx + dy * dy;
+  }
+  return { fx, fy, sse, rms: pts.length ? Math.sqrt(sse / pts.length) : 0 };
+}
+
+// ── Step 1: link candidates into tracks ─────────────────────────────────────
+
+interface OpenTrack { pts: TrackPoint[]; lastIdx: number }
+
+function predict(pts: TrackPoint[], t: number): { x: number; y: number } {
+  const n = pts.length;
+  const a = pts[n - 1];
+  if (n === 1) return { x: a.x, y: a.y };
+  const b = pts[n - 2];
+  const dt1 = a.t - b.t;
+  if (!(dt1 > 0)) return { x: a.x, y: a.y };
+  let vx = (a.x - b.x) / dt1;
+  let vy = (a.y - b.y) / dt1;
+  let ax = 0, ay = 0;
+  if (n >= 3) {
+    const c = pts[n - 3];
+    const dt0 = b.t - c.t;
+    if (dt0 > 0) {
+      const vx0 = (b.x - c.x) / dt0, vy0 = (b.y - c.y) / dt0;
+      const dtm = (dt0 + dt1) / 2;
+      ax = (vx - vx0) / dtm;
+      ay = (vy - vy0) / dtm;
+      // Velocity at the last point, not the mid-interval.
+      vx += ax * dt1 / 2;
+      vy += ay * dt1 / 2;
+    }
+  }
+  const h = t - a.t;
+  // The acceleration comes from three noisy points (and uneven frame times), so it is only trusted for a short
+  // horizon (3 frame intervals); after that the ball is carried on at the speed it then has. Measured: across a
+  // 7-frame gap the unbounded quadratic swung back by hundreds of pixels, which put a stray detection 800 px
+  // from the real flight inside the gate, and the track left the ball and followed the stray.
+  const ha = Math.min(h, 3 * dt1);
+  return {
+    x: a.x + vx * h + 0.5 * ax * ha * ha + ax * ha * (h - ha),
+    y: a.y + vy * h + 0.5 * ay * ha * ha + ay * ha * (h - ha),
+  };
+}
+
+function linkTracks(frames: BallFrame[], o: Opts): TrackPoint[][] {
+  const stepPx = (o.maxSpeedDiagPerSec * o.frameDiagPx) / o.fps;
+  const open: OpenTrack[] = [];
+  const closed: TrackPoint[][] = [];
+  frames.forEach((f, fi) => {
+    // Retire tracks that have been missing too long.
+    for (let i = open.length - 1; i >= 0; i--) {
+      if (fi - open[i].lastIdx > o.maxGapFrames + 1) closed.push(open.splice(i, 1)[0].pts);
+    }
+    const cands = f.candidates.filter((c) => c.score >= o.minScore && Number.isFinite(c.x) && Number.isFinite(c.y));
+    const pairs: Array<{ tr: OpenTrack; j: number; cost: number }> = [];
+    for (const tr of open) {
+      const gap = fi - tr.lastIdx;
+      const p = predict(tr.pts, f.t);
+      // A new track only knows where the ball was: anywhere the ball can reach. An established one
+      // predicts well: a tighter gate that widens with every missed frame.
+      const gate = tr.pts.length === 1 ? stepPx * gap : Math.max(4 * o.noisePx, 0.35 * stepPx * gap);
+      cands.forEach((c, j) => {
+        const d = Math.hypot(c.x - p.x, c.y - p.y);
+        if (d <= gate) pairs.push({ tr, j, cost: d / gate - 0.25 * c.score - 0.05 * Math.min(tr.pts.length, 10) });
+      });
+    }
+    pairs.sort((a, b) => a.cost - b.cost);
+    const usedT = new Set<OpenTrack>();
+    const usedC = new Set<number>();
+    for (const pr of pairs) {
+      if (usedT.has(pr.tr) || usedC.has(pr.j)) continue;
+      usedT.add(pr.tr);
+      usedC.add(pr.j);
+      const c = cands[pr.j];
+      pr.tr.pts.push({ t: f.t, x: c.x, y: c.y, rawX: c.x, rawY: c.y, score: c.score, interpolated: false });
+      pr.tr.lastIdx = fi;
+    }
+    cands.forEach((c, j) => {
+      if (usedC.has(j)) return;
+      open.push({ pts: [{ t: f.t, x: c.x, y: c.y, rawX: c.x, rawY: c.y, score: c.score, interpolated: false }], lastIdx: fi });
+    });
+  });
+  for (const tr of open) closed.push(tr.pts);
+  return closed;
+}
+
+/**
+ * Re-join tracks the linker cut at a bounce or a hit. There the ball reverses, so it lands outside
+ * the tight prediction gate and starts a NEW track. A track that begins near where another ended,
+ * a few frames later, is the same ball: join them, and let the splitter find the kink (and the event).
+ */
+/** Speed (px/s) over the last (or first) up-to-4 points of a track; 0 when it cannot be told. */
+function endSpeed(pts: TrackPoint[], atEnd: boolean): number {
+  const k = Math.min(4, pts.length);
+  const a = atEnd ? pts[pts.length - k] : pts[0];
+  const b = atEnd ? pts[pts.length - 1] : pts[k - 1];
+  const dt = b.t - a.t;
+  return dt > 0 ? Math.hypot(b.x - a.x, b.y - a.y) / dt : 0;
+}
+
+function stitchTracks(tracks: TrackPoint[][], o: Opts): TrackPoint[][] {
+  const stepPx = (o.maxSpeedDiagPerSec * o.frameDiagPx) / o.fps;
+  const MIN_LEN = 3; // a stray single detection never extends a flight
+  const live = tracks.map((pts) => [...pts]);
+  const gone = new Set<number>();
+  for (let changed = true; changed;) {
+    changed = false;
+    const order = live.map((_, i) => i).filter((i) => !gone.has(i) && live[i].length >= MIN_LEN)
+      .sort((a, b) => live[a][live[a].length - 1].t - live[b][live[b].length - 1].t);
+    for (const a of order) {
+      if (gone.has(a)) continue;
+      const end = live[a][live[a].length - 1];
+      let best = -1;
+      let bestCost = Infinity;
+      live.forEach((pts, b) => {
+        if (b === a || gone.has(b) || pts.length < MIN_LEN) return;
+        const first = pts[0];
+        const frames = Math.round((first.t - end.t) * o.fps);
+        if (frames < 1 || frames > o.maxGapFrames + 1) return;
+        const d = Math.hypot(first.x - end.x, first.y - end.y);
+        // How far the ball can have gone: at the speed SEEN at the two ends (a hit can speed it up, hence the max and
+        // the 1.6), never more than the fastest possible ball. Measured: with only the fastest-possible bound, a flight
+        // leaving the frame at x=1246 was joined to a stray detection at x=524 a third of a second later, and the
+        // joined chain failed the curve fit and took the real flight with it.
+        const vEnd = Math.max(endSpeed(live[a], true), endSpeed(pts, false));
+        const reach = Math.min(stepPx * frames, 1.6 * vEnd * (first.t - end.t) + 6 * o.noisePx);
+        if (d > reach) return;
+        const cost = d / reach - 0.05 * Math.min(pts.length, 10);
+        if (cost < bestCost) { bestCost = cost; best = b; }
+      });
+      if (best >= 0) {
+        live[a] = [...live[a], ...live[best]];
+        gone.add(best);
+        changed = true;
+      }
+    }
+  }
+  return live.filter((_, i) => !gone.has(i));
+}
+
+// ── Step 2: clean each track ────────────────────────────────────────────────
+
+function travel(pts: TrackPoint[]): number {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  return Math.hypot(maxX - minX, maxY - minY);
+}
+
+/**
+ * Drop single false detections inside a flight: a point far from the smooth curve through its two
+ * neighbours on each side, when those four agree with each other. At a real bounce or hit the four
+ * neighbours do NOT agree (they straddle the kink), so the kink is kept.
+ */
+function dropSpikes(pts: TrackPoint[], o: Opts): TrackPoint[] {
+  const tol = 2 * o.noisePx;
+  const keep = pts.map(() => true);
+  for (let i = 2; i < pts.length - 2; i++) {
+    const nb = [pts[i - 2], pts[i - 1], pts[i + 1], pts[i + 2]];
+    const f = fitPoints(nb, 2);
+    if (f.rms > tol) continue;
+    const p = pts[i];
+    const d = Math.hypot((p.rawX ?? p.x) - evalPoly(f.fx, p.t), (p.rawY ?? p.y) - evalPoly(f.fy, p.t));
+    if (d > 6 * o.noisePx) keep[i] = false;
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+/**
+ * Curve degree for a run of n points. Short pieces are parabolas (a ball in free flight over a fraction of
+ * a second is one), and every fit keeps spare points: with as many free coefficients as points, a curve
+ * fits any random chain of false detections.
+ */
+function degreeFor(n: number, o: Opts): number {
+  return n < 12 ? Math.min(o.degree, 2) : o.degree;
+}
+
+/** Fewest detected points in a piece: the parabola's 3 coefficients plus 3 spare. */
+function minPiecePoints(o: Opts): number {
+  return Math.max(o.minSegmentPoints, 6);
+}
+
+function fitRun(pts: TrackPoint[], o: Opts): Fit {
+  return fitPoints(pts, degreeFor(pts.length, o));
+}
+
+/** Split a run where one smooth curve cannot explain it: the cut that best fits two curves. */
+function splitRun(pts: TrackPoint[], o: Opts): TrackPoint[][] {
+  const tol = 2 * o.noisePx;
+  const minPts = minPiecePoints(o);
+  const whole = fitRun(pts, o);
+  if (whole.rms <= tol) return [pts];
+  // A bad fit is often just its ends: a stray detection the linker attached after the flight ended,
+  // or the bounce frame put on the wrong side of a cut. Trim up to two points per end first.
+  const n = pts.length;
+  const TRIMS: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [0, 2], [2, 0], [2, 1], [1, 2], [2, 2]];
+  for (const [a, b] of TRIMS) {
+    if (n - a - b < minPts) continue;
+    const kept = pts.slice(a, n - b);
+    if (fitRun(kept, o).rms <= tol) return [kept];
+  }
+  if (pts.length < 2 * minPts) return [pts];
+  let best = -1;
+  let bestSse = whole.sse;
+  for (let k = minPts; k <= pts.length - minPts; k++) {
+    const sse = fitRun(pts.slice(0, k), o).sse + fitRun(pts.slice(k), o).sse;
+    if (sse < bestSse) { bestSse = sse; best = k; }
+  }
+  if (best < 0) return [pts];
+  return [...splitRun(pts.slice(0, best), o), ...splitRun(pts.slice(best), o)];
+}
+
+// ── Step 3: segments, gap filling, events ───────────────────────────────────
+
+function buildSegment(track: number, pts: TrackPoint[], frameTimes: number[], o: Opts): BallSegment {
+  const f = fitRun(pts, o);
+  const start = pts[0].t;
+  const end = pts[pts.length - 1].t;
+  const eps = 1e-6;
+  const detected = pts.map((p) => ({ ...p, x: evalPoly(f.fx, p.t), y: evalPoly(f.fy, p.t) }));
+  const have = new Set(pts.map((p) => p.t));
+  const filled: TrackPoint[] = [];
+  for (const t of frameTimes) {
+    if (t < start - eps || t > end + eps || have.has(t)) continue;
+    filled.push({ t, x: evalPoly(f.fx, t), y: evalPoly(f.fy, t), score: 0, interpolated: true });
+  }
+  const points = [...detected, ...filled].sort((a, b) => a.t - b.t);
+  const spanned = points.length;
+  const coverage = spanned ? pts.length / spanned : 0;
+  const tol = 2 * o.noisePx;
+  const quality = 1 / (1 + (f.rms / tol) ** 2);
+  const length = Math.min(1, pts.length / 10);
+  return {
+    track, start, end, points, fitX: f.fx, fitY: f.fy, rmsPx: f.rms,
+    confidence: Math.max(0, Math.min(1, coverage * quality * length)),
+  };
+}
+
+function angleDeg(ax: number, ay: number, bx: number, by: number): number {
+  const na = Math.hypot(ax, ay), nb = Math.hypot(bx, by);
+  if (!(na > 0) || !(nb > 0)) return 0;
+  const c = Math.max(-1, Math.min(1, (ax * bx + ay * by) / (na * nb)));
+  return (Math.acos(c) * 180) / Math.PI;
+}
+
+/**
+ * Where piece `a` ends and piece `b` begins, if their curves really meet: the time they come closest,
+ * searched from one frame before a's end to one frame after b's start. Null when they never come
+ * within `meetPx` (two different balls, or a false piece).
+ */
+function closestApproach(a: BallSegment, b: BallSegment, o: Opts): { t: number; d: number } {
+  const lo = a.end - 1 / o.fps;
+  const hi = Math.max(b.start, a.end) + 1 / o.fps;
+  let bestT = (lo + hi) / 2;
+  let bestD = Infinity;
+  const steps = 40;
+  for (let i = 0; i <= steps; i++) {
+    const t = lo + ((hi - lo) * i) / steps;
+    const d = Math.hypot(evalPoly(a.fitX, t) - evalPoly(b.fitX, t), evalPoly(a.fitY, t) - evalPoly(b.fitY, t));
+    if (d < bestD) { bestD = d; bestT = t; }
+  }
+  return { t: bestT, d: bestD };
+}
+
+function eventBetween(a: BallSegment, b: BallSegment, bestT: number, o: Opts): BallEvent | null {
+  const va = { x: derivPoly(a.fitX, bestT), y: derivPoly(a.fitY, bestT) };
+  const vb = { x: derivPoly(b.fitX, bestT), y: derivPoly(b.fitY, bestT) };
+  const ang = angleDeg(va.x, va.y, vb.x, vb.y);
+  if (ang < o.minEventAngleDeg) return null;
+  const x = (evalPoly(a.fitX, bestT) + evalPoly(b.fitX, bestT)) / 2;
+  const y = (evalPoly(a.fitY, bestT) + evalPoly(b.fitY, bestT)) / 2;
+  // Image y grows downward: falling then rising, still travelling the same horizontal way = a bounce.
+  const sameWay = Math.sign(va.x) === Math.sign(vb.x) || Math.abs(va.x) + Math.abs(vb.x) < 1e-9;
+  const kind: BallEventKind = va.y > 0 && vb.y < 0 && sameWay ? 'bounce' : 'deflection';
+  return { kind, t: bestT, x, y, angleDeg: ang };
+}
+
+/**
+ * Track the ball through a clip. `frames` must be in time order and should list EVERY analysed
+ * frame, including frames with no candidates (their times are where gaps get filled).
+ */
+export function trackBall(frames: BallFrame[], options: TrackOptions): BallTrackResult {
+  const o = withDefaults(options);
+  const ordered = [...frames].sort((a, b) => a.t - b.t);
+  const frameTimes = ordered.map((f) => f.t);
+  const tracks = stitchTracks(linkTracks(ordered, o), o)
+    .filter((pts) => pts.length >= minPiecePoints(o) && travel(pts) >= o.minTravelDiag * o.frameDiagPx);
+
+  const segments: BallSegment[] = [];
+  tracks.forEach((raw, ti) => {
+    const runs = splitRun(dropSpikes(raw, o), o).filter((r) => r.length >= minPiecePoints(o));
+    segments.push(...runs
+      .map((r) => buildSegment(ti, r, frameTimes, o))
+      // A run that still fits nothing is chained noise, not a ball.
+      .filter((s) => s.rmsPx <= 4 * o.noisePx));
+  });
+  segments.sort((a, b) => a.start - b.start);
+
+  // Events: piece A ends and, within a few frames, piece B (same track or not: the linker may have
+  // cut the flight) begins where A's curve arrives. Each piece has at most one successor.
+  const events: BallEvent[] = [];
+  const meetPx = Math.max(6 * o.noisePx, 0.008 * o.frameDiagPx);
+  const maxJoin = (o.maxGapFrames + 1) / o.fps;
+  const taken = new Set<BallSegment>();
+  // A direction change is only meaningful when the ball really moves on both sides of it. A piece that travels less
+  // than a few detector-noise widths has a direction made of noise. Measured on a real slow-motion clip (the ball
+  // drifting 0.3 px per frame, cut into 43 short pieces): 16 fake "hits" in one stroke.
+  const minPieceTravel = 20 * o.noisePx;
+  const moves = (s: BallSegment) => travel(s.points) >= minPieceTravel;
+  for (const a of [...segments].sort((p, q) => p.end - q.end)) {
+    if (!moves(a)) continue;
+    let best: { b: BallSegment; t: number; d: number } | null = null;
+    for (const b of segments) {
+      if (b === a || taken.has(b) || b.start < a.end - 1e-9 || b.start - a.end > maxJoin || !moves(b)) continue;
+      const c = closestApproach(a, b, o);
+      if (c.d <= meetPx && (!best || c.d < best.d)) best = { b, ...c };
+    }
+    if (!best) continue;
+    taken.add(best.b);
+    const ev = eventBetween(a, best.b, best.t, o);
+    if (ev) events.push(ev);
+  }
+  events.sort((a, b) => a.t - b.t);
+  return { segments, events };
+}

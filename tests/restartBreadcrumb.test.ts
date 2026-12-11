@@ -180,7 +180,7 @@ test('the Auto-detect kill notice has the requested wording and no clip-length a
 test('page: the breadcrumb and the toolbar overlay are phone-gated; off a phone the rail is unchanged', () => {
   const src = readFileSync('app/analysis/page.tsx', 'utf8');
   assert.match(src, /if \(!isPhoneBudgetActive\(\)\) return;\n\s+setPhoneGate\(true\);/);
-  assert.match(src, /const railOverlay = phoneGate && compactToolbarRail;/);
+  assert.match(src, /const railOverlay = \(phoneGate \|\| phoneToolbarLayout\) && compactToolbarRail;/);
   assert.match(src, /width: railOverlay \? TOOLBAR_MOBILE_W : toolbarWidthPx,/);
   assert.match(src, /transition: railOverlay \? 'none' : 'width 200ms ease',/);
   assert.match(src, /overflow: railOverlay \? 'visible' : 'hidden',/);

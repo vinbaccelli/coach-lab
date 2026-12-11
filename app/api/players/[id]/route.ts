@@ -16,19 +16,12 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { id } = await ctx.params;
 
-  const { data: player, error: pe } = await session.supabase
-    .from('players')
-    .select('*')
-    .eq('id', id)
-    .single();
+  // The two reads do not depend on each other (both are filtered by the id and RLS), so run them together.
+  const [{ data: player, error: pe }, { data: entries, error: ee }] = await Promise.all([
+    session.supabase.from('players').select('*').eq('id', id).single(),
+    session.supabase.from('player_entries').select('*').eq('player_id', id).order('created_at', { ascending: false }),
+  ]);
   if (pe || !player) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-
-  const { data: entries, error: ee } = await session.supabase
-    .from('player_entries')
-    .select('*')
-    .eq('player_id', id)
-    .order('created_at', { ascending: false });
-
   if (ee) return NextResponse.json({ error: ee.message }, { status: 500 });
 
   return NextResponse.json({ player, entries: entries ?? [] });

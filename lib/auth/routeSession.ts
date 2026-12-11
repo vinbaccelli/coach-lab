@@ -9,7 +9,16 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
  * Docs/Drive/YouTube exports keep working for the whole coaching session
  * without re-login.
  */
+// Every API route calls getRouteSession(), and each call used to make a live round-trip to Google (no timeout) even
+// for routes that never touch Google — that made the player profile slow. A refreshed access token lives ~1h, so keep
+// it ~50 min per refresh token (warm server instance) and never wait on Google longer than GOOGLE_REFRESH_TIMEOUT_MS.
+const GOOGLE_REFRESH_TIMEOUT_MS = 3000;
+const GOOGLE_TOKEN_TTL_MS = 50 * 60 * 1000;
+const googleTokenCache = new Map<string, { token: string; expires: number }>();
+
 async function refreshGoogleAccessToken(refreshToken: string): Promise<string | null> {
+  const hit = googleTokenCache.get(refreshToken);
+  if (hit && hit.expires > Date.now()) return hit.token;
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
   if (!clientId || !clientSecret) return null;
@@ -23,10 +32,14 @@ async function refreshGoogleAccessToken(refreshToken: string): Promise<string | 
         refresh_token: refreshToken,
         grant_type: 'refresh_token',
       }),
+      signal: AbortSignal.timeout(GOOGLE_REFRESH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const body = (await res.json()) as { access_token?: string };
-    return body.access_token ?? null;
+    if (!body.access_token) return null;
+    if (googleTokenCache.size > 500) googleTokenCache.clear();
+    googleTokenCache.set(refreshToken, { token: body.access_token, expires: Date.now() + GOOGLE_TOKEN_TTL_MS });
+    return body.access_token;
   } catch {
     return null;
   }

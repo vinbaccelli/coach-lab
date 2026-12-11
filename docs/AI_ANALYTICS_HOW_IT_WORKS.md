@@ -1,0 +1,96 @@
+# AI Analytics lab: what it is built from (2026-12-08)
+
+For comparing with other ideas.
+
+**In the app (I1-I6):** toolbar → **AI Analytics** (next to Metrics and Motion Layer; same plan gate as AI Track).
+The section is the **green handles on the timeline** (the same section AI Track and Metrics use; none set = the whole
+video). **Analyze**, then **Review** (Play the section at 1× / 0.5× / 0.25× / 0.1×, looping), switch the effects on and off
+live (skeleton, ball trail, contact circles + shot numbers, speed next to the shot, bounce circles, swings without the ball),
+then **Generate**: one button that analyses the section if needed and renders a video with the effects, the coach's
+drawings and (optionally) the data column. After Generate the video plays in the panel (speed buttons) with Download / Share
+(`components/aiAnalytics/AiAnalyticsPanel.tsx`, engine `lib/analytics/runAnalysis.ts`, effects `lib/analytics/overlay.ts`).
+The skeleton is drawn with the app's own AI Track skeleton look (`Canvas.tsx` `drawSkeletonOverlay`: colours, foot lines, the
+coach's skeleton settings) from the analysis's own poses; drawings and the data column come from the canvas's export overlay
+(`drawExportOverlay`, shared with the Metrics export). It is separate from Metrics: its own analysis, its own results; the
+effects show only while its screen is open. The video renderer underneath (`lib/cropExport.ts`) is shared on purpose, so a
+later combined Generate (Metrics + Motion Layer on its stroke + AI Analytics over the whole video) can switch each tool's
+layer on or off. Not done yet: Motion Layer's stroke inside the AI Analytics Generate. Everything below runs **in the browser** on the coach's own device: no server,
+no per-use cost, the video never leaves the device. Lab page: `/lab/ball-tracker` (login only). Research
+background: `docs/RESEARCH_ai_analytics.md`.
+
+## 1. The pipeline in one picture
+
+```
+video file
+  │  plays muted at 0.25× (slows to 0.15× / 0.1× by itself on slow devices), every frame read
+  │  exactly once with requestVideoFrameCallback
+  ├─► BALL FINDER (every frame)      motion + colour + size  ──► ball candidates (several per frame)
+  │                                                              │
+  │                                                     BALL TRACKER ──► flights, bounces, hits
+  ├─► SKELETON (up to 30 per second) AI Track's pipeline ──► player joints
+  │                                                              │
+  │                                                     SHOT DETECTOR ──► shots: time, FH/BH/overhead,
+  │                                                                       contact point, contact height
+  └─► COURT TAPS (optional, coach) ──► court map in metres ──► SPEEDS (with a confidence label)
+```
+
+## 2. Each part
+
+| Part | How it works | Technology | Our file | Licence |
+|---|---|---|---|---|
+| Frame reading | Plays the clip slowly and reads each presented frame with its exact media time. If processing can't keep up, it lowers the playback speed instead of skipping frames. | Browser `<video>` + `requestVideoFrameCallback` | `app/lab/ball-tracker/page.tsx` | – |
+| **Ball finder** | Compares each frame with the 2 before it: only pixels that changed from both are "moving". So balls lying on the court, signs and banners never count. Moving pixels are grouped into blobs; a blob counts if its size and shape fit a ball (a dot or a short blur streak) and its average colour is tennis-ball yellow-green. Up to 5 scored candidates per frame. If most of the picture moves, it's a camera move and the frame is skipped. | Classical image processing (frame differencing, connected components, HSL colour). **No AI model.** | `lib/analytics/ball/motionDetect.ts` | Our own code |
+| **Ball tracker** | Links candidates frame to frame by predicting where the ball should be next (position + speed + gravity-like acceleration). Joins pieces that were cut at a bounce or hit. Fits each flight with a smooth curve (least squares), removes single wild detections, fills missed frames from the curve, and finds bounces (falling then rising) and hits/deflections (direction change). Each flight gets a confidence. | Gated nearest-neighbour tracking, polynomial curve fitting, residual-based splitting | `lib/analytics/ball/track.ts` | Our own code |
+| **Skeleton** | The same pipeline as the app's AI Track: MediaPipe finds every person in the frame; the biggest person at the start is taken as the player, and AI Track's follow logic keeps following that person (everyone else is a known "other", so it does not jump to the opponent). Then AI Track's clean-up: split at gaps, repair outlier joints, zero-lag smoothing. | Google **MediaPipe Pose Landmarker** (full model, multi-person) | `lib/mediapipePose.ts`, `lib/aiTrackLock.ts`, `lib/trackSmoothing.ts` (existing) | Apache-2.0 (code); model terms: to check (see `legal/MODEL_PROVENANCE.md`) |
+| **Shot detector** | Measures the racket wrist's speed in "torso lengths per second" (so near and far players compare). A swing = a speed peak. Speeds over 20 are skeleton glitches and ignored. A swing becomes a numbered **shot** when the ball confirms it: the incoming flight ends at the racket and/or the outgoing flight starts there (within 1.6 torso lengths of the wrist). Contact time = the last moment the incoming ball is seen at the racket. Forehand/backhand/overhead is read in the player's own left→right axis during the swing into contact (works from behind or in front). | Signal processing on the skeleton + ball | `lib/analytics/shots.ts` | Our own code |
+| Court calibration | The coach taps 4+ known court points; we compute the image→court map (a homography). With 6+ taps it tells which tap to redo. Valid for points on the ground only. | Projective geometry (normalised DLT) | `lib/analytics/calibration/court.ts` | Our own code |
+| **Speed, side view** | A flying ball falls at 9.81 m/s². Its fall in the picture gives the metres-per-pixel at its distance, so speed needs no calibration. Cross-checked with the court when taps exist. | Physics | `lib/analytics/speed.ts` | Our own code |
+| **Speed, from behind** | Distance on the court from the player's feet at contact to the next bounce, divided by the time. An average over the flight (lower than off the racket). Needs court taps. | Court map + timing | `lib/analytics/speed.ts` | Our own code |
+| **Court and net marking (E5)** | The coach pauses on a frame, opens **Mark court and net** and taps the corners / service lines / net posts (floor, blue) and the net post tops and centre top (orange, 1.07 m and 0.914 m). Floor marks give the court map; two or more net tops add the height direction, which gives the whole camera (any 3D point to a pixel, and a pixel plus a height back to the court). The green court and net lines are drawn over the frame while marking and, if switched on, over the video, so a wrong mark shows as a line that misses. Marks stay for the next clip (same camera position); the slow-motion factor box is stored for the net clearance. Needs a camera that does not move or zoom. | Projective geometry (normalised DLT for the floor, linear solve for the height column) | `lib/analytics/calibration/camera.ts`, `components/aiAnalytics/CourtMarkDialog.tsx` | Our own code |
+| Confidence labels | Every speed is "measured", "estimate" or "unavailable" with a reason (frame rate, view, calibration, track quality). **Not yet checked against a radar.** | Rules | `lib/analytics/speed.ts` | Our own code |
+
+Not used on purpose: YOLO (AGPL licence), any ball model trained on TV footage (legal review: not cleared),
+any server. The racket detector that Motion Layer already has (D-FINE-N) is not wired in yet: too slow to run on
+every frame.
+
+## 3. Measured so far
+
+| Test | Result |
+|---|---|
+| Synthetic flights, 1,200 runs at 30/60/120 fps, 10% missed frames, false detections in 25% of frames | Exactly one correct bounce in 98.5-99.5% of runs |
+| Synthetic clip in a real browser, known scale | Bounce at 0.77 s (true 0.769), speeds within 2%, gravity scale 10.02 mm/px (true 10.00) |
+| Your forehand clip (26.11.22, from behind, 1080p 60 fps) | 3 shots found / 3 real, all forehands, contact on the ball |
+| Your night clip (26.11.16, from behind, 1080p 60 fps) | 5 shots found / 5 real, all forehands; contact detected 0.1-0.3 s late |
+| Your side-view and clay clips (lab v2, before the motion finder) | Poor: the colour-only finder locked onto rackets, banners and lying balls |
+| Unit tests | 903 / 903 pass |
+
+Not measured yet: accuracy of the speeds (needs the radar), side views with the new finder, many players and
+courts (needs the recording set, `docs/AI_ANALYTICS_RECORDING_GUIDE.md`).
+
+## 4. Known weaknesses
+
+1. **The ball finder is not a trained model.** Small far balls, balls against yellow/bright backgrounds, and
+   balls blurred into the racket are often missed. This is the main limit; a model trained on our own consented
+   recordings is the planned fix.
+2. Contact is detected 0.1-0.3 s late on some shots (the ball is often not seen during the last frames before
+   the racket).
+3. Side views: the shot logic is view-independent, but the ball finder has only been checked from behind.
+4. Speed from behind needs court taps and a camera that does not move or zoom.
+5. On a phone, analysis takes about 4-10× the section length.
+6. No racket tracking yet.
+7. The contact point (where the ring is drawn) is sometimes placed on the wrong ball (seen once near the far end
+   of the court in a generated video), even when the shot time is right.
+8. Generated videos are silent for now. Court marking is in the app now (E5), but nothing uses the marks yet except the court lines: the ball placement map, net clearance and speed from behind come next.
+9. The data column in Generate is the coach's own rows plus the joint angles of the analysed player; not checked on phones yet.
+
+## 5. Ideas worth comparing (for your research)
+
+| Idea | What it would improve | Cost / risk |
+|---|---|---|
+| Train our own ball model (TrackNet / WASB-style heatmap network, our code, our footage) | Ball finding: the biggest gain | Needs the recorded + annotated set and some GPU training time |
+| Permission from the RacketVision authors (email drafted) | Ready ball + racket-pose models and data | Depends on their answer |
+| Racket keypoints (D-FINE-N box + small keypoint model) | Racket path, racket-head speed, cleaner contact | Training data needed; slow on phones |
+| Automatic court-line detection | No manual taps | Medium effort; patents to check (legal review) |
+| 3D trajectory with physics (net height, bounce on the ground) | Better speeds and placement from one camera | Research-level effort; patent risk |
+| Optional server GPU for long videos | Speed on weak devices | Recurring cost, video upload (privacy) |
+| Native iPhone app with Apple's Vision / Neural Engine (what SwingVision does) | Speed and accuracy on iPhone | A different product (not a web app) |

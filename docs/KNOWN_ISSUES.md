@@ -2534,3 +2534,12 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Limits.** Not tested against a real Google consent screen or a real revoked grant (a revoked grant was simulated by faking `needsConnect` in a headless browser). The player share-link upload uses the coach's grant; a revoked coach grant still shows the player a plain error (not changed). The server-side status endpoint still does not ask Google (deliberate, not changed).
 
 **Fault assessment.** Mine/earlier design: a status that can lie, plus an error path that assumed refresh() fixes it. **Severity.** High (uploads dead-end, the file is lost), fixed pending review.
+
+## 083b — iPad portrait: expanded toolbar did not open; player profile slow to load
+**Symptom.** On an iPad (portrait, up to 1024 px wide) tapping "Expand toolbar labels" flipped the button but the rail stayed 60 px wide with the labels cut off. Separately, the player profile took very long to show.
+
+**Root cause (toolbar).** `railOverlay` in `app/analysis/page.tsx` was `phoneGate && compactToolbarRail`; `phoneGate` is phone-memory only, while the narrow phone-style rail (`phoneToolbarLayout`) also applies to touch tablets. Now `(phoneGate || phoneToolbarLayout) && compactToolbarRail`. Checked in Chromium emulation at 810×1080, 834×1194, 1024×1366: overlay 196 px; landscape sizes unchanged (not real iPad Safari).
+
+**Root cause (profile, from the code; the real database was not reachable).** `getRouteSession()` made a Google token call with no timeout on every API route; the profile loaded player then sessions one after the other. Now: the refreshed token is cached ~50 min and capped at 3 s; the two requests run together and the profile shows when the player arrives; the two server reads run in parallel. Not timed against the real backend.
+
+**Severity.** Medium.
