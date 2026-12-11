@@ -20,6 +20,13 @@ export type Affiliate = {
   recurring: boolean;
   active: boolean;
   created_at?: string;
+  /** Contract (supabase/migrations/20261210120000_*): 'pending' = sent, not accepted, link not tracked. */
+  email?: string | null;
+  contract_status?: 'pending' | 'accepted' | 'exempt';
+  contract_sent_at?: string | null;
+  contract_accepted_at?: string | null;
+  contract_accepted_name?: string | null;
+  contract_terms?: { pct: number; recurring: boolean; version: string } | null;
 };
 
 export type CommissionStatus = 'pending' | 'paid' | 'void';
@@ -109,11 +116,13 @@ export function invoiceBaseCents(inv: InvoiceFacts): number {
  * rewrites what was earned.
  */
 export function commissionForInvoice(
-  affiliate: Pick<Affiliate, 'id' | 'commission_pct' | 'recurring' | 'active'>,
+  affiliate: Pick<Affiliate, 'id' | 'commission_pct' | 'recurring' | 'active'> & { contract_status?: string },
   userId: string,
   inv: InvoiceFacts,
 ): CommissionRow | null {
   if (!affiliate.active || !inv.id) return null;
+  // Not accepted yet: nothing is earned (a referral can't exist before acceptance; this is the second lock).
+  if (affiliate.contract_status === 'pending') return null;
   if (!affiliate.recurring && inv.billing_reason !== 'subscription_create') return null;
   const base = invoiceBaseCents(inv);
   if (base <= 0) return null;

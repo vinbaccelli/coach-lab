@@ -27,7 +27,16 @@ commission that Vin pays outside the app.
    - mark each commission paid or void.
 
    It uses the same admin gate as `/admin/invoices`.
-6. **Influencer page.** `/affiliate/<view_token>` is public, read-only and noindex. It shows the influencer's link, totals and commissions (date, amount and status only). It never shows who the referred coaches are.
+6. **Collaboration contract.** (`lib/affiliateContract.ts`, `lib/affiliates.server.ts`, `lib/email.ts`)
+   - Creating an affiliate needs their **email**. They start with `contract_status = 'pending'` and the contract is emailed to them (via Resend: `RESEND_API_KEY`, optional `EMAIL_FROM`, default `AngleMotion <contracts@anglemotion.com>`). The email has a private link, `/agreement/<token>`.
+   - The contract text is built from THEIR terms (the %, and first payment only or every payment). It is a **draft standard agreement**: have it reviewed professionally before many real affiliates sign. Bump `CONTRACT_VERSION` when the wording changes.
+   - **Until they accept, nothing is tracked.** A `pending` affiliate's link records no click, sets no cookie, makes no referral (`activeAffiliateByCode`), and `commissionForInvoice` returns nothing for `pending` as a second lock. Accepting does not backdate anything.
+   - Accepting = a typed full name + a tick box. It records the name, the time, the IP, the contract version and the exact terms (`contract_terms`). It is conditional on `pending`, so a second click or a replay changes nothing.
+   - Admin shows: ACCEPTED (with date), WAITING FOR THEM (with the sent date, or NOT SENT), or NO AGREEMENT. "Resend agreement" keeps the same link. If the % or the recurring switch is edited after acceptance, "Terms changed: ask to accept new terms" puts them back to `pending` (their link stops counting until they accept again).
+   - If email is not set up (no `RESEND_API_KEY`), the affiliate is still created and shows NOT SENT; nothing is marked as sent.
+   - Affiliates that existed before this feature are `exempt`: tracked as before, no agreement.
+   - **Migration:** `supabase/migrations/20261210120000_affiliate_contract_and_grant_expiry.sql`. **Run it before deploying the code**: the affiliate reads select the new columns.
+7. **Influencer page.** `/affiliate/<view_token>` is public, read-only and noindex. It shows the influencer's link, totals and commissions (date, amount and status only). It never shows who the referred coaches are.
 
 "Buyers" counts distinct coaches with at least one commission that is not void.
 
@@ -40,4 +49,5 @@ commission that Vin pays outside the app.
 ## Not built
 - No refund handling. Void the commission by hand.
 - No payouts.
-- No emails.
+- No emails other than the contract (and its resend).
+- No digital-signature service: the acceptance record is a typed name, time, IP and version.

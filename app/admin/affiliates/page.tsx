@@ -12,6 +12,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, Loader2, Plus, X } from 'lucide-react';
 import WorkspaceChrome from '@/components/WorkspaceChrome';
 import { formatEur, influencerPagePath, PUBLIC_SITE, referralLink } from '@/lib/affiliates';
+import { termsMatch } from '@/lib/affiliateContract';
+import type { GrantRow, GrantState } from '@/lib/accessGrants';
 import type { AdminAffiliate } from '@/lib/affiliates.server';
 
 const fmt = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -21,7 +23,10 @@ export default function AdminAffiliatesPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: '', code: '', pct: '20', recurring: false });
+  const [form, setForm] = useState({ name: '', email: '', code: '', pct: '20', recurring: false });
+  const [notice, setNotice] = useState<string | null>(null);
+  const [grants, setGrants] = useState<Array<GrantRow & { state: GrantState }> | null>(null);
+  const [grantForm, setGrantForm] = useState({ email: '', days: '30', note: '' });
   const [pcts, setPcts] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
@@ -31,7 +36,12 @@ export default function AdminAffiliatesPage() {
     setError(null);
     setList(b.affiliates as AdminAffiliate[]);
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  const loadGrants = useCallback(async () => {
+    const res = await fetch('/api/admin/access-grants', { cache: 'no-store' });
+    const b = await res.json().catch(() => ({}));
+    if (res.ok) setGrants(b.grants);
+  }, []);
+  useEffect(() => { void load(); void loadGrants(); }, [load, loadGrants]);
 
   const send = useCallback(async (key: string, url: string, method: 'POST' | 'PATCH', body: unknown) => {
     setBusy(key); setError(null);
@@ -57,8 +67,59 @@ export default function AdminAffiliatesPage() {
   }, []);
 
   const create = async () => {
-    if (await send('create', '/api/admin/affiliates', 'POST', { ...form, pct: Number(form.pct) })) {
-      setForm({ name: '', code: '', pct: form.pct, recurring: false });
+    setNotice(null);
+    setBusy('create'); setError(null);
+    try {
+      const res = await fetch('/api/admin/affiliates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, pct: Number(form.pct) }) });
+      const b = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(b.error ?? 'Failed'); return; }
+      setNotice(b.emailSent
+        ? `Created. The agreement was emailed to ${form.email}. Their link starts counting once they accept.`
+        : `Created, but the email was NOT sent${b.emailProblem === 'not_configured' ? ' (email is not set up yet: RESEND_API_KEY is missing)' : ''}. Use "Resend agreement" below once it is fixed.`);
+      setForm({ name: '', email: '', code: '', pct: form.pct, recurring: false });
+      await load();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const contract = async (a: AdminAffiliate, reaccept: boolean) => {
+    setNotice(null); setBusy(`c:${a.id}`); setError(null);
+    try {
+      const res = await fetch(`/api/admin/affiliates/${a.id}/contract`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reaccept }) });
+      const b = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(b.error ?? 'Failed'); return; }
+      setNotice(`Agreement emailed to ${a.email}.`);
+      await load();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const addGrant = async () => {
+    setNotice(null); setBusy('grant'); setError(null);
+    try {
+      const days = grantForm.days.trim();
+      const res = await fetch('/api/admin/access-grants', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: grantForm.email, days: days === '' ? undefined : days, note: grantForm.note }) });
+      const b = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(b.error ?? 'Failed'); return; }
+      setNotice(b.expiresAt ? `Free Pro access for ${grantForm.email} until ${fmt(b.expiresAt)}.` : `Free Pro access for ${grantForm.email}, no end date.`);
+      setGrantForm({ email: '', days: grantForm.days, note: '' });
+      await loadGrants();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const revokeGrant = async (email: string) => {
+    setBusy(`g:${email}`); setError(null);
+    try {
+      const res = await fetch('/api/admin/access-grants', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+      const b = await res.json().catch(() => ({}));
+      if (!res.ok) setError(b.error ?? 'Failed');
+      await loadGrants();
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -90,6 +151,9 @@ export default function AdminAffiliatesPage() {
             <label style={label}>Name
               <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={input} />
             </label>
+            <label style={label}>Email (the agreement is sent here)
+              <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} style={{ ...input, width: 220 }} />
+            </label>
             <label style={label}>Code (link)
               <input value={form.code} placeholder="e.g. dani" onChange={(e) => setForm({ ...form, code: e.target.value.toLowerCase() })} style={{ ...input, width: 140 }} />
             </label>
@@ -99,13 +163,15 @@ export default function AdminAffiliatesPage() {
             <label style={{ ...label, flexDirection: 'row', alignItems: 'center', minHeight: 40 }}>
               <input type="checkbox" checked={form.recurring} onChange={(e) => setForm({ ...form, recurring: e.target.checked })} /> Recurring
             </label>
-            <button type="button" disabled={busy !== null || !form.name.trim() || !form.code.trim()} onClick={() => void create()} style={primaryBtn}>
-              {busy === 'create' ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Create
+            <button type="button" disabled={busy !== null || !form.name.trim() || !form.code.trim() || !form.email.includes('@')} onClick={() => void create()} style={primaryBtn}>
+              {busy === 'create' ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Create and send agreement
             </button>
           </div>
           {form.code && <p style={muted}>Link: {PUBLIC_SITE}/r/{form.code}</p>}
+          <p style={muted}>They get an email with the collaboration agreement. Until they accept it, their link does not track clicks, signups or commissions.</p>
         </section>
 
+        {notice && <p role="status" style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'rgb(48,209,88)' }}>{notice}</p>}
         {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--cl-destructive-text)', fontWeight: 600 }}>{error}</p>}
         {!list && !error && <p style={muted}><Loader2 size={13} className="animate-spin" style={{ verticalAlign: -2 }} /> Loading…</p>}
 
@@ -144,6 +210,23 @@ export default function AdminAffiliatesPage() {
               <p style={{ ...muted, marginTop: 0 }}>{a.commission_pct}% · {a.recurring ? 'every payment' : 'first payment only'} · code {a.code}</p>
               {linkRow(`link:${a.id}`, 'Affiliate link', referralLink(a.code))}
               {linkRow(`page:${a.id}`, 'Private page', `${PUBLIC_SITE}${influencerPagePath(a.view_token)}`)}
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, minWidth: 92 }}>Agreement</span>
+                {a.contract_status === 'accepted' && <span style={{ ...badge, marginLeft: 0, borderColor: 'rgba(48,209,88,0.7)', color: 'rgb(48,209,88)' }}>ACCEPTED {a.contract_accepted_at ? fmt(a.contract_accepted_at) : ''}</span>}
+                {a.contract_status === 'pending' && <span style={{ ...badge, marginLeft: 0 }}>WAITING FOR THEM · link not counting{a.contract_sent_at ? ` · sent ${fmt(a.contract_sent_at)}` : ' · NOT SENT'}</span>}
+                {a.contract_status === 'exempt' && <span style={{ ...badge, marginLeft: 0, opacity: 0.7 }}>NO AGREEMENT (existing affiliate)</span>}
+                <span style={{ fontSize: 12, opacity: 0.8 }}>{a.email ?? 'no email'}</span>
+                {a.contract_status === 'pending' && a.email && (
+                  <button type="button" disabled={busy !== null} onClick={() => void contract(a, false)} style={secondaryBtn}>
+                    {busy === `c:${a.id}` ? <Loader2 size={14} className="animate-spin" /> : null} Resend agreement
+                  </button>
+                )}
+                {a.contract_status === 'accepted' && a.contract_terms && !termsMatch(a.contract_terms, { pct: a.commission_pct, recurring: a.recurring }) && (
+                  <button type="button" disabled={busy !== null} onClick={() => void contract(a, true)} style={secondaryBtn}>
+                    Terms changed: ask to accept new terms
+                  </button>
+                )}
+              </div>
 
               <div style={controls}>
                 <label style={label}>Commission %
@@ -185,6 +268,43 @@ export default function AdminAffiliatesPage() {
             </section>
           );
         })}
+
+        <section style={card}>
+          <h2 style={h2}>Free access</h2>
+          <p style={muted}>Give someone free Pro for a set time. It works before they have an account (matched on their email), never touches Stripe or invoices, and ends by itself. Leave the days empty for no end date.</p>
+          <div style={controls}>
+            <label style={label}>Email
+              <input type="email" value={grantForm.email} onChange={(e) => setGrantForm({ ...grantForm, email: e.target.value })} style={{ ...input, width: 220 }} />
+            </label>
+            <label style={label}>Days
+              <input inputMode="numeric" value={grantForm.days} onChange={(e) => setGrantForm({ ...grantForm, days: e.target.value })} style={{ ...input, width: 80 }} />
+            </label>
+            <label style={label}>Note (only you see it)
+              <input value={grantForm.note} onChange={(e) => setGrantForm({ ...grantForm, note: e.target.value })} style={{ ...input, width: 200 }} />
+            </label>
+            <button type="button" disabled={busy !== null || !grantForm.email.includes('@')} onClick={() => void addGrant()} style={primaryBtn}>
+              {busy === 'grant' ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} Give Pro
+            </button>
+          </div>
+          {grants && grants.length > 0 && (
+            <div style={{ overflowX: 'auto', marginTop: 12 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead><tr>{['Email', 'Status', 'Ends', 'Note', ''].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {grants.map((g) => (
+                    <tr key={g.email}>
+                      <td style={td}>{g.email}</td>
+                      <td style={td}><span style={g.state === 'active' ? { ...badge, marginLeft: 0, borderColor: 'rgba(48,209,88,0.7)', color: 'rgb(48,209,88)' } : { ...badge, marginLeft: 0, opacity: 0.7 }}>{g.state.toUpperCase()}</span></td>
+                      <td style={td}>{g.expires_at ? fmt(g.expires_at) : 'no end'}</td>
+                      <td style={td}>{g.note ?? ''}</td>
+                      <td style={td}>{g.state === 'active' && <button type="button" disabled={busy !== null} onClick={() => void revokeGrant(g.email)} style={secondaryBtn}>Revoke</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       </div>
     </WorkspaceChrome>
   );

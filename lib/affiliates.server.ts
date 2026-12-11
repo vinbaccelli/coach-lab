@@ -1,4 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { randomBytes } from 'node:crypto';
+import { sendEmail, type EmailResult } from '@/lib/email';
+import {
+  CONTRACT_VERSION, contractEmail, contractSections, normalizeSignature, trackingAllowed, type ContractSection,
+} from '@/lib/affiliateContract';
 import {
   commissionForInvoice, isNewAccount, normalizeAffiliateCode, REF_COOKIE, REF_COOKIE_MAX_AGE_S, summarizeAffiliate,
   type Affiliate, type AffiliateSummary, type CommissionStatus, type InvoiceFacts,
@@ -14,14 +19,16 @@ import {
  * a visit, a sign-in or a payment.
  */
 
-const AFFILIATE_COLUMNS = 'id, name, code, view_token, commission_pct, recurring, active, created_at';
+const AFFILIATE_COLUMNS = 'id, name, code, view_token, commission_pct, recurring, active, created_at, email, contract_status, contract_sent_at, contract_accepted_at, contract_accepted_name, contract_terms';
 
 const warn = (msg: string, e: unknown) => console.warn(`[affiliates] ${msg}:`, e instanceof Error ? e.message : e);
 
 async function activeAffiliateByCode(db: SupabaseClient, code: string): Promise<Affiliate | null> {
   const { data, error } = await db.from('affiliates').select(AFFILIATE_COLUMNS).eq('code', code).eq('active', true).maybeSingle<Affiliate>();
   if (error) throw new Error(`affiliates read failed: ${error.message}`);
-  return data ?? null;
+  // An affiliate who has not accepted the contract yet is not tracked (no click, no referral).
+  if (!data || !trackingAllowed(data.contract_status)) return null;
+  return data;
 }
 
 /**
@@ -226,6 +233,8 @@ export type InfluencerView = {
   name: string;
   code: string;
   active: boolean;
+  /** 'pending' = the contract has not been accepted: the link does not count yet. */
+  contractPending: boolean;
   summary: AffiliateSummary;
   /** Date, amount and status only: nothing that identifies the coach. */
   commissions: Array<{ date: string; amountCents: number; currency: string; status: CommissionStatus }>;
@@ -235,8 +244,8 @@ export type InfluencerView = {
 export async function influencerView(db: SupabaseClient, rawToken: unknown): Promise<InfluencerView | null> {
   if (typeof rawToken !== 'string' || rawToken.length < 32 || rawToken.length > 200) return null;
   const { data: a, error } = await db
-    .from('affiliates').select('id, name, code, active').eq('view_token', rawToken)
-    .maybeSingle<{ id: string; name: string; code: string; active: boolean }>();
+    .from('affiliates').select('id, name, code, active, contract_status').eq('view_token', rawToken)
+    .maybeSingle<{ id: string; name: string; code: string; active: boolean; contract_status?: string }>();
   if (error) throw new Error(`affiliates read failed: ${error.message}`);
   if (!a) return null;
   const { data: rows, error: cError } = await db
@@ -249,7 +258,102 @@ export async function influencerView(db: SupabaseClient, rawToken: unknown): Pro
     name: a.name,
     code: a.code,
     active: a.active,
+    contractPending: a.contract_status === 'pending',
     summary: summarizeAffiliate(clicks, signups, commissions),
     commissions: commissions.map((c) => ({ date: c.created_at, amountCents: c.commission_cents, currency: c.currency, status: c.status })),
   };
+}
+
+// ── Collaboration contract ───────────────────────────────────────────────────
+
+export const newContractToken = () => randomBytes(32).toString('base64url');
+
+export type IssueResult = { email: EmailResult; status: 'pending' | 'accepted' | 'exempt' };
+
+/**
+ * Send (or resend) the contract to the affiliate's email. `reaccept` is for an
+ * affiliate who already accepted but whose terms changed: it puts them back to
+ * pending (the link stops counting until they accept again). Creates the secret
+ * token on first use; a resend keeps it, so an earlier email still works.
+ * Records contract_sent_at only when the email really went out.
+ */
+export async function issueContract(db: SupabaseClient, affiliateId: string, opts: { reaccept?: boolean } = {}): Promise<IssueResult | null> {
+  const { data: a, error } = await db
+    .from('affiliates').select('id, name, email, commission_pct, recurring, contract_status, contract_token')
+    .eq('id', affiliateId)
+    .maybeSingle<{ id: string; name: string; email: string | null; commission_pct: number; recurring: boolean; contract_status: 'pending' | 'accepted' | 'exempt'; contract_token: string | null }>();
+  if (error) throw new Error(`affiliates read failed: ${error.message}`);
+  if (!a) return null;
+  if (!a.email) throw new Error('This affiliate has no email address');
+  if (a.contract_status === 'accepted' && !opts.reaccept) return { email: { ok: false, reason: 'rejected', detail: 'Already accepted' }, status: 'accepted' };
+  const token = a.contract_token ?? newContractToken();
+  const patch: Record<string, unknown> = { contract_status: 'pending', contract_token: token };
+  if (a.contract_status !== 'pending') Object.assign(patch, { contract_accepted_at: null, contract_accepted_name: null, contract_accepted_ip: null });
+  const { error: uError } = await db.from('affiliates').update(patch).eq('id', a.id);
+  if (uError) throw new Error(`affiliates update failed: ${uError.message}`);
+  const mail = contractEmail({ name: a.name, pct: Number(a.commission_pct), recurring: a.recurring }, token, { updated: a.contract_status === 'accepted' });
+  const email = await sendEmail({ to: a.email, ...mail });
+  if (email.ok) await db.from('affiliates').update({ contract_sent_at: new Date().toISOString() }).eq('id', a.id);
+  return { email, status: 'pending' };
+}
+
+export type AgreementView = {
+  name: string;
+  pct: number;
+  recurring: boolean;
+  version: string;
+  status: 'pending' | 'accepted' | 'exempt';
+  sections: ContractSection[];
+  acceptedAt: string | null;
+  acceptedName: string | null;
+};
+
+const validToken = (t: unknown): t is string => typeof t === 'string' && t.length >= 32 && t.length <= 200;
+
+/** What /agreement/<token> shows. Null for an unknown token. */
+export async function agreementView(db: SupabaseClient, rawToken: unknown): Promise<AgreementView | null> {
+  if (!validToken(rawToken)) return null;
+  const { data: a, error } = await db
+    .from('affiliates').select('name, commission_pct, recurring, contract_status, contract_accepted_at, contract_accepted_name, contract_terms')
+    .eq('contract_token', rawToken)
+    .maybeSingle<{ name: string; commission_pct: number; recurring: boolean; contract_status: 'pending' | 'accepted' | 'exempt'; contract_accepted_at: string | null; contract_accepted_name: string | null; contract_terms: { pct: number; recurring: boolean } | null }>();
+  if (error) throw new Error(`affiliates read failed: ${error.message}`);
+  if (!a) return null;
+  // Once accepted, show the terms they accepted, not whatever the admin edited since.
+  const pct = a.contract_status === 'accepted' && a.contract_terms ? Number(a.contract_terms.pct) : Number(a.commission_pct);
+  const recurring = a.contract_status === 'accepted' && a.contract_terms ? a.contract_terms.recurring : a.recurring;
+  return {
+    name: a.name, pct, recurring, version: CONTRACT_VERSION, status: a.contract_status,
+    sections: contractSections({ name: a.name, pct, recurring }),
+    acceptedAt: a.contract_accepted_at, acceptedName: a.contract_accepted_name,
+  };
+}
+
+/**
+ * "I agree": records the typed name, time, IP, version and the exact terms, and
+ * switches the link on. Only a pending contract can be accepted, and only once
+ * (the update is conditional, so a double click or a replay changes nothing).
+ */
+export async function acceptAgreement(
+  db: SupabaseClient, rawToken: unknown, rawName: unknown, ip: string | null,
+): Promise<'accepted' | 'already' | 'bad_name' | 'not_found'> {
+  if (!validToken(rawToken)) return 'not_found';
+  const name = normalizeSignature(rawName);
+  if (!name) return 'bad_name';
+  const { data: a, error } = await db
+    .from('affiliates').select('id, commission_pct, recurring, contract_status').eq('contract_token', rawToken)
+    .maybeSingle<{ id: string; commission_pct: number; recurring: boolean; contract_status: string }>();
+  if (error) throw new Error(`affiliates read failed: ${error.message}`);
+  if (!a) return 'not_found';
+  if (a.contract_status !== 'pending') return 'already';
+  const { data, error: uError } = await db
+    .from('affiliates')
+    .update({
+      contract_status: 'accepted', contract_version: CONTRACT_VERSION, contract_accepted_at: new Date().toISOString(),
+      contract_accepted_name: name, contract_accepted_ip: ip,
+      contract_terms: { pct: Number(a.commission_pct), recurring: a.recurring, version: CONTRACT_VERSION },
+    })
+    .eq('id', a.id).eq('contract_status', 'pending').select('id');
+  if (uError) throw new Error(`affiliates update failed: ${uError.message}`);
+  return data && data.length > 0 ? 'accepted' : 'already';
 }

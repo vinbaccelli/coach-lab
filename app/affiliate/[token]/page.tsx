@@ -46,6 +46,7 @@ export default async function AffiliatePage({ params }: { params: Promise<{ toke
         <div style={card}>
           <p style={{ margin: 0, fontSize: 12, fontWeight: 700, opacity: 0.7 }}>AngleMotion affiliate</p>
           <h1 style={{ margin: '4px 0 8px', fontSize: 22, fontWeight: 800 }}>{view.name}</h1>
+          {view.contractPending && <p style={{ margin: '0 0 8px', fontSize: 13, color: 'rgb(255,179,64)' }}>Your link is not active yet: please accept the agreement we sent you. Nothing is counted until you do.</p>}
           {!view.active && <p style={{ margin: '0 0 8px', fontSize: 13, color: 'rgb(255,179,64)' }}>This link is paused: new clicks are not counted.</p>}
           <p style={{ margin: 0, fontSize: 13, opacity: 0.8 }}>Your link</p>
           <code style={{ fontSize: 14, wordBreak: 'break-all' }}>{referralLink(view.code)}</code>
