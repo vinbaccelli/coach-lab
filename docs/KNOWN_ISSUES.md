@@ -2543,3 +2543,21 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Root cause (profile, from the code; the real database was not reachable).** `getRouteSession()` made a Google token call with no timeout on every API route; the profile loaded player then sessions one after the other. Now: the refreshed token is cached ~50 min and capped at 3 s; the two requests run together and the profile shows when the player arrives; the two server reads run in parallel. Not timed against the real backend.
 
 **Severity.** Medium.
+
+## 089 — AI Analytics: speeds wrong on slow-motion clips (N× too fast side-on, N× too slow from behind, arcs refused)
+**Symptom.** On a clip played N times slower than real life, the side-view speed read about N× too fast (or was refused as "not curving downward"), and the contact-to-bounce speed read N× too slow. The slow-motion factor box existed but no speed used it.
+
+**Root cause (from the code, confirmed by a new unit test).** `lib/analytics/speed.ts` measured the ball's fall and speed per VIDEO second. In video time the fall is slow² weaker and the speed slow× lower, so `speed × (g / fall)` is slow× too high, and the "arc must curve down by > 50 px/s²" gate rejected every slow-motion flight. `hitToBounceSpeed` divided by video seconds.
+
+**Fix.** Both take the slow-motion factor (default 1, so normal clips are unchanged); the arc gate is read per real second²; the tier uses the camera's frame rate (video fps × factor). Test: `tests/rallyInsights.test.ts` ("speed: a slow-motion clip …"): fails before, passes after.
+
+**Class of mistake.** A physical quantity computed in the wrong time base. Any new measurement must say which clock it uses.
+
+**Severity.** Medium (wrong numbers shown to coaches on slow-motion clips). Fault: mine (the factor box was added without wiring it into the speeds).
+
+## 090 — AI Analytics: the skeleton is drawn past the bottom of the picture when the player's legs leave the frame
+**Symptom.** On a close clip where the player's feet are below the frame edge, the AI Analytics skeleton's legs are drawn over the timeline area. Seen 2026-12-11 in a browser run on the fh clip.
+
+**Root cause (from the code).** `lib/analytics/overlay.ts` hands the skeleton to the app's AI Track skeleton drawer (`map.skeleton`, Canvas `drawSkeletonOverlay`), which draws in the canvas's own space before the overlay's clip to the video rectangle. The AI Analytics effects themselves are now clipped to the picture (same date); the skeleton drawer was not changed because pose display is a protected area.
+
+**Proposed fix.** Clip the canvas to the video rectangle around the `map.skeleton` call in the overlay (AI Analytics only, no change to AI Track's own drawing). Needs approval (pose display). **Severity.** Low (cosmetic).

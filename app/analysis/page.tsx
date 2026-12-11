@@ -7262,6 +7262,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         onPause={pauseMainVideo}
         getFrame={getMainVideoFrame}
         setOverlay={setAiAnalyticsOverlay}
+        showLabels={panelShowLabels}
         section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
         drawExportOverlay={(ctx, t, w, h, o) => canvasRef.current?.drawExportOverlay?.(ctx, t, w, h, o)
           ?? { box: { dx: 0, dy: 0, dw: 0, dh: 0 }, videoW: 0, videoH: 0, drawingCount: 0, strokes: [], angles: [] }}

@@ -21,7 +21,7 @@ import { calibrateCourt, type Calibration, type CourtPointName, type Tap } from 
 import { estimateSpeed, hitToBounceSpeed, SPEED_TIERS_VALIDATED_AGAINST_RADAR, type SpeedResult, type HitBounceSpeed } from '@/lib/analytics/speed';
 import type { PoseSample, Shot } from '@/lib/analytics/shots';
 import { ANALYSIS_RATES, runAnalysis, type AnalysisProgress, type AnalyticsResult } from '@/lib/analytics/runAnalysis';
-import { makeAnalyticsOverlay } from '@/lib/analytics/overlay';
+import { makeAnalyticsOverlay, DEFAULT_AI_OVERLAY } from '@/lib/analytics/overlay';
 
 const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
@@ -120,7 +120,7 @@ export default function AiAnalyticsLab() {
   useEffect(() => {
     const cv = overlayRef.current, vd = videoRef.current;
     if (!cv || !vd || !analysis) return;
-    const fx = makeAnalyticsOverlay({ ...analysis, ball: analysis.result }, { skeleton: showSkeleton, trail: true, shots: true, bounces: true, speeds: false, playerRing: false, courtLines: false, unconfirmed: showUnconfirmed, raw: showRaw });
+    const fx = makeAnalyticsOverlay({ ...analysis, ball: analysis.result }, { ...DEFAULT_AI_OVERLAY, skeleton: showSkeleton, trail: true, shots: true, bounces: true, speeds: false, playerRing: false, courtLines: false, statsPanel: false, unconfirmed: showUnconfirmed, raw: showRaw });
     let raf = 0;
     const draw = () => {
       raf = requestAnimationFrame(draw);
