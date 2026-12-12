@@ -205,16 +205,24 @@ export interface CheckResult {
   against?: string;
 }
 
+/** A check the coach wrote themself for one stroke (answers are the usual OK / Needs work / Not seen). */
+export interface CustomCheck { id: string; text: string }
+
 export interface PlayerBlueprint {
   v: typeof BLUEPRINT_VERSION;
   choices: Partial<Record<BlueprintScope, Record<string, VariantChoice>>>;
   checks: Partial<Record<StrokeKey, Record<string, CheckResult>>>;
+  /** The coach's own checks per stroke; absent when there are none. */
+  custom?: Partial<Record<StrokeKey, CustomCheck[]>>;
 }
 
 export const EMPTY_BLUEPRINT: PlayerBlueprint = { v: BLUEPRINT_VERSION, choices: {}, checks: {} };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_NOTE = 1000;
+export const MAX_CUSTOM_TEXT = 200;
+export const MAX_CUSTOM_PER_STROKE = 20;
+const CUSTOM_ID_RE = /^custom\.[a-z0-9]{4,24}$/;
 export const MAX_OTHER = 200;
 
 /** Prefix of the id of an execution check: `exec.<scope>.<variantId>`. */
@@ -242,7 +250,7 @@ export function choiceLabel(scope: BlueprintScope, variantId: string, c: Variant
  */
 export interface SheetCheck {
   id: string;
-  kind: 'fundamental' | 'execution';
+  kind: 'fundamental' | 'execution' | 'custom';
   stepId: string | null;
   chapter?: string;
   text: string;
@@ -266,7 +274,33 @@ export function sheetChecks(stroke: StrokeKey, bp: PlayerBlueprint): SheetCheck[
       });
     }
   }
+  for (const c of bp.custom?.[stroke] ?? []) {
+    out.push({ id: c.id, kind: 'custom', stepId: null, text: c.text, answers: CHECK_STATE });
+  }
   return out;
+}
+
+/** Add the coach's own check to a stroke (empty text, or too many checks: nothing changes). */
+export function addCustomCheck(bp: PlayerBlueprint, stroke: StrokeKey, text: string): PlayerBlueprint {
+  const t = text.replace(/\s+/g, ' ').trim().slice(0, MAX_CUSTOM_TEXT);
+  const list = bp.custom?.[stroke] ?? [];
+  if (!t || list.length >= MAX_CUSTOM_PER_STROKE) return bp;
+  const id = `custom.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.slice(0, 31);
+  return { ...bp, custom: { ...(bp.custom ?? {}), [stroke]: [...list, { id, text: t }] } };
+}
+
+/** Remove one of the coach's own checks and the mark made on it. */
+export function removeCustomCheck(bp: PlayerBlueprint, stroke: StrokeKey, checkId: string): PlayerBlueprint {
+  const list = bp.custom?.[stroke] ?? [];
+  if (!list.some((c) => c.id === checkId)) return bp;
+  const marks = { ...(bp.checks[stroke] ?? {}) };
+  delete marks[checkId];
+  const nextList = list.filter((c) => c.id !== checkId);
+  const custom = { ...(bp.custom ?? {}) };
+  if (nextList.length) custom[stroke] = nextList; else delete custom[stroke];
+  const next: PlayerBlueprint = { ...bp, checks: { ...bp.checks, [stroke]: marks } };
+  if (Object.keys(custom).length) next.custom = custom; else delete next.custom;
+  return next;
 }
 
 /** The checks of one step, in sheet order; `null` = the ones that apply to the whole stroke. */
@@ -324,6 +358,24 @@ export function sanitizeBlueprint(raw: unknown): PlayerBlueprint {
       else if (typeof c.other === 'string') bp = setChoice(bp, scope, group.id, { other: c.other });
     }
   }
+  // The coach's own checks first: a mark on one is only accepted once the check exists.
+  const custom = (o.custom && typeof o.custom === 'object' ? o.custom : {}) as Record<string, unknown>;
+  const cleanCustom: Partial<Record<StrokeKey, CustomCheck[]>> = {};
+  for (const stroke of STROKE_KEYS) {
+    const list = Array.isArray(custom[stroke]) ? (custom[stroke] as unknown[]) : [];
+    const seen = new Set<string>();
+    const kept: CustomCheck[] = [];
+    for (const item of list) {
+      const c = item as { id?: unknown; text?: unknown } | null;
+      if (!c || typeof c.id !== 'string' || typeof c.text !== 'string' || !CUSTOM_ID_RE.test(c.id) || seen.has(c.id)) continue;
+      const text = c.text.replace(/\s+/g, ' ').trim().slice(0, MAX_CUSTOM_TEXT);
+      if (!text || kept.length >= MAX_CUSTOM_PER_STROKE) continue;
+      seen.add(c.id);
+      kept.push({ id: c.id, text });
+    }
+    if (kept.length) cleanCustom[stroke] = kept;
+  }
+  if (Object.keys(cleanCustom).length) bp = { ...bp, custom: cleanCustom };
   const checks = (o.checks && typeof o.checks === 'object' ? o.checks : {}) as Record<string, unknown>;
   for (const stroke of STROKE_KEYS) {
     const m = (checks[stroke] && typeof checks[stroke] === 'object' ? checks[stroke] : {}) as Record<string, unknown>;

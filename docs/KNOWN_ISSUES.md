@@ -2563,3 +2563,14 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Proposed fix.** Clip the canvas to the video rectangle around the `map.skeleton` call in the overlay (AI Analytics only, no change to AI Track's own drawing). Needs approval (pose display). **Severity.** Low (cosmetic).
 
 **Update 2026-12-13.** Fixed inside AI Analytics only: the overlay clips the skeleton drawer's output to the picture (`lib/analytics/overlay.ts`). AI Track's own drawing is untouched. Awaiting a phone check.
+
+## 091 — Player timeline: a fundamentals-check save said "Blueprint updated" and showed only a count, not the checks or comments
+**Symptom.** After marking fundamentals checks and writing comments, the timeline showed only "Blueprint updated: Forehand: 3 checks marked or changed". Reported 2026-12-12.
+
+**Root cause (from the code).** The fundamentals checks live inside the Blueprint (`lib/players/blueprint.ts`), and each mark already stored its answer, note and date. `summarizeBlueprintChange` (`lib/players/changes.ts`) counted the changed checks and hardcoded the title "Blueprint updated" for every change.
+
+**Fix.** One line per changed check: stroke · check name: answer (was …) — “comment”; a check-only save is titled "Fundamentals check updated", a choice-only save stays "Blueprint updated", both = "Blueprint and fundamentals check updated". The coach can now add checks of their own per stroke (stored in the Blueprint as `custom`, up to 20 per stroke), answered like the book's checks and shown on the timeline the same way. Tests: `tests/playerTimelineChecks.test.ts`.
+
+**Note.** Each tap on the sheet saves at once (there is no Save button), so each answer or comment edit is its own timeline entry.
+
+**Class of mistake.** A summary that reduced information to a count when the data to show it was already there. **Severity.** Medium. Fault: earlier design (mine).
