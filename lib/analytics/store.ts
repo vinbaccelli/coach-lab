@@ -8,6 +8,7 @@
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import { DEFAULT_AI_OVERLAY, type AiOverlayOptions } from '@/lib/analytics/overlay';
 import type { Mark } from '@/lib/analytics/calibration/camera';
+import { EMPTY_MANUAL, type ManualBall } from '@/lib/analytics/manualBall';
 
 /**
  * The court and net marks and the slow-motion factor belong to the CAMERA, not to one clip: they are kept when another clip
@@ -25,9 +26,11 @@ export interface AiAnalyticsState {
   section: { start: number | null; end: number | null };
   result: AnalyticsResult | null;
   options: AiOverlayOptions;
+  /** What the user told the app about the ball (taps on bounces): kept for this video, wins over the tracker. */
+  manual: ManualBall;
 }
 
-let state: AiAnalyticsState = { src: null, court: { marks: [], slowFactor: 1 }, section: { start: null, end: null }, result: null, options: DEFAULT_AI_OVERLAY };
+let state: AiAnalyticsState = { src: null, court: { marks: [], slowFactor: 1 }, section: { start: null, end: null }, result: null, options: DEFAULT_AI_OVERLAY, manual: EMPTY_MANUAL };
 const listeners = new Set<() => void>();
 
 export function getAiAnalytics(): AiAnalyticsState { return state; }
@@ -45,6 +48,6 @@ export function setAiAnalytics(patch: Partial<AiAnalyticsState>): void {
 /** A different video: drop everything that belonged to the previous one. */
 export function bindAiAnalyticsVideo(src: string | null): void {
   if (state.src === src) return;
-  state = { src, court: state.court, section: { start: null, end: null }, result: null, options: state.options };
+  state = { src, court: state.court, section: { start: null, end: null }, result: null, options: state.options, manual: EMPTY_MANUAL };
   listeners.forEach((l) => l());
 }

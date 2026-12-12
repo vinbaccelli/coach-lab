@@ -17,6 +17,7 @@ import { asFloorCalibration, projectPoint, type CameraCalibration } from '@/lib/
 import { arcAt, arcSpeedKmh, fitFlight, netCrossing, NET_Y, type PixelObs } from '@/lib/analytics/flight3d';
 import { estimateSpeed, hitToBounceSpeed } from '@/lib/analytics/speed';
 import { contactHeightM, maxHeightFromFlightTime } from '@/lib/analytics/maxHeight';
+import { EMPTY_MANUAL, manualBounceFor, saidNoBounce, shotWindow, type ManualBall } from '@/lib/analytics/manualBall';
 
 export type SpeedSource = '3d' | 'side' | 'bounce';
 
@@ -33,6 +34,8 @@ export interface ShotInsight {
   /** Highest point of the shot above the floor (m), from the time to the first bounce; works with no marks. `apex` = when and where in the picture. */
   maxHeightM: number | null;
   apex: { t: number; image: Pt } | null;
+  /** Where the bounce came from: the tracker, or the user's tap. */
+  bounceSource: 'tracker' | 'you' | null;
   /** First bounce after the shot. `court` needs the floor marked; `inside` = in the singles court on the far side. */
   landing: { t: number; image: Pt; court: Pt | null; inside: boolean | null } | null;
 }
@@ -55,8 +58,8 @@ export interface RallyStats {
 const SKIP_AFTER_CONTACT = 0.03;
 /** A side-view speed below this is a back view read as a side view, not a shot (see rallyInsights). */
 export const MIN_SIDE_KMH = 30;
-/** A flight is looked at for at most this long (real seconds). */
-const MAX_FLIGHT = 2.5;
+/** A flight is looked at for at most this long (real seconds): see shotWindow in lib/analytics/manualBall.ts. */
+const MAX_FLIGHT = 2.6;
 
 /** The ball's seen positions after a shot, until the first bounce or the next shot. */
 function flightPixels(a: AnalyticsResult, from: number, to: number): PixelObs[] {
@@ -73,15 +76,18 @@ function flightPixels(a: AnalyticsResult, from: number, to: number): PixelObs[] 
   return out.filter((p, i) => i === 0 || p.t - out[i - 1].t > 1e-4);
 }
 
-export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null, slow = 1): RallyStats {
+export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null, slow = 1, manual: ManualBall = EMPTY_MANUAL): RallyStats {
   const k = slow > 0 ? slow : 1;
   const confirmed = a.shots.filter((s) => s.n).sort((p, q) => p.t - q.t);
   const bounces = a.ball.events.filter((e) => e.kind === 'bounce').sort((p, q) => p.t - q.t);
   const floor = cal ? asFloorCalibration(cal) : null;
   const shots: ShotInsight[] = confirmed.map((s, i) => {
-    const next = confirmed[i + 1]?.t ?? Infinity;
-    const limit = Math.min(next - 0.02, s.t + MAX_FLIGHT * k);
-    const bounce = bounces.find((b) => b.t > s.t + 0.08 * k && b.t < limit) ?? null;
+    // One window for the tracker's bounce AND the user's tap (lib/analytics/manualBall.ts shotWindow), so the two never disagree.
+    const win = shotWindow(s.t, confirmed[i + 1]?.t, k);
+    const limit = win[1];
+    // What the user said wins over what the tracker found: a tapped bounce, or "no bounce in the video".
+    const tapped = manualBounceFor(manual, win);
+    const bounce = tapped ? { t: tapped.t, x: tapped.x, y: tapped.y } : saidNoBounce(manual, s.t, k) ? null : bounces.find((b) => b.t > s.t + 0.08 * k && b.t < limit) ?? null;
     const flightEnd = bounce ? bounce.t : limit;
     const obs = flightPixels(a, s.t + SKIP_AFTER_CONTACT * k, flightEnd);
 
@@ -138,7 +144,7 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       }
       landing = { t: bounce.t, image: { x: bounce.x, y: bounce.y }, court, inside };
     }
-    return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, crossing, maxHeightM, apex, landing };
+    return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, crossing, maxHeightM, apex, bounceSource: bounce ? (tapped ? 'you' : 'tracker') : null, landing };
   });
 
   const speeds = shots.map((s) => s.speedKmh).filter((v): v is number => v !== null);

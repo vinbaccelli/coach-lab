@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Activity, ArrowUpFromLine, BarChart3, Circle, CircleDot, Clapperboard, Crosshair, Download, Film, Gauge, LayoutGrid, Loader2,
-  Map as MapIcon, Mountain, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
+  Map as MapIcon, Mountain, MousePointerClick, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
 } from 'lucide-react';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
 import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiEffectKey, type AiOverlayDraw, type EffectInfo } from '@/lib/analytics/overlay';
@@ -26,6 +26,8 @@ import { nextStyle, RING_STYLE_LABELS, RING_STYLES, TAIL_STYLE_LABELS, TAIL_STYL
 import { rallyInsights } from '@/lib/analytics/rally';
 import type { CanvasHandle } from '@/components/Canvas';
 import CourtMarkDialog, { type MarkFrame } from '@/components/aiAnalytics/CourtMarkDialog';
+import BallHelpDialog from '@/components/aiAnalytics/BallHelpDialog';
+import { bounceState, shotWindow } from '@/lib/analytics/manualBall';
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
@@ -105,7 +107,18 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // The marking dialog: closed, or open (for an effect that needs it, turned on once the marks allow it).
   const [markFor, setMarkFor] = useState<{ focus?: 'net' | 'court'; then?: AiEffectKey } | null>(null);
   const slow = court.slowFactor;
-  const stats = useMemo(() => (result ? rallyInsights(result, cal, slow) : null), [result, cal, slow]);
+  const stats = useMemo(() => (result ? rallyInsights(result, cal, slow, st.manual) : null), [result, cal, slow, st.manual]);
+  const [ballHelp, setBallHelp] = useState(false);
+  // How many confirmed shots have no bounce (neither the tracker nor the user gave one): the user can help there.
+  const needHelp = useMemo(() => {
+    if (!result) return 0;
+    const sh = result.shots.filter((x) => x.n);
+    return sh.filter((x, i) => {
+      const w = shotWindow(x.t, sh[i + 1]?.t, slow);
+      const tracker = result.ball.events.some((e) => e.kind === 'bounce' && e.t > w[0] && e.t < w[1]);
+      return bounceState(st.manual, x.t, w, slow, tracker) === 'missing';
+    }).length;
+  }, [result, slow, st.manual]);
   const draw = useMemo(() => (result ? makeAnalyticsOverlay(result, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [result, st.options, cal, slow, stats]);
   useEffect(() => { setOverlay(draw); }, [draw, setOverlay]);
   useEffect(() => () => setOverlay(null), [setOverlay]);
@@ -181,7 +194,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       // drawing code as the Metrics export); the ball effects come from ours. The analysed player's pose is
       // preferred over any stored AI Track, so the skeleton is the player the analysis followed.
       setPlaying(false); onPause();
-      const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false }, cal, slow);
+      const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false }, cal, slow, rallyInsights(r, cal, slow, getAiAnalytics().manual));
       const frozen = drawExportOverlay(null, r.start, 1, 1, { skeleton: false, drawings: false });
       const col = incColumn && st.options.skeleton ? getLiveColumn() : null;
       const diagLines: string[] = [];
@@ -275,6 +288,12 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       {result?.stoppedEarly && showLabels && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
       {result && showLabels && (
         <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces</div>
+      )}
+
+      {result && (
+        <AaRow sl={showLabels} testId="aa-ballhelp" icon={<MousePointerClick size={18} />} label="Check the ball" accent={needHelp > 0}
+          sub={needHelp > 0 ? `${needHelp} shot${needHelp === 1 ? '' : 's'} need${needHelp === 1 ? 's' : ''} your tap (bounce)` : st.manual.bounces.length || st.manual.none.length ? 'your taps are used' : 'the tracker is sure: optional'}
+          disabled={busy} onPress={() => setBallHelp(true)} />
       )}
 
       {/* ── Effects: one switch each, like Motion Layer ─────────────────────── */}
@@ -379,6 +398,11 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
           {swings.length > 0 && <div style={note}>{swings.length} swing{swings.length === 1 ? '' : 's'} without the ball seen (switch on “Swings without the ball” to show them).</div>}
           <div style={note}>Speeds and net clearance are estimates, not yet checked against a radar.{cal?.P ? '' : ' Mark the court and net for speed and clearance from behind.'}{slow === 1 ? ' If the clip is slow motion, set Slow motion above or the speeds will be wrong.' : ''}</div>
         </>
+      )}
+
+      {ballHelp && result && videoSrc && (
+        <BallHelpDialog videoSrc={videoSrc} result={result} slow={slow} manual={st.manual}
+          onSave={(m) => { setAiAnalytics({ manual: m }); setBallHelp(false); }} onClose={() => setBallHelp(false)} />
       )}
 
       {markFor && (

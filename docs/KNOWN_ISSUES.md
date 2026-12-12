@@ -2561,3 +2561,5 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Root cause (from the code).** `lib/analytics/overlay.ts` hands the skeleton to the app's AI Track skeleton drawer (`map.skeleton`, Canvas `drawSkeletonOverlay`), which draws in the canvas's own space before the overlay's clip to the video rectangle. The AI Analytics effects themselves are now clipped to the picture (same date); the skeleton drawer was not changed because pose display is a protected area.
 
 **Proposed fix.** Clip the canvas to the video rectangle around the `map.skeleton` call in the overlay (AI Analytics only, no change to AI Track's own drawing). Needs approval (pose display). **Severity.** Low (cosmetic).
+
+**Update 2026-12-13.** Fixed inside AI Analytics only: the overlay clips the skeleton drawer's output to the picture (`lib/analytics/overlay.ts`). AI Track's own drawing is untouched. Awaiting a phone check.

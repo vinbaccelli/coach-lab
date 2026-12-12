@@ -139,7 +139,14 @@ export function makeAnalyticsOverlay(
     const px = 1 / Math.max(1e-6, map.sx);
     if (o.skeleton && map.skeleton) {
       const p = poseNear(a, t);
-      if (p?.kps) { try { map.skeleton(ctx, p.kps); } catch { /* the rest still draws */ } }
+      if (p?.kps) {
+        // The skeleton is drawn by the app's own drawer in the caller's space; clip it to the picture so legs that leave the
+        // frame never draw over the timeline (KNOWN_ISSUES 090). AI Analytics only: AI Track's own drawing is untouched.
+        ctx.save();
+        ctx.beginPath(); ctx.rect(map.dx, map.dy, a.w * map.sx, a.h * map.sy); ctx.clip();
+        try { map.skeleton(ctx, p.kps); } catch { /* the rest still draws */ }
+        ctx.restore();
+      }
     }
     ctx.save();
     ctx.translate(map.dx, map.dy);
