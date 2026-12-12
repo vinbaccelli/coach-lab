@@ -164,10 +164,13 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
         <button style={btn} onClick={onClose}>Cancel</button>
         <button style={{ ...btn, background: '#0a84ff', borderColor: '#0a84ff', fontWeight: 700 }} onClick={() => onSave(marks)} disabled={!cal}>Save</button>
       </div>
-      {intro && <div role="note" style={{ padding: '8px 12px', fontSize: 13, background: 'rgba(255,214,10,0.14)', color: '#ffe066', borderBottom: '1px solid rgba(255,214,10,0.3)' }}>{intro}</div>}
-      <div style={{ padding: '6px 12px', fontSize: 12, opacity: 0.85 }}>
+      {intro && <div role="note" style={{ padding: '4px 12px', fontSize: 12, lineHeight: 1.35, background: 'rgba(255,214,10,0.14)', color: '#ffe066', borderBottom: '1px solid rgba(255,214,10,0.3)' }}>{intro}</div>}
+      <div style={{ padding: '4px 12px', fontSize: 12, opacity: 0.85 }}>
         {quality}{redo ? <span style={{ color: '#ffd60a' }}> · {redo}</span> : null}
-        {' '}Blue = floor, orange = top of the net. Mark every point you can see: the nearest ones matter most. To move an earlier mark, press it in the list below. The camera must not move or zoom during the clip.
+        <details style={{ display: 'inline', marginLeft: 6 }}>
+          <summary style={{ cursor: 'pointer', display: 'inline' }}>Help</summary>
+          Blue = floor, orange = top of the net. Mark every point you can see: the nearest ones matter most. To move an earlier mark, press it in the list below. The camera must not move or zoom during the clip.
+        </details>
       </div>
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 }}>
         {frame ? (
@@ -179,12 +182,12 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
           </div>
         ) : <p>The video frame is not ready. Close this, press pause on the video, and try again.</p>}
       </div>
-      <div style={{ maxHeight: '22vh', overflowY: 'auto', padding: '6px 12px 10px', borderTop: '1px solid rgba(255,255,255,0.15)', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+      <div style={{ flex: '0 0 auto', overflowX: 'auto', padding: '6px 12px 10px', borderTop: '1px solid rgba(255,255,255,0.15)', display: 'flex', flexWrap: 'nowrap', gap: 6 }}>
         {order.map((n, i) => {
           const done = placed.has(n), skip = skipped.includes(n);
           return (
             <button key={n} onClick={() => { setSkipped((s) => s.filter((x) => x !== n)); setPicked(n); }}
-              style={{ ...btn, fontSize: 12, padding: '4px 8px', opacity: done ? 0.55 : 1, borderColor: n === next ? '#ffd60a' : 'rgba(255,255,255,0.35)' }}>
+              style={{ ...btn, fontSize: 12, padding: '4px 8px', whiteSpace: 'nowrap', flex: '0 0 auto', opacity: done ? 0.55 : 1, borderColor: n === next ? '#ffd60a' : 'rgba(255,255,255,0.35)' }}>
               {i + 1}. {MARK_LABELS[n]} {done ? '✓' : skip ? '(not visible)' : ''}
             </button>
           );
