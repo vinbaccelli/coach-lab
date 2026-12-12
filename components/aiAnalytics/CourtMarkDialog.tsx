@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { netRefFromMarks } from '@/lib/analytics/netApprox';
 import { calibrateCamera, courtLines, MARK_LABELS, MARK_ORDER, markWorld, type Mark, type MarkName } from '@/lib/analytics/calibration/camera';
 
 export interface MarkFrame { canvas: HTMLCanvasElement; nativeW: number; nativeH: number }
@@ -55,6 +56,9 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
   const next: MarkName | null = picked ?? order.find((n) => !placed.has(n) && !skipped.includes(n)) ?? null;
   const last = marks.length ? marks[marks.length - 1] : null;
   const cal = useMemo(() => calibrateCamera(marks), [marks]);
+  // The two taps at the centre of the net are enough to save: they give an approximate net clearance. More marks make it exact.
+  const netPair = useMemo(() => !!netRefFromMarks(marks), [marks]);
+  const canSave = !!cal || netPair;
 
   // The frame, once.
   useEffect(() => {
@@ -148,7 +152,7 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
   const undo = () => setMarks((ms) => ms.slice(0, -1));
   const quality = cal
     ? `${cal.floorMarks} floor marks, average error ${cal.rmsPx.toFixed(1)} px${cal.P ? `; net height: ${cal.raisedMarks} marks, error ${cal.raisedRmsPx!.toFixed(1)} px` : '; net height: mark 2 or more net tops'}`
-    : `${marks.filter((m) => markWorld(m.name).z === 0).length} floor marks: at least 4 are needed`;
+    : netPair ? 'Net marked (approximate net clearance). Save now, or add court points for the exact one.' : `${marks.filter((m) => markWorld(m.name).z === 0).length} floor marks: 4 are needed for the court, or just the net's centre top and bottom`;
   const redo = cal && cal.worst.px > 4 ? `Check: ${MARK_LABELS[cal.worst.name]} (${cal.worst.px.toFixed(0)} px off). Drag it to the right place.` : null;
 
   const dialog = (
@@ -162,7 +166,7 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
         <button style={btn} onClick={() => next && setSkipped((s) => [...s, next])} disabled={!next || placed.has(next)}>Not visible</button>
         <button style={btn} onClick={() => { setMarks([]); setSkipped([]); setPicked(null); }} disabled={!marks.length && !skipped.length}>Clear</button>
         <button style={btn} onClick={onClose}>Cancel</button>
-        <button style={{ ...btn, background: '#0a84ff', borderColor: '#0a84ff', fontWeight: 700 }} onClick={() => onSave(marks)} disabled={!cal}>Save</button>
+        <button style={{ ...btn, background: '#0a84ff', borderColor: '#0a84ff', fontWeight: 700 }} onClick={() => onSave(marks)} disabled={!canSave}>Save</button>
       </div>
       {intro && <div role="note" style={{ padding: '4px 12px', fontSize: 12, lineHeight: 1.35, background: 'rgba(255,214,10,0.14)', color: '#ffe066', borderBottom: '1px solid rgba(255,214,10,0.3)' }}>{intro}</div>}
       <div style={{ padding: '4px 12px', fontSize: 12, opacity: 0.85 }}>

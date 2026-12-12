@@ -17,6 +17,7 @@ import { asFloorCalibration, projectPoint, type CameraCalibration } from '@/lib/
 import { arcAt, arcSpeedKmh, fitFlight, netCrossing, NET_Y, type PixelObs } from '@/lib/analytics/flight3d';
 import { estimateSpeed, hitToBounceSpeed } from '@/lib/analytics/speed';
 import { contactHeightM, maxHeightFromFlightTime } from '@/lib/analytics/maxHeight';
+import { approxNetClearance, type NetRef } from '@/lib/analytics/netApprox';
 import { EMPTY_MANUAL, manualBounceFor, saidNoBounce, shotWindow, type ManualBall } from '@/lib/analytics/manualBall';
 
 export type SpeedSource = '3d' | 'side' | 'bounce';
@@ -29,6 +30,8 @@ export interface ShotInsight {
   speedSource: SpeedSource | null;
   /** Height above the net tape where the ball crossed, centimetres (negative = into the net). */
   clearanceCm: number | null;
+  /** True when the clearance is the APPROXIMATE one (from the net's centre top and bottom only), not the exact camera fit. */
+  clearanceApprox: boolean;
   /** Where the ball crossed the net: video time and picture position (for the label). */
   crossing: { t: number; image: Pt } | null;
   /** Highest point of the shot above the floor (m), from the time to the first bounce; works with no marks. `apex` = when and where in the picture. */
@@ -76,7 +79,7 @@ function flightPixels(a: AnalyticsResult, from: number, to: number): PixelObs[] 
   return out.filter((p, i) => i === 0 || p.t - out[i - 1].t > 1e-4);
 }
 
-export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null, slow = 1, manual: ManualBall = EMPTY_MANUAL): RallyStats {
+export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null, slow = 1, manual: ManualBall = EMPTY_MANUAL, net: NetRef | null = null): RallyStats {
   const k = slow > 0 ? slow : 1;
   const confirmed = a.shots.filter((s) => s.n).sort((p, q) => p.t - q.t);
   const bounces = a.ball.events.filter((e) => e.kind === 'bounce').sort((p, q) => p.t - q.t);
@@ -92,7 +95,7 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     const obs = flightPixels(a, s.t + SKIP_AFTER_CONTACT * k, flightEnd);
 
     let speedKmh: number | null = null, speedSource: SpeedSource | null = null;
-    let clearanceCm: number | null = null, crossing: ShotInsight['crossing'] = null;
+    let clearanceCm: number | null = null, crossing: ShotInsight['crossing'] = null, clearanceApprox = false;
     if (cal?.P && obs.length >= 6) {
       const fit = fitFlight(cal.P, obs, k);
       if (fit) {
@@ -116,6 +119,16 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     if (speedKmh === null && floor) {
       const hb = hitToBounceSpeed(s.t, s.feet, bounces, floor, MAX_FLIGHT, k);
       if (hb.kmh !== null) { speedKmh = hb.kmh; speedSource = 'bounce'; }
+    }
+
+    // No camera fit (the court is not marked) but the net's centre is: the approximate clearance from the flight time.
+    if (clearanceCm === null && !cal?.P && net && bounce && obs.length >= 4) {
+      const ap = approxNetClearance(net, obs, s.t, k, contactHeightM(s.contactHeight), (bounce.t - s.t) / k);
+      if (ap) {
+        clearanceCm = ap.clearanceM * 100; clearanceApprox = true;
+        const nearest = obs.reduce((b, o) => (Math.abs(o.t - ap.t) < Math.abs(b.t - ap.t) ? o : b), obs[0]);
+        crossing = { t: ap.t, image: { x: nearest.x, y: nearest.y } };
+      }
     }
 
     // Highest point: contact -> first bounce time, the slow-motion factor and the contact height from the body. No marks needed.
@@ -144,7 +157,7 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       }
       landing = { t: bounce.t, image: { x: bounce.x, y: bounce.y }, court, inside };
     }
-    return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, crossing, maxHeightM, apex, bounceSource: bounce ? (tapped ? 'you' : 'tracker') : null, landing };
+    return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, clearanceApprox, crossing, maxHeightM, apex, bounceSource: bounce ? (tapped ? 'you' : 'tracker') : null, landing };
   });
 
   const speeds = shots.map((s) => s.speedKmh).filter((v): v is number => v !== null);

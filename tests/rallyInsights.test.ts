@@ -191,3 +191,21 @@ for (const slow of [1, 8]) {
     if (slow === 8) assert.equal(rallyInsights(a, null, 1).shots[0].maxHeightM, null);
   });
 }
+
+for (const slow of [1, 8]) {
+  test(`rally: an approximate net clearance from only the net's centre top and bottom, marked "≈" (slow ${slow})`, () => {
+    const { a, truthClear } = rally(slow);
+    const top = projectPoint(P, { x: 4.115, y: NET_Y, z: 0.914 })!, base = projectPoint(P, { x: 4.115, y: NET_Y, z: 0 })!;
+    const net = { topY: top.y, baseY: base.y };
+    const s = rallyInsights(a, null, slow, undefined, net).shots[0];
+    assert.ok(s.clearanceCm !== null && s.clearanceApprox, 'an approximate clearance is given');
+    assert.ok(Math.abs(s.clearanceCm! / 100 - truthClear) < 0.3, `${s.clearanceCm} cm vs ${(truthClear * 100).toFixed(0)} cm`);
+    assert.ok(s.crossing && s.crossing.t > 1 && s.crossing.t < 1 + 0.95 * slow);
+    // With the full camera fit the exact one is used instead, and it is not marked approximate.
+    const exact = rallyInsights(a, calibrateCamera(MARKS)!, slow, undefined, net).shots[0];
+    assert.equal(exact.clearanceApprox, false);
+    // Without a bounce (the tracker saw none and the user has not tapped) there is no flight time, so no approximate clearance.
+    const noBounce = { ...a, ball: { ...a.ball, events: [] } } as AnalyticsResult;
+    assert.equal(rallyInsights(noBounce, null, slow, undefined, net).shots[0].clearanceCm, null);
+  });
+}

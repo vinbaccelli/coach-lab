@@ -16,7 +16,8 @@ import { createPortal } from 'react-dom';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import { KIND_SHORT } from '@/lib/analytics/overlay';
 import {
-  bounceState, clearShot, manualBounceFor, markNoBounce, placeBounce, shotWindow, suggestedTime, type BounceState, type ManualBall,
+  bounceState, clearGap, clearShot, gapAnswered, manualBounceFor, markAbsent, markNoBounce, placeBounce, placePoint, shotWindow, suggestedTime, trackingGaps,
+  type BounceState, type ManualBall, type TrackGap,
 } from '@/lib/analytics/manualBall';
 
 export interface BallHelpDialogProps {
@@ -37,6 +38,8 @@ export default function BallHelpDialog({ videoSrc, result, slow, manual: initial
   const [draft, setDraft] = useState<ManualBall>(initial);
   const [idx, setIdx] = useState(0);
   const [t, setT] = useState(0);
+  // What a tap means: the ball where the tracker lost it, or the bounce.
+  const [mode, setMode] = useState<'ball' | 'bounce'>('ball');
   const [ready, setReady] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -48,11 +51,22 @@ export default function BallHelpDialog({ videoSrc, result, slow, manual: initial
     return result.ball.events.filter((e) => e.kind === 'bounce' && e.t > lo && e.t < hi).sort((a, b) => a.t - b.t)[0] ?? null;
   }, [result, windowOf]);
   const stateOf = useCallback((i: number, m: ManualBall) => bounceState(m, shots[i].t, windowOf(i), slow, !!trackerBounce(i)), [shots, windowOf, slow, trackerBounce]);
+  // Where the tracker lost the ball inside each shot's flight (contact to bounce, or to the end of the flight window).
+  const gapsOf = useCallback((i: number): TrackGap[] => {
+    const [lo, hi] = windowOf(i);
+    const tb = trackerBounce(i);
+    const mine = manualBounceFor(draft, [lo, hi]);
+    const end = Math.min(hi, (mine?.t ?? tb?.t ?? hi));
+    const covered = result.ball.segments.map((g) => [g.start, g.end] as [number, number]);
+    return trackingGaps(shots[i].t, Math.max(lo, shots[i].t), end, covered, slow);
+  }, [windowOf, trackerBounce, draft, result, shots, slow]);
+  const openGaps = useCallback((i: number) => gapsOf(i).filter((g) => !gapAnswered(draft, g)), [gapsOf, draft]);
   const counts = useMemo(() => {
     const c: Record<BounceState, number> = { tracker: 0, you: 0, none: 0, missing: 0 };
     shots.forEach((_, i) => { c[stateOf(i, draft)] += 1; });
     return c;
   }, [shots, draft, stateOf]);
+  const gapCount = useMemo(() => shots.reduce((n, _, i) => n + openGaps(i).length, 0), [shots, openGaps]);
 
   // Draw the frame at the video's current time, then the markers.
   const draw = useCallback(() => {
@@ -64,6 +78,10 @@ export default function BallHelpDialog({ videoSrc, result, slow, manual: initial
     g.drawImage(v, 0, 0, w, h);
     const u = Math.max(1, w / 700);
     const near = (bt: number) => Math.abs(bt - v.currentTime) <= frameDt * 1.5;
+    for (const p of draft.points) {
+      if (Math.abs(p.t - v.currentTime) > frameDt * 0.5) continue;
+      g.strokeStyle = '#ff9f0a'; g.lineWidth = 3 * u; g.beginPath(); g.arc(p.x, p.y, 10 * u, 0, Math.PI * 2); g.stroke();
+    }
     if (shots.length) {
       const tb = trackerBounce(idx);
       if (tb && near(tb.t)) {
@@ -113,7 +131,7 @@ export default function BallHelpDialog({ videoSrc, result, slow, manual: initial
     const c = canvasRef.current, v = videoRef.current; if (!c || !v || !shots.length) return;
     const r = c.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * result.w, y = ((e.clientY - r.top) / r.height) * result.h;
-    setDraft((m) => placeBounce(m, shots[idx].t, windowOf(idx), { t: v.currentTime, x, y }, slow));
+    setDraft((m) => (mode === 'bounce' ? placeBounce(m, shots[idx].t, windowOf(idx), { t: v.currentTime, x, y }, slow) : placePoint(m, { t: v.currentTime, x, y })));
   };
 
   if (!shots.length) {
@@ -129,6 +147,8 @@ export default function BallHelpDialog({ videoSrc, result, slow, manual: initial
 
   const s = shots[idx];
   const st = stateOf(idx, draft);
+  const gaps = gapsOf(idx);
+  const goGap = (g: TrackGap) => { setMode('ball'); seek((g.t0 + g.t1) / 2); };
   const step = (n: number) => seek((videoRef.current?.currentTime ?? t) + n * frameDt);
   const dialog = (
     <div role="dialog" aria-label="Check the ball" data-testid="ball-help" style={overlay}>
@@ -143,11 +163,30 @@ export default function BallHelpDialog({ videoSrc, result, slow, manual: initial
         <button style={{ ...btn, background: '#0a84ff', borderColor: '#0a84ff', fontWeight: 700 }} onClick={() => onSave(draft)} data-testid="ball-help-done">Done</button>
       </div>
       <div style={{ padding: '4px 12px', fontSize: 12, background: 'rgba(255,214,10,0.14)', color: '#ffe066' }}>
-        Step to the frame where the ball touches the ground and tap it. If the tracker already found it (green dashed ring), you can leave it. Nothing here is required.
+        Where the tracker lost the ball, step to a frame, choose "Ball" and tap it (or "Not in the frame"). For the bounce choose "Bounce". Nothing here is required.
       </div>
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6 }}>
         <canvas ref={canvasRef} data-testid="ball-help-frame" onPointerUp={tap} style={{ maxWidth: '100%', maxHeight: '100%', touchAction: 'none', cursor: 'crosshair', background: '#000' }} />
         {!ready && <span style={{ position: 'absolute', opacity: 0.8 }}>Loading the video…</span>}
+      </div>
+      <div style={{ padding: '4px 12px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }} data-testid="ball-help-gaps">
+        <span style={{ opacity: 0.8 }}>The tracker lost the ball:</span>
+        {gaps.length === 0 && <span style={{ opacity: 0.8 }}>nowhere in this shot</span>}
+        {gaps.map((g, k) => {
+          const done = gapAnswered(draft, g);
+          return (
+            <span key={k} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+              <button style={{ ...btn, borderColor: done ? '#30d158' : '#ff453a' }} onClick={() => goGap(g)} data-testid={`ball-help-gap-${k}`}>
+                {g.t0.toFixed(2)}–{g.t1.toFixed(2)} s {done ? '✓' : '?'}
+              </button>
+              {done && <button style={btn} onClick={() => setDraft((m) => clearGap(m, g))}>Undo</button>}
+            </span>
+          );
+        })}
+        <span style={{ flex: 1 }} />
+        <button style={{ ...btn, borderColor: mode === 'ball' ? '#ffd60a' : undefined }} onClick={() => setMode('ball')} data-testid="ball-help-mode-ball">Ball</button>
+        <button style={{ ...btn, borderColor: mode === 'bounce' ? '#ffd60a' : undefined }} onClick={() => setMode('bounce')} data-testid="ball-help-mode-bounce">Bounce</button>
+        <button style={btn} onClick={() => setDraft((m) => markAbsent(m, videoRef.current?.currentTime ?? t))} data-testid="ball-help-absent">Not in the frame</button>
       </div>
       <div style={{ padding: '4px 12px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
         <span style={{ opacity: 0.8 }}>Frame</span>
@@ -172,7 +211,7 @@ export default function BallHelpDialog({ videoSrc, result, slow, manual: initial
           );
         })}
         <button style={btn} disabled={idx === shots.length - 1} onClick={() => setIdx(idx + 1)}>Next shot</button>
-        <span style={{ opacity: 0.75, fontSize: 12, whiteSpace: 'nowrap' }}>{counts.missing ? `${counts.missing} need${counts.missing === 1 ? 's' : ''} you` : 'all set'}</span>
+        <span style={{ opacity: 0.75, fontSize: 12, whiteSpace: 'nowrap' }}>{counts.missing || gapCount ? `${counts.missing} bounce${counts.missing === 1 ? '' : 's'} · ${gapCount} lost-ball spot${gapCount === 1 ? '' : 's'} open` : 'all set'}</span>
       </div>
     </div>
   );

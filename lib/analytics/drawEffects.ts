@@ -137,7 +137,7 @@ export function drawNetClearance(ctx: CanvasRenderingContext2D, s: ShotInsight, 
   if (s.clearanceCm === null || !s.crossing || t < s.crossing.t || t > s.crossing.t + holdSec) return;
   const { x, y } = s.crossing.image;
   const into = s.clearanceCm < 0;
-  const text = into ? 'NET' : `↑ ${Math.round(s.clearanceCm)} cm`;
+  const text = into ? (s.clearanceApprox ? '≈ NET' : 'NET') : `${s.clearanceApprox ? '≈ ' : ''}↑ ${Math.round(s.clearanceCm)} cm`;
   ctx.save();
   ctx.font = `800 ${14 * px}px ${FONT}`;
   const tw = ctx.measureText(text).width, padX = 8 * px, h = 22 * px;

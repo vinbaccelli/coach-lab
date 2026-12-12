@@ -24,10 +24,11 @@ import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis'
 import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiEffectKey, type AiOverlayDraw, type EffectInfo } from '@/lib/analytics/overlay';
 import { nextStyle, RING_STYLE_LABELS, RING_STYLES, TAIL_STYLE_LABELS, TAIL_STYLES } from '@/lib/analytics/drawEffects';
 import { rallyInsights } from '@/lib/analytics/rally';
+import { netRefFromMarks } from '@/lib/analytics/netApprox';
 import type { CanvasHandle } from '@/components/Canvas';
 import CourtMarkDialog, { type MarkFrame } from '@/components/aiAnalytics/CourtMarkDialog';
 import BallHelpDialog from '@/components/aiAnalytics/BallHelpDialog';
-import { bounceState, shotWindow } from '@/lib/analytics/manualBall';
+import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, manualBounceFor } from '@/lib/analytics/manualBall';
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
@@ -48,7 +49,7 @@ const EFFECT_ICONS: Record<AiEffectKey, React.ReactNode> = {
 
 /** The short line the marking opens with, per effect that needs marks. */
 const MARK_INTRO: Record<'net' | 'court', string> = {
-  net: 'Net clearance: mark the TOP OF THE NET AT THE CENTRE first if you can see it (the strap holds it at 0.914 m), then where the net meets the floor there, the post tops, and at least 4 court corners or line ends.',
+  net: 'Net clearance: tap the TOP of the net at the centre, then where the net meets the floor right below it, then Save. That is enough for an approximate clearance. Anything more you can mark (post tops, court corners) makes it exact; none of it is required.',
   court: 'Ball placement map: mark at least 4 points on the court lines (corners and line ends you can see). More points, nearer the camera, make the map more accurate.',
 };
 
@@ -107,19 +108,27 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // The marking dialog: closed, or open (for an effect that needs it, turned on once the marks allow it).
   const [markFor, setMarkFor] = useState<{ focus?: 'net' | 'court'; then?: AiEffectKey } | null>(null);
   const slow = court.slowFactor;
-  const stats = useMemo(() => (result ? rallyInsights(result, cal, slow, st.manual) : null), [result, cal, slow, st.manual]);
+  const netOnly = useMemo(() => netRefFromMarks(court.marks), [court.marks]);
+  // The analysis plus the ball positions the user placed where the tracker lost it.
+  const shown = useMemo(() => (result ? withManualBall(result, st.manual, slow) : null), [result, st.manual, slow]);
+  const stats = useMemo(() => (shown ? rallyInsights(shown, cal, slow, st.manual, netOnly) : null), [shown, cal, slow, st.manual, netOnly]);
   const [ballHelp, setBallHelp] = useState(false);
   // How many confirmed shots have no bounce (neither the tracker nor the user gave one): the user can help there.
   const needHelp = useMemo(() => {
     if (!result) return 0;
     const sh = result.shots.filter((x) => x.n);
-    return sh.filter((x, i) => {
+    const covered = result.ball.segments.map((g) => [g.start, g.end] as [number, number]);
+    let n = 0;
+    sh.forEach((x, i) => {
       const w = shotWindow(x.t, sh[i + 1]?.t, slow);
-      const tracker = result.ball.events.some((e) => e.kind === 'bounce' && e.t > w[0] && e.t < w[1]);
-      return bounceState(st.manual, x.t, w, slow, tracker) === 'missing';
-    }).length;
+      const tb = result.ball.events.filter((e) => e.kind === 'bounce' && e.t > w[0] && e.t < w[1]).sort((a, b) => a.t - b.t)[0];
+      if (bounceState(st.manual, x.t, w, slow, !!tb) === 'missing') n += 1;
+      const end = Math.min(w[1], manualBounceFor(st.manual, w)?.t ?? tb?.t ?? w[1]);
+      n += trackingGaps(x.t, Math.max(w[0], x.t), end, covered, slow).filter((g) => !gapAnswered(st.manual, g)).length;
+    });
+    return n;
   }, [result, slow, st.manual]);
-  const draw = useMemo(() => (result ? makeAnalyticsOverlay(result, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [result, st.options, cal, slow, stats]);
+  const draw = useMemo(() => (shown ? makeAnalyticsOverlay(shown, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [shown, st.options, cal, slow, stats]);
   useEffect(() => { setOverlay(draw); }, [draw, setOverlay]);
   useEffect(() => () => setOverlay(null), [setOverlay]);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
@@ -194,7 +203,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       // drawing code as the Metrics export); the ball effects come from ours. The analysed player's pose is
       // preferred over any stored AI Track, so the skeleton is the player the analysis followed.
       setPlaying(false); onPause();
-      const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false }, cal, slow, rallyInsights(r, cal, slow, getAiAnalytics().manual));
+      const fx = (() => { const rm = withManualBall(r, getAiAnalytics().manual, slow); return makeAnalyticsOverlay(rm, { ...st.options, skeleton: false }, cal, slow, rallyInsights(rm, cal, slow, getAiAnalytics().manual, netOnly)); })();
       const frozen = drawExportOverlay(null, r.start, 1, 1, { skeleton: false, drawings: false });
       const col = incColumn && st.options.skeleton ? getLiveColumn() : null;
       const diagLines: string[] = [];
@@ -246,7 +255,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const share = async () => { if (shareFile) { try { await navigator.share({ files: [shareFile], title: 'AngleMotion video' }); } catch { /* dismissed */ } } };
 
   const setOpt = (k: AiEffectKey, v: boolean) => setAiAnalytics({ options: { ...getAiAnalytics().options, [k]: v } });
-  const hasNeeds = (e: EffectInfo) => (e.needs === 'net' ? !!cal?.P : e.needs === 'court' ? !!cal : true);
+  const hasNeeds = (e: EffectInfo) => (e.needs === 'net' ? !!cal?.P || !!netOnly : e.needs === 'court' ? !!cal : true);
   /** A toggle row: turning on an effect that needs marks it does not have opens the marking first, with a short message. */
   const toggleEffect = (e: EffectInfo) => {
     const on = st.options[e.key];
@@ -265,6 +274,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if (e.key === 'trail' && st.options.trail) return TAIL_STYLE_LABELS[st.options.tailStyle];
     if (e.key === 'playerRing' && st.options.playerRing) return RING_STYLE_LABELS[st.options.ringStyle];
     if (!hasNeeds(e)) return e.needs === 'net' ? 'tap to mark the net' : 'tap to mark the court';
+    if (e.key === 'netClearance' && st.options.netClearance && !cal?.P && netOnly) return '≈ approximate (net taps only)';
     if (e.key === 'netClearance' && st.options.netClearance && slow === 1) return 'slow motion? set it below';
     return e.hint ?? null;
   };
@@ -292,7 +302,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
       {result && (
         <AaRow sl={showLabels} testId="aa-ballhelp" icon={<MousePointerClick size={18} />} label="Check the ball" accent={needHelp > 0}
-          sub={needHelp > 0 ? `${needHelp} shot${needHelp === 1 ? '' : 's'} need${needHelp === 1 ? 's' : ''} your tap (bounce)` : st.manual.bounces.length || st.manual.none.length ? 'your taps are used' : 'the tracker is sure: optional'}
+          sub={needHelp > 0 ? `${needHelp} spot${needHelp === 1 ? '' : 's'} where the ball was lost: tap it` : st.manual.bounces.length || st.manual.none.length || st.manual.points.length ? 'your taps are used' : 'the tracker is sure: optional'}
           disabled={busy} onPress={() => setBallHelp(true)} />
       )}
 
@@ -386,7 +396,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
             const bits = [
               ins?.speedKmh != null ? `~${ins.speedKmh.toFixed(0)} km/h` : null,
               ins?.maxHeightM != null ? `peak ${ins.maxHeightM.toFixed(1)} m` : null,
-              ins?.clearanceCm != null ? (ins.clearanceCm < 0 ? 'into the net' : `${Math.round(ins.clearanceCm)} cm over the net`) : null,
+              ins?.clearanceCm != null ? (ins.clearanceCm < 0 ? `${ins.clearanceApprox ? '≈ ' : ''}into the net` : `${ins.clearanceApprox ? '≈ ' : ''}${Math.round(ins.clearanceCm)} cm over the net`) : null,
               ins?.landing?.inside === true ? 'in' : ins?.landing?.inside === false ? 'out' : null,
             ].filter(Boolean);
             return (
@@ -413,7 +423,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
             if (then) {
               const c = calibrateCamera(marks);
               const e = EFFECTS.find((x) => x.key === then);
-              if (e && (e.needs === 'net' ? !!c?.P : !!c)) setOpt(then, true);
+              if (e && (e.needs === 'net' ? !!c?.P || !!netRefFromMarks(marks) : !!c)) setOpt(then, true);
             }
             setMarkFor(null);
           }}
