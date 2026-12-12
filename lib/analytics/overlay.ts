@@ -7,12 +7,12 @@
  * It draws in VIDEO pixel coordinates through a mapping (offset + scale), so each caller only says where the
  * video sits. Read-only: it never writes a pose or any shared state.
  */
-import { evalPoly } from '@/lib/analytics/ball/track';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { Shot } from '@/lib/analytics/shots';
-import { estimateSpeed } from '@/lib/analytics/speed';
 import { ballTail, playerRing } from '@/lib/analytics/effects';
 import { courtLines, type CameraCalibration } from '@/lib/analytics/calibration/camera';
+import { rallyInsights, type RallyStats } from '@/lib/analytics/rally';
+import { drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
 
 /** Where the video frame sits in the target canvas: canvas = (d + video * s). */
 export interface AiOverlayMap {
@@ -41,27 +41,40 @@ export interface AiOverlayOptions {
   unconfirmed: boolean;
   /** Raw ball candidates (debug). */
   raw: boolean;
+  /** "↑ 42 cm" where the ball crosses the net (needs the court and net marked). */
+  netClearance: boolean;
+  /** Small court map with where each shot landed (needs the court marked). */
+  placementMap: boolean;
+  /** Broadcast-style stats card along the bottom (strokes, FH / BH, speeds, speed history). */
+  statsPanel: boolean;
+  tailStyle: TailStyle;
+  ringStyle: RingStyle;
 }
 
-export const DEFAULT_AI_OVERLAY: AiOverlayOptions = { skeleton: true, trail: true, shots: true, bounces: true, speeds: true, playerRing: true, courtLines: false, unconfirmed: false, raw: false };
+export type AiEffectKey = { [K in keyof AiOverlayOptions]: AiOverlayOptions[K] extends boolean ? K : never }[keyof AiOverlayOptions];
+
+export const DEFAULT_AI_OVERLAY: AiOverlayOptions = {
+  skeleton: true, trail: true, shots: true, bounces: true, speeds: true, playerRing: true, courtLines: false, unconfirmed: false, raw: false,
+  netClearance: false, placementMap: false, statsPanel: true, tailStyle: 'comet', ringStyle: 'halo',
+};
 
 /**
- * The effects list the panel shows, one checkbox each. `ready: false` = planned: shown disabled with the reason, so the list
- * grows one effect at a time. `needs` says what an effect needs that the clip may not have.
+ * The effects the toolbar shows, one on/off row each, in this order. `needs`: what the effect needs marked first
+ * ('court' = the floor lines, 'net' = the floor AND the net heights); turning it on without that opens the marking.
  */
-export interface EffectInfo { key: keyof AiOverlayOptions | null; label: string; ready: boolean; note?: string }
+export interface EffectInfo { key: AiEffectKey; label: string; needs?: 'court' | 'net'; hint?: string }
 export const EFFECTS: EffectInfo[] = [
-  { key: 'skeleton', label: 'Skeleton', ready: true },
-  { key: 'playerRing', label: 'Circle under the player', ready: true },
-  { key: 'trail', label: 'Ball tail', ready: true },
-  { key: 'shots', label: 'Contact circle + shot number', ready: true },
-  { key: 'bounces', label: 'Bounce circle', ready: true },
-  { key: 'speeds', label: 'Speed next to the shot', ready: true, note: 'rough estimate' },
-  { key: null, label: 'Net clearance (cm above the net)', ready: false, note: 'coming: needs the court marked' },
-  { key: null, label: 'Stats panel (strokes, forehand / backhand, speeds)', ready: false, note: 'coming' },
-  { key: null, label: 'Ball placement map', ready: false, note: 'coming: needs the court marked' },
-  { key: 'courtLines', label: 'Court and net lines (to check the marks)', ready: true, note: 'needs the court marked' },
-  { key: 'unconfirmed', label: 'Swings without the ball', ready: true },
+  { key: 'skeleton', label: 'Skeleton' },
+  { key: 'playerRing', label: 'Player circle' },
+  { key: 'trail', label: 'Ball tail' },
+  { key: 'shots', label: 'Contact + shot number' },
+  { key: 'bounces', label: 'Bounce circle' },
+  { key: 'speeds', label: 'Speed', hint: 'rough estimate' },
+  { key: 'netClearance', label: 'Net clearance', needs: 'net' },
+  { key: 'placementMap', label: 'Ball placement map', needs: 'court' },
+  { key: 'statsPanel', label: 'Stats panel' },
+  { key: 'courtLines', label: 'Court lines (check the marks)', needs: 'court' },
+  { key: 'unconfirmed', label: 'Swings without the ball' },
 ];
 
 const TRAIL_SEC = 1.2;
@@ -86,16 +99,10 @@ function poseNear(a: AnalyticsResult, t: number) {
   return Math.abs(best.t - t) <= 0.1 ? best : null;
 }
 
-/** Rough speed of the flight leaving each confirmed shot, as text ("~84 km/h"), or null. Side views only (gravity). */
-export function shotSpeedLabels(a: AnalyticsResult): Map<number, string> {
+/** Rough speed of each confirmed shot, as text ("~84 km/h"), from the shared shot insights (lib/analytics/rally.ts). */
+export function shotSpeedLabels(stats: RallyStats): Map<number, string> {
   const out = new Map<number, string>();
-  for (const s of a.shots) {
-    if (!s.n) continue;
-    const f = a.ball.segments.find((g) => g.start >= s.t - 0.05 && g.start <= s.t + 0.3);
-    if (!f) continue;
-    const sp = estimateSpeed(f, { fps: a.fps });
-    if (sp.kmh !== null && sp.tier !== 'unavailable') out.set(s.n, `~${sp.kmh.toFixed(0)} km/h`);
-  }
+  for (const s of stats.shots) if (s.speedKmh !== null) out.set(s.n, `~${s.speedKmh.toFixed(0)} km/h`);
   return out;
 }
 
@@ -112,9 +119,17 @@ export function makeCourtOverlay(court: CameraCalibration): AiOverlayDraw {
   };
 }
 
-export function makeAnalyticsOverlay(a: AnalyticsResult, o: AiOverlayOptions = DEFAULT_AI_OVERLAY, court: CameraCalibration | null = null): AiOverlayDraw {
+/**
+ * The effects for one analysis. `slow` = how many times slower than real life the clip plays (speeds and the 3D flight
+ * need real time). `stats` can be passed when the caller already computed them (the panel shows the same numbers).
+ */
+export function makeAnalyticsOverlay(
+  a: AnalyticsResult, o: AiOverlayOptions = DEFAULT_AI_OVERLAY, court: CameraCalibration | null = null, slow = 1, stats?: RallyStats,
+): AiOverlayDraw {
   const lines = o.courtLines && court ? courtLines(court) : [];
-  const speedText = o.speeds ? shotSpeedLabels(a) : new Map<number, string>();
+  const rally = stats ?? rallyInsights(a, court, slow);
+  const speedText = o.speeds ? shotSpeedLabels(rally) : new Map<number, string>();
+  const hold = MARK_SEC * Math.max(1, Math.min(4, slow / 2));
   return (ctx, t, map) => {
     if (t < a.start - 0.05 || t > a.end + MARK_SEC) return;
     // One screen pixel in video pixels, so lines and text keep their on-screen size at any zoom / output size.
@@ -126,6 +141,8 @@ export function makeAnalyticsOverlay(a: AnalyticsResult, o: AiOverlayOptions = D
     ctx.save();
     ctx.translate(map.dx, map.dy);
     ctx.scale(map.sx, map.sy);
+    // Never draw outside the picture (a player's feet below the frame edge would put the circle over the timeline).
+    ctx.beginPath(); ctx.rect(0, 0, a.w, a.h); ctx.clip();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -160,35 +177,10 @@ export function makeAnalyticsOverlay(a: AnalyticsResult, o: AiOverlayOptions = D
 
     if (o.playerRing) {
       const r = playerRing(poseNear(a, t)?.kps);
-      if (r) {
-        ctx.save();
-        ctx.shadowColor = 'rgba(190,100,255,0.9)'; ctx.shadowBlur = 12 * px;
-        ctx.strokeStyle = 'rgba(205,130,255,0.95)'; ctx.lineWidth = 3 * px;
-        ctx.fillStyle = 'rgba(190,100,255,0.14)';
-        ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.lineWidth = 2 * px;
-        ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx * 0.6, r.ry * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
-        ctx.restore();
-      }
+      if (r) drawRing(ctx, r, t, o.ringStyle, px);
     }
 
-    if (o.trail) {
-      const tail = ballTail(a.ball.segments, t, a.w);
-      if (tail.length) {
-        const first = tail[0].t, span = Math.max(1e-6, t - first);
-        ctx.lineWidth = 3 * px;
-        for (let i = 1; i < tail.length; i++) {
-          ctx.strokeStyle = `rgba(255,214,10,${Math.max(0.15, 1 - (t - tail[i].t) / span)})`;
-          ctx.beginPath(); ctx.moveTo(tail[i - 1].x, tail[i - 1].y); ctx.lineTo(tail[i].x, tail[i].y); ctx.stroke();
-        }
-        // The ball itself: a dot and a ring, so it is clear which object is being tracked.
-        const head = tail[tail.length - 1];
-        ctx.fillStyle = '#ffd60a';
-        ctx.beginPath(); ctx.arc(head.x, head.y, 5 * px, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = 'rgba(255,214,10,0.95)'; ctx.lineWidth = 2.5 * px;
-        ctx.beginPath(); ctx.arc(head.x, head.y, 13 * px, 0, Math.PI * 2); ctx.stroke();
-      }
-    }
+    if (o.trail) drawTail(ctx, ballTail(a.ball.segments, t, a.w), t, o.tailStyle, px);
 
     if (o.bounces) {
       ctx.strokeStyle = '#30d158'; ctx.lineWidth = 3 * px;
@@ -215,6 +207,10 @@ export function makeAnalyticsOverlay(a: AnalyticsResult, o: AiOverlayOptions = D
         ctx.fillStyle = '#ffffff'; ctx.fillText(label, x, y);
       }
     }
+
+    if (o.netClearance) for (const s of rally.shots) drawNetClearance(ctx, s, t, hold, px);
+    if (o.placementMap && court) drawPlacementMap(ctx, rally, t, a.w, a.h);
+    if (o.statsPanel && rally.shots.length) drawStatsCard(ctx, rally, t, a.w, a.h, o.placementMap && court ? placementMapWidth(a.w, a.h) : 0);
     ctx.restore();
   };
 }

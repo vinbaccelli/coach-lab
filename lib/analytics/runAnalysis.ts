@@ -20,7 +20,7 @@
 import { MAX_TRACK_POSES, splitAtGaps, TRACK_GAP_SPLIT_SEC } from '@/lib/aiTrackLock';
 import { NO_PLAYER, pickPlayer, type PlayerPick } from '@/lib/analytics/followPlayer';
 import { detectionLag, DUPLICATE_FRAME_DIFF, evenFrameTimes, MAX_DETECTION_LAG, meanFrameDiff } from '@/lib/analytics/ball/frameSampling';
-import { detectMovingBalls } from '@/lib/analytics/ball/motionDetect';
+import { BackgroundBallFinder, detectMovingBalls, mergeCandidates } from '@/lib/analytics/ball/motionDetect';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
 import { detectLockedPose, TRACK_QUALITY } from '@/lib/mediapipePose';
@@ -81,6 +81,9 @@ export async function runAnalysis(
     const scale = Math.min(1, DETECT_W / vw);
     const cw = Math.max(1, Math.round(vw * scale)), ch = Math.max(1, Math.round(vh * scale));
     const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    // The slow-ball finder (motionDetect.ts BackgroundBallFinder): adds finds where the frame difference has none, for a
+    // ball that drifts too slowly between nearby frames (slow motion, a ball high in the air at its peak).
+    const slowFinder = new BackgroundBallFinder(cw, ch);
     const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('No 2D canvas available.');
 
@@ -147,10 +150,12 @@ export async function runAnalysis(
           // Compare pictures about 0.05 s apart, whatever the frame rate (slow ball motion needs a longer gap).
           const fpsNow = dts.length > 5 ? 1 / Math.max(1e-3, median(dts.slice(-30))) : 30;
           const lag = detectionLag(fpsNow);
+          const slow = slowFinder.step(rgba);
           if (prev.length >= 2 * lag) {
             const r = detectMovingBalls(rgba, prev[prev.length - lag], prev[prev.length - 2 * lag], cw, ch);
             if (r.cameraMoved) cameraMoves++;
-            cands = r.candidates.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
+            const found = r.cameraMoved ? r.candidates : mergeCandidates(r.candidates, slow.candidates, 4);
+            cands = found.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
           }
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
           frames.push({ t: meta.mediaTime, candidates: cands });

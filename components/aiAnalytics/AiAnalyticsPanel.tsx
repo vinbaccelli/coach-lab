@@ -16,19 +16,39 @@
  *    also carry the coach's drawings and data column (Canvas drawExportOverlay), like the Metrics export.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  Activity, ArrowUpFromLine, BarChart3, Circle, CircleDot, Clapperboard, Crosshair, Download, Film, Gauge, LayoutGrid, Loader2,
+  Map as MapIcon, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
+} from 'lucide-react';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
-import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiOverlayDraw, type AiOverlayOptions } from '@/lib/analytics/overlay';
+import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiEffectKey, type AiOverlayDraw, type EffectInfo } from '@/lib/analytics/overlay';
+import { nextStyle, RING_STYLE_LABELS, RING_STYLES, TAIL_STYLE_LABELS, TAIL_STYLES } from '@/lib/analytics/drawEffects';
+import { rallyInsights } from '@/lib/analytics/rally';
 import type { CanvasHandle } from '@/components/Canvas';
 import CourtMarkDialog, { type MarkFrame } from '@/components/aiAnalytics/CourtMarkDialog';
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
-import { estimateSpeed } from '@/lib/analytics/speed';
 import { exportEditedVideo } from '@/lib/cropExport';
 import { exportQualityOptions } from '@/lib/exportEstimate';
 import { drawVideoWatermark } from '@/lib/videoWatermark';
 
 const SPEEDS = [1, 0.5, 0.25, 0.1] as const;
+/** Slow-motion factors the row cycles through (8 = iPhone 240 fps played at 30 fps). */
+const SLOW_FACTORS = [1, 2, 4, 8];
+const slowLabel = (k: number) => (k === 1 ? 'Off' : k === 2 ? '2× (60 fps)' : k === 4 ? '4× (120 fps)' : k === 8 ? '8× (240 fps)' : `${k}×`);
+
+const EFFECT_ICONS: Record<AiEffectKey, React.ReactNode> = {
+  skeleton: <PersonStanding size={18} />, playerRing: <CircleDot size={18} />, trail: <Activity size={18} />, shots: <Target size={18} />,
+  bounces: <Circle size={18} />, speeds: <Gauge size={18} />, netClearance: <ArrowUpFromLine size={18} />, placementMap: <MapIcon size={18} />,
+  statsPanel: <BarChart3 size={18} />, courtLines: <LayoutGrid size={18} />, unconfirmed: <Waves size={18} />, raw: <Circle size={18} />,
+};
+
+/** The short line the marking opens with, per effect that needs marks. */
+const MARK_INTRO: Record<'net' | 'court', string> = {
+  net: 'Net clearance: mark the TOP OF THE NET AT THE CENTRE first if you can see it (the strap holds it at 0.914 m), then where the net meets the floor there, the post tops, and at least 4 court corners or line ends.',
+  court: 'Ball placement map: mark at least 4 points on the court lines (corners and line ends you can see). More points, nearer the camera, make the map more accurate.',
+};
 
 export interface AiAnalyticsPanelProps {
   /** The uploaded video file's URL, or null (YouTube / embedded / nothing loaded). */
@@ -52,11 +72,13 @@ export interface AiAnalyticsPanelProps {
   drawExportOverlay: CanvasHandle['drawExportOverlay'];
   /** The coach's own data-column rows for the export. */
   getLiveColumn: () => { rows: readonly ColumnRow[]; title: string };
+  /** Toolbar expanded (icon + label rows) or the narrow icon rail. Default: labels. */
+  showLabels?: boolean;
 }
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, section: tlSection, drawExportOverlay, getLiveColumn }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   const result = st.src === videoSrc ? st.result : null;
@@ -80,8 +102,11 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // Effects on the canvas while this panel is open; nothing once it closes.
   const court = st.court;
   const cal = useMemo(() => calibrateCamera(court.marks), [court.marks]);
-  const [markOpen, setMarkOpen] = useState(false);
-  const draw = useMemo(() => (result ? makeAnalyticsOverlay(result, st.options, cal) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [result, st.options, cal]);
+  // The marking dialog: closed, or open (for an effect that needs it, turned on once the marks allow it).
+  const [markFor, setMarkFor] = useState<{ focus?: 'net' | 'court'; then?: AiEffectKey } | null>(null);
+  const slow = court.slowFactor;
+  const stats = useMemo(() => (result ? rallyInsights(result, cal, slow) : null), [result, cal, slow]);
+  const draw = useMemo(() => (result ? makeAnalyticsOverlay(result, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [result, st.options, cal, slow, stats]);
   useEffect(() => { setOverlay(draw); }, [draw, setOverlay]);
   useEffect(() => () => setOverlay(null), [setOverlay]);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
@@ -156,7 +181,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       // drawing code as the Metrics export); the ball effects come from ours. The analysed player's pose is
       // preferred over any stored AI Track, so the skeleton is the player the analysis followed.
       setPlaying(false); onPause();
-      const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false }, cal);
+      const fx = makeAnalyticsOverlay(r, { ...st.options, skeleton: false }, cal, slow);
       const frozen = drawExportOverlay(null, r.start, 1, 1, { skeleton: false, drawings: false });
       const col = incColumn && st.options.skeleton ? getLiveColumn() : null;
       const diagLines: string[] = [];
@@ -207,173 +232,167 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   }, [file]);
   const share = async () => { if (shareFile) { try { await navigator.share({ files: [shareFile], title: 'AngleMotion video' }); } catch { /* dismissed */ } } };
 
-  const setOpt = (k: keyof AiOverlayOptions, v: boolean) => setAiAnalytics({ options: { ...st.options, [k]: v } });
+  const setOpt = (k: AiEffectKey, v: boolean) => setAiAnalytics({ options: { ...getAiAnalytics().options, [k]: v } });
+  const hasNeeds = (e: EffectInfo) => (e.needs === 'net' ? !!cal?.P : e.needs === 'court' ? !!cal : true);
+  /** A toggle row: turning on an effect that needs marks it does not have opens the marking first, with a short message. */
+  const toggleEffect = (e: EffectInfo) => {
+    const on = st.options[e.key];
+    if (!on && !hasNeeds(e)) { setMarkFor({ focus: e.needs === 'net' ? 'net' : 'court', then: e.key }); return; }
+    setOpt(e.key, !on);
+  };
   const shots = result?.shots.filter((s) => s.n) ?? [];
   const swings = result?.shots.filter((s) => !s.n) ?? [];
-  const flightAfter = (t: number) => result?.ball.segments.find((s) => s.start >= t - 0.05 && s.start <= t + 0.3) ?? null;
+  const insightFor = (n: number) => stats?.shots.find((x) => x.n === n) ?? null;
 
   if (!videoSrc) {
     return <p style={note}>{blockedReason ?? 'Upload a video file to use AI Analytics.'}</p>;
   }
 
+  const effectSub = (e: EffectInfo): string | null => {
+    if (e.key === 'trail' && st.options.trail) return TAIL_STYLE_LABELS[st.options.tailStyle];
+    if (e.key === 'playerRing' && st.options.playerRing) return RING_STYLE_LABELS[st.options.ringStyle];
+    if (!hasNeeds(e)) return e.needs === 'net' ? 'tap to mark the net' : 'tap to mark the court';
+    if (e.key === 'netClearance' && st.options.netClearance && slow === 1) return 'slow motion? set it below';
+    return e.hint ?? null;
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '0 4px 10px', fontSize: 13, color: 'var(--cl-text-primary)' }}>
-      <p style={note}>Finds the ball, the player&apos;s skeleton and every shot (forehand / backhand, contact), then generates a video with the effects. Experimental: best filmed from behind.</p>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '0 4px 10px', fontSize: 13, color: 'var(--cl-text-primary)' }}>
+      {showLabels && <p style={note}>Finds the ball, the player and every shot, then makes a video with the effects you switch on. Best filmed from behind, camera still.</p>}
 
-      <div>
-        <div style={label}>Section</div>
-        <div style={note}>
-          {section.start !== null && section.end !== null
-            ? `${section.start.toFixed(2)} s – ${section.end.toFixed(2)} s (the green handles on the timeline)`
-            : 'Whole video. Drag the green handles on the timeline to analyze only one section.'}
-        </div>
-      </div>
-
-      <div>
-        <div style={label}>Court and net</div>
-        <div style={note}>
-          {cal
-            ? `Marked: ${cal.floorMarks} floor marks, error ${cal.rmsPx.toFixed(1)} px${cal.P ? `; net height from ${cal.raisedMarks} net marks` : '; net height not marked'}.${cal.worst.px > 4 ? ` Check: ${MARK_LABELS[cal.worst.name]} (${cal.worst.px.toFixed(0)} px off).` : ''}`
-            : 'Not marked. Marking the court (and the net) is needed for the ball placement map, net clearance and speed from behind. Pause the video on a frame that shows the lines first.'}
-        </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-          <button style={btn} disabled={busy} onClick={() => setMarkOpen(true)}>{cal ? 'Edit marks' : 'Mark court and net'}</button>
-          {court.marks.length > 0 && <button style={btn} disabled={busy} onClick={() => setAiAnalytics({ court: { ...court, marks: [] } })}>Clear marks</button>}
-        </div>
-        {cal && (
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
-            <input type="checkbox" checked={st.options.courtLines} onChange={(e) => setOpt('courtLines', e.target.checked)} /> Show the court and net lines on the video (to check the marks)
-          </label>
-        )}
-        <label style={{ ...note, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
-          Filmed in slow motion? How many times slower than real life:
-          <input type="number" min={1} max={40} step={0.5} value={court.slowFactor} disabled={busy}
-            onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setAiAnalytics({ court: { ...court, slowFactor: Math.min(40, Math.max(1, v)) } }); }}
-            style={{ width: 64, padding: '4px 6px', borderRadius: 6, border: '1px solid var(--cl-border)' }} />
-          <span>(1 = normal speed; iPhone 240 fps played at 30 fps = 8)</span>
-        </label>
-      </div>
-
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button style={btn} disabled={busy} onClick={() => void onAnalyze()}>{result && sameSection(result) ? 'Analyze again' : 'Analyze'}</button>
-        {busy && <button style={btn} onClick={cancel}>Cancel</button>}
-      </div>
+      {/* ── Analyze ─────────────────────────────────────────────── */}
+      <AaRow sl={showLabels} testId="aa-analyze" icon={busy && phase === 'analyzing' ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
+        label={result && sameSection(result) ? 'Analyze again' : 'Analyze'} accent={!result}
+        sub={busy ? `${progress.label} ${Math.round(progress.frac * 100)}%` : section.start !== null && section.end !== null ? `${section.start.toFixed(1)}–${section.end.toFixed(1)} s (green handles)` : 'whole video (or set the green handles)'}
+        disabled={busy} onPress={() => void onAnalyze()} />
+      {busy && <AaRow sl={showLabels} testId="aa-cancel" icon={<X size={18} />} label="Cancel" onPress={cancel} />}
       {busy && (
-        <div>
-          <div style={note}>{progress.label} {Math.round(progress.frac * 100)}%</div>
-          <div style={{ height: 4, background: 'var(--cl-border-subtle)', borderRadius: 2 }}>
-            <div style={{ height: 4, width: `${Math.round(progress.frac * 100)}%`, background: 'var(--cl-accent)', borderRadius: 2 }} />
-          </div>
+        <div style={{ height: 4, background: 'var(--cl-border-subtle)', borderRadius: 2 }}>
+          <div style={{ height: 4, width: `${Math.round(progress.frac * 100)}%`, background: 'var(--cl-accent)', borderRadius: 2 }} />
         </div>
       )}
-      {error && <p role="alert" style={{ ...note, color: '#c62828' }}>{error}</p>}
+      {error && <p role="alert" style={{ ...note, color: '#c62828' }}>{showLabels ? error : '!'}</p>}
+      {result?.stoppedEarly && showLabels && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
+      {result && showLabels && (
+        <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces</div>
+      )}
 
+      {/* ── Effects: one switch each, like Motion Layer ─────────────────────── */}
+      <AaTitle sl={showLabels}>Effects</AaTitle>
+      {EFFECTS.map((e) => (
+        <div key={e.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <AaRow sl={showLabels} testId={`aa-fx-${e.key}`} switchRole icon={EFFECT_ICONS[e.key]} label={e.label} sub={effectSub(e)} active={st.options[e.key]} onPress={() => toggleEffect(e)} />
+          {e.key === 'trail' && st.options.trail && (
+            <AaRow sl={showLabels} testId="aa-tail-style" icon={<Palette size={16} />} label="Tail style" sub={TAIL_STYLE_LABELS[st.options.tailStyle]}
+              onPress={() => setAiAnalytics({ options: { ...st.options, tailStyle: nextStyle(TAIL_STYLES, st.options.tailStyle) } })} />
+          )}
+          {e.key === 'playerRing' && st.options.playerRing && (
+            <AaRow sl={showLabels} testId="aa-ring-style" icon={<Palette size={16} />} label="Circle style" sub={RING_STYLE_LABELS[st.options.ringStyle]}
+              onPress={() => setAiAnalytics({ options: { ...st.options, ringStyle: nextStyle(RING_STYLES, st.options.ringStyle) } })} />
+          )}
+        </div>
+      ))}
+
+      {/* ── Court, net and camera ───────────────────────────────── */}
+      <AaTitle sl={showLabels}>Court and camera</AaTitle>
+      <AaRow sl={showLabels} testId="aa-mark" icon={<Crosshair size={18} />} label={cal ? 'Court marked' : 'Mark court and net'} active={!!cal}
+        sub={cal ? `${cal.floorMarks} floor${cal.P ? ` + ${cal.raisedMarks} net` : ', net not marked'} · ${cal.rmsPx.toFixed(1)} px${cal.worst.px > 4 ? ` · check ${MARK_LABELS[cal.worst.name]}` : ''}` : 'for net clearance, placement map, speed from behind'}
+        disabled={busy} onPress={() => setMarkFor({})} />
+      {court.marks.length > 0 && showLabels && (
+        <AaRow sl={showLabels} testId="aa-clear-marks" icon={<Trash2 size={18} />} label="Clear marks" destructive disabled={busy} onPress={() => setAiAnalytics({ court: { ...court, marks: [] } })} />
+      )}
+      <AaRow sl={showLabels} testId="aa-slow" icon={<Timer size={18} />} label="Slow motion" active={slow > 1}
+        sub={slowLabel(slow)} disabled={busy}
+        onPress={() => { const i = SLOW_FACTORS.indexOf(slow); setAiAnalytics({ court: { ...court, slowFactor: SLOW_FACTORS[(i + 1) % SLOW_FACTORS.length] } }); }} />
+
+      {/* ── Review ──────────────────────────────────────────────── */}
       {result && (
         <>
-          {result.stoppedEarly && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
-          <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces</div>
-          <div>
-            <div style={label}>Effects</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {EFFECTS.map((e) => (
-                <label key={e.label} style={{ display: 'flex', gap: 6, alignItems: 'center', opacity: e.ready ? 1 : 0.55 }}>
-                  <input type="checkbox" disabled={!e.ready || !e.key || (e.key === 'courtLines' && !cal)} checked={e.ready && e.key ? st.options[e.key] : false} onChange={(ev) => e.key && setOpt(e.key, ev.target.checked)} />
-                  <span>{e.label}{e.note ? <span style={{ ...note, marginLeft: 4 }}>({e.note})</span> : null}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-          <div>
-            <div style={label}>Review</div>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              <button style={{ ...btn, minWidth: 74 }} disabled={busy} onClick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
-              {SPEEDS.map((s2) => (
-                <button key={s2} onClick={() => setRate(s2)} style={{ ...btn, padding: '4px 10px', ...(rate === s2 ? { background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', borderColor: 'var(--cl-accent)' } : null) }}>{s2}×</button>
-              ))}
-            </div>
-            <div style={{ ...note, marginTop: 4 }}>Plays the section on the video with the effects above, and loops. The effects switch on and off live.</div>
-          </div>
-          <div>
-            <div style={label}>Shots</div>
-            {shots.length === 0 && <div style={note}>No shot confirmed by the ball in this section.</div>}
-            {shots.map((s) => {
-              const f = flightAfter(s.t);
-              const sp = f ? estimateSpeed(f, { fps: result.fps }) : null;
-              return (
-                <button key={s.n} style={{ ...rowBtn }} onClick={() => onSeek(Math.max(0, s.t - 0.6))}>
-                  <b>#{s.n} {KIND_SHORT[s.kind]}</b> {s.kind} · {s.t.toFixed(2)} s
-                  {sp && sp.kmh !== null && <span style={{ color: 'var(--cl-text-secondary)' }}> · ~{sp.kmh.toFixed(0)} km/h ({sp.tier})</span>}
-                </button>
-              );
-            })}
-            {swings.length > 0 && <div style={{ ...note, marginTop: 4 }}>{swings.length} swing{swings.length === 1 ? '' : 's'} without the ball seen (turn on “Swings without the ball” to show them).</div>}
-            <div style={{ ...note, marginTop: 4 }}>Speeds are rough estimates (side views only) and not yet checked against a radar. Court taps for speed from behind are in the lab for now.</div>
-          </div>
+          <AaTitle sl={showLabels}>Review</AaTitle>
+          <AaRow sl={showLabels} testId="aa-play" icon={playing ? <Pause size={18} /> : <Play size={18} />} label={playing ? 'Pause' : 'Play the section'} active={playing} disabled={busy} onPress={togglePlay} />
+          <AaRow sl={showLabels} testId="aa-rate" icon={<Gauge size={18} />} label="Review speed" sub={`${rate}×`} onPress={() => setRate(SPEEDS[(SPEEDS.indexOf(rate) + 1) % SPEEDS.length])} />
         </>
       )}
 
-      <div style={{ borderTop: '1px solid var(--cl-border-subtle)', paddingTop: 10 }}>
-        <div style={label}>Generate video</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginBottom: 6 }}>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input type="checkbox" checked={incDrawings} onChange={(e) => setIncDrawings(e.target.checked)} /> Include my drawings
-          </label>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input type="checkbox" checked={incColumn} onChange={(e) => setIncColumn(e.target.checked)} /> Include the data column (needs the skeleton)
-          </label>
-        </div>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={note}>Video speed</span>
-          {SPEEDS.map((s) => (
-            <button key={s} disabled={busy} onClick={() => setSpeed(s)} style={{ ...btn, padding: '4px 10px', ...(speed === s ? { background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', borderColor: 'var(--cl-accent)' } : null) }}>{s}×</button>
-          ))}
-        </div>
-        <button style={{ ...btn, marginTop: 8, width: '100%', fontWeight: 700, background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', borderColor: 'var(--cl-accent)' }} disabled={busy} onClick={() => void onGenerate()}>
-          Generate
-        </button>
-        <div style={{ ...note, marginTop: 4 }}>{result && sameSection(result) ? 'Uses this analysis and the effects switched on above.' : 'Analyzes the section first, then generates.'} The video is silent for now.</div>
-        {file && (
-          <div style={{ marginTop: 8 }}>
+      {/* ── Generate ────────────────────────────────────────────── */}
+      <AaTitle sl={showLabels}>Generate video</AaTitle>
+      <AaRow sl={showLabels} testId="aa-generate" icon={busy && phase === 'rendering' ? <Loader2 size={18} className="animate-spin" /> : <Clapperboard size={18} />} label="Generate" accent
+        sub={busy && phase === 'rendering' ? `${Math.round(progress.frac * 100)}%` : result && sameSection(result) ? 'with the effects switched on' : 'analyzes first, then generates'}
+        disabled={busy} onPress={() => void onGenerate()} />
+      <AaRow sl={showLabels} testId="aa-inc-drawings" switchRole icon={<PenLine size={18} />} label="Include my drawings" active={incDrawings} onPress={() => setIncDrawings(!incDrawings)} />
+      <AaRow sl={showLabels} testId="aa-inc-column" switchRole icon={<Table size={18} />} label="Include the data column" sub="needs the skeleton" active={incColumn} onPress={() => setIncColumn(!incColumn)} />
+      <AaRow sl={showLabels} testId="aa-video-speed" icon={<Film size={18} />} label="Video speed" sub={`${speed}×`} disabled={busy} onPress={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])} />
+      {showLabels && <div style={note}>The video is silent for now.</div>}
+      {file && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {showLabels && (
             <video ref={resultVideoRef} src={file.url} controls playsInline loop style={{ width: '100%', borderRadius: 8, background: '#000' }}
               onLoadedMetadata={(e) => { const d = e.currentTarget.duration; setFileSec(Number.isFinite(d) ? d : null); }} />
-            {report && (() => {
-              const selected = report.end - report.start;
-              const used = report.used ?? report.asked;
-              const expected = selected / used;
-              const short = fileSec !== null && Math.abs(fileSec - expected) > Math.max(0.5, 0.04 * expected);
-              return (
-                <div style={{ ...note, marginTop: 6, color: short ? '#c62828' : undefined }}>
-                  Selected {report.start.toFixed(2)}–{report.end.toFixed(2)} s ({selected.toFixed(1)} s) at {used}× → should be {expected.toFixed(1)} s.
-                  {fileSec !== null ? ` Generated: ${fileSec.toFixed(1)} s.` : ' Generated length not readable by this browser.'}
-                  {report.used !== null && report.used !== report.asked ? ` This device could not play at ${report.asked}×; it used ${report.used}×.` : ''}
-                  {short && (
-                    <details style={{ marginTop: 4 }}>
-                      <summary style={{ cursor: 'pointer' }}>The video is not the length selected. Details to send to Vin</summary>
-                      <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11, margin: '4px 0' }}>{[`selected ${report.start.toFixed(3)}-${report.end.toFixed(3)} s, asked ${report.asked}x, used ${used}x, generated ${fileSec?.toFixed(2)} s`, ...report.lines].join('\n')}</pre>
-                      <button style={btn} onClick={() => { try { void navigator.clipboard.writeText(document.querySelector('details[open] pre')?.textContent ?? ''); } catch { /* copy by hand */ } }}>Copy</button>
-                    </details>
-                  )}
-                </div>
-              );
-            })()}
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
-              <span style={note}>Preview speed</span>
-              {SPEEDS.map((s2) => (
-                <button key={s2} onClick={() => setRate(s2)} style={{ ...btn, padding: '4px 10px', ...(rate === s2 ? { background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', borderColor: 'var(--cl-accent)' } : null) }}>{s2}×</button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-              <button style={btn} onClick={download}>Download</button>
-              {shareFile && <button style={btn} onClick={() => void share()}>Share / Save</button>}
-              <a href={file.url} target="_blank" rel="noreferrer" style={{ ...btn, textDecoration: 'none' }}>Open</a>
-            </div>
-          </div>
-        )}
-      </div>
-      {markOpen && (
-        <CourtMarkDialog getFrame={getFrame} marks={court.marks}
-          onSave={(marks) => { setAiAnalytics({ court: { ...court, marks } }); setMarkOpen(false); }}
-          onClose={() => setMarkOpen(false)} />
+          )}
+          {showLabels && report && (() => {
+            const selected = report.end - report.start;
+            const used = report.used ?? report.asked;
+            const expected = selected / used;
+            const short = fileSec !== null && Math.abs(fileSec - expected) > Math.max(0.5, 0.04 * expected);
+            return (
+              <div style={{ ...note, color: short ? '#c62828' : undefined }}>
+                Selected {report.start.toFixed(2)}–{report.end.toFixed(2)} s ({selected.toFixed(1)} s) at {used}× → should be {expected.toFixed(1)} s.
+                {fileSec !== null ? ` Generated: ${fileSec.toFixed(1)} s.` : ' Generated length not readable by this browser.'}
+                {report.used !== null && report.used !== report.asked ? ` This device could not play at ${report.asked}×; it used ${report.used}×.` : ''}
+                {short && (
+                  <details style={{ marginTop: 4 }}>
+                    <summary style={{ cursor: 'pointer' }}>The video is not the length selected. Details to send to Vin</summary>
+                    <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11, margin: '4px 0' }}>{[`selected ${report.start.toFixed(3)}-${report.end.toFixed(3)} s, asked ${report.asked}x, used ${used}x, generated ${fileSec?.toFixed(2)} s`, ...report.lines].join('\n')}</pre>
+                    <button style={btn} onClick={() => { try { void navigator.clipboard.writeText(document.querySelector('details[open] pre')?.textContent ?? ''); } catch { /* copy by hand */ } }}>Copy</button>
+                  </details>
+                )}
+              </div>
+            );
+          })()}
+          {showLabels && (
+            <AaRow sl={showLabels} testId="aa-preview-rate" icon={<Gauge size={18} />} label="Preview speed" sub={`${rate}×`} onPress={() => setRate(SPEEDS[(SPEEDS.indexOf(rate) + 1) % SPEEDS.length])} />
+          )}
+          <AaRow sl={showLabels} testId="aa-download" icon={<Download size={18} />} label="Download" onPress={download} />
+          {shareFile && <AaRow sl={showLabels} testId="aa-share" icon={<Share2 size={18} />} label="Share / Save" onPress={() => void share()} />}
+        </div>
+      )}
+
+      {/* ── Shots ───────────────────────────────────────────────── */}
+      {result && showLabels && (
+        <>
+          <AaTitle sl={showLabels}>Shots</AaTitle>
+          {shots.length === 0 && <div style={note}>No shot confirmed by the ball in this section.</div>}
+          {shots.map((s) => {
+            const ins = insightFor(s.n);
+            const bits = [
+              ins?.speedKmh != null ? `~${ins.speedKmh.toFixed(0)} km/h` : null,
+              ins?.clearanceCm != null ? (ins.clearanceCm < 0 ? 'into the net' : `${Math.round(ins.clearanceCm)} cm over the net`) : null,
+              ins?.landing?.inside === true ? 'in' : ins?.landing?.inside === false ? 'out' : null,
+            ].filter(Boolean);
+            return (
+              <button key={s.n} style={rowBtn} onClick={() => onSeek(Math.max(0, s.t - 0.6))}>
+                <b>#{s.n} {KIND_SHORT[s.kind]}</b> {s.t.toFixed(2)} s{bits.length ? <span style={{ color: 'var(--cl-text-secondary)' }}> · {bits.join(' · ')}</span> : null}
+              </button>
+            );
+          })}
+          {swings.length > 0 && <div style={note}>{swings.length} swing{swings.length === 1 ? '' : 's'} without the ball seen (switch on “Swings without the ball” to show them).</div>}
+          <div style={note}>Speeds and net clearance are estimates, not yet checked against a radar.{cal?.P ? '' : ' Mark the court and net for speed and clearance from behind.'}{slow === 1 ? ' If the clip is slow motion, set Slow motion above or the speeds will be wrong.' : ''}</div>
+        </>
+      )}
+
+      {markFor && (
+        <CourtMarkDialog getFrame={getFrame} marks={court.marks} focus={markFor.focus} intro={markFor.focus ? MARK_INTRO[markFor.focus] : undefined}
+          onSave={(marks) => {
+            setAiAnalytics({ court: { ...court, marks } });
+            const then = markFor.then;
+            if (then) {
+              const c = calibrateCamera(marks);
+              const e = EFFECTS.find((x) => x.key === then);
+              if (e && (e.needs === 'net' ? !!c?.P : !!c)) setOpt(then, true);
+            }
+            setMarkFor(null);
+          }}
+          onClose={() => setMarkFor(null)} />
       )}
     </div>
   );
@@ -383,3 +402,44 @@ const note: React.CSSProperties = { margin: 0, fontSize: 12, lineHeight: 1.45, c
 const label: React.CSSProperties = { fontSize: 12, fontWeight: 700, margin: '0 0 6px', color: 'var(--cl-text-primary)' };
 const btn: React.CSSProperties = { padding: '6px 10px', borderRadius: 8, border: '1px solid var(--cl-border)', background: 'var(--cl-bg-panel)', color: 'var(--cl-text-primary)', cursor: 'pointer', fontSize: 13, minHeight: 32 };
 const rowBtn: React.CSSProperties = { display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px', margin: '2px 0', borderRadius: 8, border: '1px solid var(--cl-border-subtle)', background: 'var(--cl-bg-panel)', color: 'var(--cl-text-primary)', cursor: 'pointer', fontSize: 12 };
+
+interface AaRowProps {
+  sl: boolean; icon: React.ReactNode; label: string; sub?: string | null; active?: boolean; accent?: boolean; destructive?: boolean;
+  disabled?: boolean; onPress: () => void; testId?: string; switchRole?: boolean;
+}
+
+/**
+ * One row style for the whole tool, the same as the Motion Layer rows: icon + label when the toolbar shows labels, a 36 px
+ * icon button in the narrow rail. Filled = on. Defined at module level so a re-render (progress updates) never remounts it.
+ */
+function AaRow({ sl, icon, label: text, sub, active = false, accent = false, destructive = false, disabled, onPress, testId, switchRole = false }: AaRowProps) {
+  const fill = active || accent;
+  const base: React.CSSProperties = {
+    border: fill ? '1px solid var(--cl-accent)' : '1px solid var(--cl-border)',
+    background: fill ? 'var(--cl-accent)' : 'var(--cl-bg-panel)',
+    color: destructive ? 'var(--cl-destructive)' : fill ? 'var(--cl-text-on-fill, #fff)' : 'var(--cl-text-primary)',
+    cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1,
+  };
+  const style: React.CSSProperties = sl
+    ? { ...base, display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 10, fontSize: 13, fontWeight: accent ? 700 : 500, textAlign: 'left' }
+    : { ...base, display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: 8, margin: '0 auto', padding: 0 };
+  return (
+    <button type="button" data-testid={testId} disabled={disabled} onClick={onPress}
+      {...(switchRole ? { role: 'switch', 'aria-checked': active } : null)}
+      aria-label={sub ? `${text}: ${sub}` : text} title={sub ? `${text} — ${sub}` : text} style={style}>
+      <span style={{ display: 'flex', width: 20, justifyContent: 'center', flexShrink: 0 }}>{icon}</span>
+      {sl && (
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <span>{text}</span>
+          {sub ? <span style={{ fontSize: 11, opacity: 0.75, fontWeight: 400 }}>{sub}</span> : null}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function AaTitle({ sl, children }: { sl: boolean; children: React.ReactNode }) {
+  return sl
+    ? <div style={{ fontSize: 12, fontWeight: 700, margin: '8px 0 2px', color: 'var(--cl-text-primary)' }}>{children}</div>
+    : <div style={{ height: 1, background: 'var(--cl-border-subtle)', margin: '6px 4px' }} />;
+}

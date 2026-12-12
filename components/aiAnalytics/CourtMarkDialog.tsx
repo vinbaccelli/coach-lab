@@ -19,13 +19,27 @@ export interface CourtMarkDialogProps {
   marks: Mark[];
   onSave: (marks: Mark[]) => void;
   onClose: () => void;
+  /**
+   * What the marks are for. 'net' (net clearance) asks for the net first, starting with the top of the net at the centre;
+   * 'court' (placement map) asks for the floor lines first. Default: the back-view order.
+   */
+  focus?: 'net' | 'court';
+  /** A short line shown at the top, saying what to mark and why. */
+  intro?: string;
 }
+
+/** Net clearance: the net first, from its centre (the strap holds it at a known 0.914 m), then the posts, then the floor. */
+export const NET_FIRST_ORDER: MarkName[] = [
+  'net_centre_top', 'net_centre_base', 'net_left_top', 'net_right_top', 'net_left_base', 'net_right_base',
+  ...MARK_ORDER.filter((n) => !n.startsWith('net_')),
+];
 
 const LOUPE = 132;
 const ZOOM = 4;
 const DOT = 7;
 
-export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onClose }: CourtMarkDialogProps) {
+export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onClose, focus, intro }: CourtMarkDialogProps) {
+  const order = focus === 'net' ? NET_FIRST_ORDER : MARK_ORDER;
   const [frame] = useState<MarkFrame | null>(() => getFrame());
   const [marks, setMarks] = useState<Mark[]>(initial);
   const [skipped, setSkipped] = useState<MarkName[]>([]);
@@ -38,7 +52,7 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
 
   const placed = useMemo(() => new Set(marks.map((m) => m.name)), [marks]);
   // The mark the next tap places: the one picked in the list (even an already placed one: it is placed again), else the next in order.
-  const next: MarkName | null = picked ?? MARK_ORDER.find((n) => !placed.has(n) && !skipped.includes(n)) ?? null;
+  const next: MarkName | null = picked ?? order.find((n) => !placed.has(n) && !skipped.includes(n)) ?? null;
   const last = marks.length ? marks[marks.length - 1] : null;
   const cal = useMemo(() => calibrateCamera(marks), [marks]);
 
@@ -69,10 +83,10 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
       g.beginPath(); g.arc(m.image.x * s, m.image.y * s, DOT * u, 0, Math.PI * 2); g.fill(); g.stroke();
       g.fillStyle = '#fff'; g.font = `700 ${12 * u}px sans-serif`;
       g.strokeStyle = 'rgba(0,0,0,0.7)'; g.lineWidth = 3 * u;
-      const n = String(MARK_ORDER.indexOf(m.name) + 1);
+      const n = String(order.indexOf(m.name) + 1);
       g.strokeText(n, m.image.x * s + 10 * u, m.image.y * s - 8 * u); g.fillText(n, m.image.x * s + 10 * u, m.image.y * s - 8 * u);
     });
-  }, [marks, cal, frame]);
+  }, [marks, cal, frame, order]);
 
   // The magnifier.
   useEffect(() => {
@@ -150,9 +164,13 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
         <button style={btn} onClick={onClose}>Cancel</button>
         <button style={{ ...btn, background: '#0a84ff', borderColor: '#0a84ff', fontWeight: 700 }} onClick={() => onSave(marks)} disabled={!cal}>Save</button>
       </div>
-      <div style={{ padding: '6px 12px', fontSize: 12, opacity: 0.85 }}>
+      {intro && <div role="note" style={{ padding: '4px 12px', fontSize: 12, lineHeight: 1.35, background: 'rgba(255,214,10,0.14)', color: '#ffe066', borderBottom: '1px solid rgba(255,214,10,0.3)' }}>{intro}</div>}
+      <div style={{ padding: '4px 12px', fontSize: 12, opacity: 0.85 }}>
         {quality}{redo ? <span style={{ color: '#ffd60a' }}> · {redo}</span> : null}
-        {' '}Blue = floor, orange = top of the net. Mark every point you can see: the nearest ones matter most. To move an earlier mark, press it in the list below. The camera must not move or zoom during the clip.
+        <details style={{ display: 'inline', marginLeft: 6 }}>
+          <summary style={{ cursor: 'pointer', display: 'inline' }}>Help</summary>
+          Blue = floor, orange = top of the net. Mark every point you can see: the nearest ones matter most. To move an earlier mark, press it in the list below. The camera must not move or zoom during the clip.
+        </details>
       </div>
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 }}>
         {frame ? (
@@ -164,12 +182,12 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
           </div>
         ) : <p>The video frame is not ready. Close this, press pause on the video, and try again.</p>}
       </div>
-      <div style={{ maxHeight: '22vh', overflowY: 'auto', padding: '6px 12px 10px', borderTop: '1px solid rgba(255,255,255,0.15)', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {MARK_ORDER.map((n, i) => {
+      <div style={{ flex: '0 0 auto', overflowX: 'auto', padding: '6px 12px 10px', borderTop: '1px solid rgba(255,255,255,0.15)', display: 'flex', flexWrap: 'nowrap', gap: 6 }}>
+        {order.map((n, i) => {
           const done = placed.has(n), skip = skipped.includes(n);
           return (
             <button key={n} onClick={() => { setSkipped((s) => s.filter((x) => x !== n)); setPicked(n); }}
-              style={{ ...btn, fontSize: 12, padding: '4px 8px', opacity: done ? 0.55 : 1, borderColor: n === next ? '#ffd60a' : 'rgba(255,255,255,0.35)' }}>
+              style={{ ...btn, fontSize: 12, padding: '4px 8px', whiteSpace: 'nowrap', flex: '0 0 auto', opacity: done ? 0.55 : 1, borderColor: n === next ? '#ffd60a' : 'rgba(255,255,255,0.35)' }}>
               {i + 1}. {MARK_LABELS[n]} {done ? '✓' : skip ? '(not visible)' : ''}
             </button>
           );
