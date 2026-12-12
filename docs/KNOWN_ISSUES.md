@@ -2543,3 +2543,14 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Root cause (profile, from the code; the real database was not reachable).** `getRouteSession()` made a Google token call with no timeout on every API route; the profile loaded player then sessions one after the other. Now: the refreshed token is cached ~50 min and capped at 3 s; the two requests run together and the profile shows when the player arrives; the two server reads run in parallel. Not timed against the real backend.
 
 **Severity.** Medium.
+
+## 091 — Player timeline: a fundamentals-check save said "Blueprint updated" and showed only a count, not the checks or comments
+**Symptom.** After marking fundamentals checks and writing comments, the timeline showed only "Blueprint updated: Forehand: 3 checks marked or changed". Reported 2026-12-12.
+
+**Root cause (from the code).** The fundamentals checks live inside the Blueprint (`lib/players/blueprint.ts`), and each mark already stored its answer, note and date. `summarizeBlueprintChange` (`lib/players/changes.ts`) counted the changed checks and hardcoded the title "Blueprint updated" for every change.
+
+**Fix.** One line per changed check: stroke · check name: answer (was …) — “comment”; a check-only save is titled "Fundamentals check updated", a choice-only save stays "Blueprint updated", both = "Blueprint and fundamentals check updated". The coach can now add checks of their own per stroke (stored in the Blueprint as `custom`, up to 20 per stroke), answered like the book's checks and shown on the timeline the same way. Tests: `tests/playerTimelineChecks.test.ts`.
+
+**Note.** Each tap on the sheet saves at once (there is no Save button), so each answer or comment edit is its own timeline entry.
+
+**Class of mistake.** A summary that reduced information to a count when the data to show it was already there. **Severity.** Medium. Fault: earlier design (mine).

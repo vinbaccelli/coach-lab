@@ -6,20 +6,24 @@
  */
 
 import { useState } from 'react';
-import { STROKE_KEYS, STROKE_LABELS, sheetChecks, stepsFor, setCheck, faults, progress, type PlayerBlueprint, type StrokeKey, type SheetCheck } from '@/lib/players/blueprint';
+import { STROKE_KEYS, STROKE_LABELS, MAX_CUSTOM_PER_STROKE, MAX_CUSTOM_TEXT, addCustomCheck, removeCustomCheck, sheetChecks, stepsFor, setCheck, faults, progress, type PlayerBlueprint, type StrokeKey, type SheetCheck } from '@/lib/players/blueprint';
 import { panel, h2, muted, input } from './ui';
 
 const today = () => new Date().toLocaleDateString('en-CA');
 
 export default function BlueprintChecks({ blueprint, onChange, canEdit }: { blueprint: PlayerBlueprint; onChange: (next: PlayerBlueprint) => void; canEdit: boolean }) {
   const [stroke, setStroke] = useState<StrokeKey>('forehand');
+  const [draft, setDraft] = useState('');
   const checks = sheetChecks(stroke, blueprint);
   const marks = blueprint.checks[stroke] ?? {};
   const steps = stepsFor(stroke);
   const groups: { key: string; title: string; items: SheetCheck[] }[] = [
-    { key: 'whole', title: 'Whole stroke', items: checks.filter((c) => c.stepId === null) },
+    { key: 'whole', title: 'Whole stroke', items: checks.filter((c) => c.stepId === null && c.kind !== 'custom') },
     ...steps.map((s, i) => ({ key: s.id, title: `${i + 1}. ${s.label}`, items: checks.filter((c) => c.stepId === s.id) })),
+    { key: 'custom', title: 'Your own checks', items: checks.filter((c) => c.kind === 'custom') },
   ].filter((g) => g.items.length > 0);
+  const customCount = checks.filter((c) => c.kind === 'custom').length;
+  const addDraft = () => { const next = addCustomCheck(blueprint, stroke, draft); if (next !== blueprint) { onChange(next); setDraft(''); } };
   const p = progress(stroke, blueprint);
   const bad = faults(stroke, blueprint);
   const hasChoices = checks.some((c) => c.kind === 'execution');
@@ -59,6 +63,10 @@ export default function BlueprintChecks({ blueprint, onChange, canEdit }: { blue
               <div key={c.id} data-check={c.id} style={{ border: '1px solid var(--cl-border)', borderRadius: 12, padding: '9px 11px', marginBottom: 7 }}>
                 <div style={{ fontSize: 14, lineHeight: 1.45 }}>
                   {c.kind === 'execution' ? <strong style={{ color: 'var(--cl-accent)' }}>Chosen variant · </strong> : null}{c.text}
+                  {c.kind === 'custom' && canEdit ? (
+                    <button type="button" aria-label={`Remove your check: ${c.text}`} title="Remove this check" onClick={() => onChange(removeCustomCheck(blueprint, stroke, c.id))}
+                      style={{ marginLeft: 8, padding: '0 8px', borderRadius: 999, border: '1px solid var(--cl-border)', background: 'transparent', color: 'var(--cl-text-secondary)', cursor: 'pointer', fontSize: 12 }}>Remove</button>
+                  ) : null}
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 7 }} role="group" aria-label="Answer">
                   {c.answers.map((a) => {
@@ -85,6 +93,22 @@ export default function BlueprintChecks({ blueprint, onChange, canEdit }: { blue
           })}
         </div>
       ))}
+
+      {canEdit ? (
+        <div style={{ marginTop: 6 }}>
+          <div style={{ fontSize: 13, fontWeight: 800, margin: '0 0 6px' }}>Add your own check</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input value={draft} maxLength={MAX_CUSTOM_TEXT} placeholder={`A check for ${STROKE_LABELS[stroke].toLowerCase()}, in your words`} aria-label="Your own check"
+              onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addDraft(); } }}
+              style={{ ...input, flex: '1 1 220px' }} disabled={customCount >= MAX_CUSTOM_PER_STROKE} />
+            <button type="button" onClick={addDraft} disabled={!draft.trim() || customCount >= MAX_CUSTOM_PER_STROKE}
+              style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid var(--cl-accent)', background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)', fontWeight: 600, cursor: 'pointer', opacity: !draft.trim() ? 0.5 : 1 }}>
+              Add check
+            </button>
+          </div>
+          <p style={{ ...muted, margin: '6px 0 0' }}>It appears under “Your own checks” for this stroke, and your answers and notes go on the timeline as you mark them.</p>
+        </div>
+      ) : null}
     </section>
   );
 }
