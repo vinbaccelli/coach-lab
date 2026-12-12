@@ -24,11 +24,12 @@ test('choosing a variant is stamped with what it is, and what it was', () => {
   assert.ok(second && second.body.includes(optB.label) && second.body.includes(`was ${optA.label}`), second?.body);
 });
 
-test('marking a fundamentals check is counted per stroke', () => {
+test('marking a fundamentals check is named on the timeline with its answer', () => {
   const c = checkpointsFor('forehand')[0];
   const marked = setCheck(EMPTY_BLUEPRINT, 'forehand', c.id, c.answers[0].label, '', '2026-11-21');
   const s = summarizeBlueprintChange(EMPTY_BLUEPRINT, marked);
-  assert.ok(s && /Forehand: 1 check marked or changed/.test(s.body), s?.body);
+  // The timeline now names the check and its answer instead of counting (tests/playerTimelineChecks.test.ts covers the details).
+  assert.ok(s && s.title === 'Fundamentals check updated' && s.body.startsWith('Forehand · ') && s.body.includes(c.answers[0].label), s?.body);
 });
 
 test('a change-log row becomes a timeline item in its section; a row without a title or section is dropped', () => {
