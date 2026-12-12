@@ -10,7 +10,7 @@ import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 const w1 = shotWindow(1, 5, 1);
 
 test('shot window: from just after contact to the next shot, never longer than a flight', () => {
-  assert.deepEqual(w1.map((x) => Math.round(x * 100) / 100), [1.08, 4.98]);
+  assert.deepEqual(w1.map((x) => Math.round(x * 100) / 100), [1.08, 3.6]);
   assert.ok(shotWindow(1, undefined, 1)[1] <= 1 + 2.6 + 1e-9);
   assert.ok(Math.abs(shotWindow(1, 99, 8)[1] - (1 + 2.6 * 8)) < 1e-9, 'a slow-motion flight is longer in video seconds');
 });
@@ -42,7 +42,7 @@ test('who decided a shot\'s bounce: you, "no bounce", the tracker, or nobody yet
 
 test('a stored copy is cleaned', () => {
   const m = sanitizeManual({ bounces: [{ t: 1, x: 2, y: 3, extra: 'x' }, { t: 'a', x: 1, y: 1 }, null], none: [{ shotT: 4 }, { shotT: NaN }] });
-  assert.deepEqual(m, { bounces: [{ t: 1, x: 2, y: 3 }], none: [{ shotT: 4, none: true }] });
+  assert.deepEqual(m, { bounces: [{ t: 1, x: 2, y: 3 }], none: [{ shotT: 4, none: true }], points: [], absent: [] });
   assert.deepEqual(sanitizeManual(undefined), EMPTY_MANUAL);
 });
 
@@ -64,11 +64,11 @@ test('rally: with no bounce found there is no max height; the user\'s tap unlock
 });
 
 test('rally: the user wins over a WRONG tracker bounce, and "no bounce" removes it; slow motion is respected', () => {
-  const wrong = [{ kind: 'bounce' as const, t: 3.5, x: 1, y: 1, angleDeg: 30 }];
+  const wrong = [{ kind: 'bounce' as const, t: 3.0, x: 1, y: 1, angleDeg: 30 }];
   const a = result(wrong);
   const byTracker = rallyInsights(a, null, 1).shots[0];
   assert.equal(byTracker.bounceSource, 'tracker');
-  assert.ok(Math.abs(byTracker.maxHeightM! - peak(2.5)) < 1e-6);
+  assert.ok(Math.abs(byTracker.maxHeightM! - peak(2.0)) < 1e-6);
   const mine = placeBounce(EMPTY_MANUAL, 1, shotWindow(1, 5, 1), { t: 1.9, x: 5, y: 6 }, 1);
   assert.ok(Math.abs(rallyInsights(a, null, 1, mine).shots[0].maxHeightM! - peak(0.9)) < 1e-6);
   const none = markNoBounce(EMPTY_MANUAL, 1, shotWindow(1, 5, 1), 1);
