@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Activity, ArrowUpFromLine, BarChart3, Circle, CircleDot, Clapperboard, Crosshair, Download, Film, Gauge, LayoutGrid, Loader2,
-  Map as MapIcon, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
+  Map as MapIcon, Mountain, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
 } from 'lucide-react';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
 import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiEffectKey, type AiOverlayDraw, type EffectInfo } from '@/lib/analytics/overlay';
@@ -40,7 +40,7 @@ const slowLabel = (k: number) => (k === 1 ? 'Off' : k === 2 ? '2× (60 fps)' : k
 
 const EFFECT_ICONS: Record<AiEffectKey, React.ReactNode> = {
   skeleton: <PersonStanding size={18} />, playerRing: <CircleDot size={18} />, trail: <Activity size={18} />, shots: <Target size={18} />,
-  bounces: <Circle size={18} />, speeds: <Gauge size={18} />, netClearance: <ArrowUpFromLine size={18} />, placementMap: <MapIcon size={18} />,
+  bounces: <Circle size={18} />, speeds: <Gauge size={18} />, maxHeight: <Mountain size={18} />, netClearance: <ArrowUpFromLine size={18} />, placementMap: <MapIcon size={18} />,
   statsPanel: <BarChart3 size={18} />, courtLines: <LayoutGrid size={18} />, unconfirmed: <Waves size={18} />, raw: <Circle size={18} />,
 };
 
@@ -366,6 +366,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
             const ins = insightFor(s.n);
             const bits = [
               ins?.speedKmh != null ? `~${ins.speedKmh.toFixed(0)} km/h` : null,
+              ins?.maxHeightM != null ? `peak ${ins.maxHeightM.toFixed(1)} m` : null,
               ins?.clearanceCm != null ? (ins.clearanceCm < 0 ? 'into the net' : `${Math.round(ins.clearanceCm)} cm over the net`) : null,
               ins?.landing?.inside === true ? 'in' : ins?.landing?.inside === false ? 'out' : null,
             ].filter(Boolean);

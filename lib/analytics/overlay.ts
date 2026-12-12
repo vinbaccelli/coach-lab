@@ -12,7 +12,7 @@ import type { Shot } from '@/lib/analytics/shots';
 import { ballTail, playerRing } from '@/lib/analytics/effects';
 import { courtLines, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 import { rallyInsights, type RallyStats } from '@/lib/analytics/rally';
-import { drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
+import { drawMaxHeight, drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
 
 /** Where the video frame sits in the target canvas: canvas = (d + video * s). */
 export interface AiOverlayMap {
@@ -41,6 +41,8 @@ export interface AiOverlayOptions {
   unconfirmed: boolean;
   /** Raw ball candidates (debug). */
   raw: boolean;
+  /** "↑ 2.3 m" at the top of each shot's arc, from the flight time alone (no marks needed). */
+  maxHeight: boolean;
   /** "↑ 42 cm" where the ball crosses the net (needs the court and net marked). */
   netClearance: boolean;
   /** Small court map with where each shot landed (needs the court marked). */
@@ -55,7 +57,7 @@ export type AiEffectKey = { [K in keyof AiOverlayOptions]: AiOverlayOptions[K] e
 
 export const DEFAULT_AI_OVERLAY: AiOverlayOptions = {
   skeleton: true, trail: true, shots: true, bounces: true, speeds: true, playerRing: true, courtLines: false, unconfirmed: false, raw: false,
-  netClearance: false, placementMap: false, statsPanel: true, tailStyle: 'comet', ringStyle: 'halo',
+  maxHeight: true, netClearance: false, placementMap: false, statsPanel: true, tailStyle: 'comet', ringStyle: 'halo',
 };
 
 /**
@@ -70,6 +72,7 @@ export const EFFECTS: EffectInfo[] = [
   { key: 'shots', label: 'Contact + shot number' },
   { key: 'bounces', label: 'Bounce circle' },
   { key: 'speeds', label: 'Speed', hint: 'rough estimate' },
+  { key: 'maxHeight', label: 'Max height', hint: 'no marks needed' },
   { key: 'netClearance', label: 'Net clearance', needs: 'net' },
   { key: 'placementMap', label: 'Ball placement map', needs: 'court' },
   { key: 'statsPanel', label: 'Stats panel' },
@@ -208,6 +211,7 @@ export function makeAnalyticsOverlay(
       }
     }
 
+    if (o.maxHeight) for (const s of rally.shots) drawMaxHeight(ctx, s, t, hold, px);
     if (o.netClearance) for (const s of rally.shots) drawNetClearance(ctx, s, t, hold, px);
     if (o.placementMap && court) drawPlacementMap(ctx, rally, t, a.w, a.h);
     if (o.statsPanel && rally.shots.length) drawStatsCard(ctx, rally, t, a.w, a.h, o.placementMap && court ? placementMapWidth(a.w, a.h) : 0);

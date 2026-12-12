@@ -154,6 +154,28 @@ export function drawNetClearance(ctx: CanvasRenderingContext2D, s: ShotInsight, 
   ctx.restore();
 }
 
+// ── B3b: highest point ───────────────────────────────────────────────────────
+
+/** "↑ 2.3 m" at the top of the ball's arc, shown for `holdSec` after the ball got there. */
+export function drawMaxHeight(ctx: CanvasRenderingContext2D, s: ShotInsight, t: number, holdSec: number, px: number): void {
+  if (s.maxHeightM === null || !s.apex || t < s.apex.t || t > s.apex.t + holdSec) return;
+  const { x, y } = s.apex.image;
+  const text = `↑ ${s.maxHeightM.toFixed(1)} m`;
+  ctx.save();
+  ctx.font = `800 ${14 * px}px ${FONT}`;
+  const tw = ctx.measureText(text).width, padX = 8 * px, h = 22 * px;
+  const bx = x - tw / 2 - padX, by = y - 30 * px - h;
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.5 * px; ctx.setLineDash([3 * px, 3 * px]);
+  ctx.beginPath(); ctx.moveTo(x, by + h); ctx.lineTo(x, y - 6 * px); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(175,82,222,0.95)';
+  roundRect(ctx, bx, by, tw + 2 * padX, h, h / 2); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, bx + padX, by + h / 2 + 0.5 * px);
+  ctx.beginPath(); ctx.arc(x, y, 4 * px, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.restore();
+}
+
 // ── B4: ball placement map ───────────────────────────────────────────────────
 
 /**
@@ -224,6 +246,8 @@ export function drawStatsCard(ctx: CanvasRenderingContext2D, stats: RallyStats, 
   const top = sp.length ? Math.max(...sp) : null, avg = sp.length ? sp.reduce((a, b) => a + b, 0) / sp.length : null;
   const cards: Array<[string, string, string?]> = [['STROKES', String(so.length)], ['FH · BH', `${fh} · ${bh}`]];
   if (top !== null) cards.push(['TOP', `${Math.round(top)}`, 'km/h'], ['AVG', `${Math.round(avg!)}`, 'km/h']);
+  const hs = so.map((s) => s.maxHeightM).filter((v): v is number => v !== null);
+  if (hs.length) cards.push(['HIGHEST', Math.max(...hs).toFixed(1), 'm']);
   if (cl.length) cards.push(['OVER NET', `${Math.round(cl.reduce((a, b) => a + b, 0) / cl.length)}`, 'cm']);
   const colW = 12.5 * u, pad = 2 * u;
   const histW = Math.min(30 * u, Math.max(14 * u, stats.shots.length * 4 * u));

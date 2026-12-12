@@ -16,6 +16,7 @@ import { applyH, COURT_LENGTH, SINGLES_WIDTH, type Pt } from '@/lib/analytics/ca
 import { asFloorCalibration, projectPoint, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 import { arcAt, arcSpeedKmh, fitFlight, netCrossing, NET_Y, type PixelObs } from '@/lib/analytics/flight3d';
 import { estimateSpeed, hitToBounceSpeed } from '@/lib/analytics/speed';
+import { contactHeightM, maxHeightFromFlightTime } from '@/lib/analytics/maxHeight';
 
 export type SpeedSource = '3d' | 'side' | 'bounce';
 
@@ -29,6 +30,9 @@ export interface ShotInsight {
   clearanceCm: number | null;
   /** Where the ball crossed the net: video time and picture position (for the label). */
   crossing: { t: number; image: Pt } | null;
+  /** Highest point of the shot above the floor (m), from the time to the first bounce; works with no marks. `apex` = when and where in the picture. */
+  maxHeightM: number | null;
+  apex: { t: number; image: Pt } | null;
   /** First bounce after the shot. `court` needs the floor marked; `inside` = in the singles court on the far side. */
   landing: { t: number; image: Pt; court: Pt | null; inside: boolean | null } | null;
 }
@@ -41,6 +45,8 @@ export interface RallyStats {
   topKmh: number | null;
   avgKmh: number | null;
   avgClearanceCm: number | null;
+  /** The highest of the shots' peaks (m). */
+  topHeightM: number | null;
   landed: number;
   landedIn: number;
 }
@@ -106,6 +112,18 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       if (hb.kmh !== null) { speedKmh = hb.kmh; speedSource = 'bounce'; }
     }
 
+    // Highest point: contact -> first bounce time, the slow-motion factor and the contact height from the body. No marks needed.
+    let maxHeightM: number | null = null, apex: ShotInsight['apex'] = null;
+    if (bounce) {
+      const mh = maxHeightFromFlightTime((bounce.t - s.t) / k, contactHeightM(s.contactHeight));
+      if (mh) {
+        maxHeightM = mh.apexM;
+        const tApex = s.t + mh.apexAfterS * k;
+        const near = obs.reduce<PixelObs | null>((b, o) => (b === null || Math.abs(o.t - tApex) < Math.abs(b.t - tApex) ? o : b), null);
+        if (near && Math.abs(near.t - tApex) <= 0.35 * k) apex = { t: tApex, image: { x: near.x, y: near.y } };
+      }
+    }
+
     let landing: ShotInsight['landing'] = null;
     if (bounce) {
       const court = floor ? applyH(floor.toCourt, { x: bounce.x, y: bounce.y }) : null;
@@ -120,7 +138,7 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       }
       landing = { t: bounce.t, image: { x: bounce.x, y: bounce.y }, court, inside };
     }
-    return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, crossing, landing };
+    return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, crossing, maxHeightM, apex, landing };
   });
 
   const speeds = shots.map((s) => s.speedKmh).filter((v): v is number => v !== null);
@@ -134,6 +152,7 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     topKmh: speeds.length ? Math.max(...speeds) : null,
     avgKmh: speeds.length ? speeds.reduce((p, q) => p + q, 0) / speeds.length : null,
     avgClearanceCm: clear.length ? clear.reduce((p, q) => p + q, 0) / clear.length : null,
+    topHeightM: shots.some((x) => x.maxHeightM !== null) ? Math.max(...shots.map((x) => x.maxHeightM ?? 0)) : null,
     landed: landedCourt.length,
     landedIn: landedCourt.filter((s) => s.landing!.inside).length,
   };

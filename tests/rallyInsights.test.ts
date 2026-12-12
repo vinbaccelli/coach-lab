@@ -178,3 +178,16 @@ test('rally: a side-view read below 30 km/h is dropped (a back view read as a si
   assert.equal(real.speedSource, 'side');
   assert.ok(real.speedKmh! > 80 && real.speedKmh! < 100, `${real.speedKmh}`);
 });
+
+for (const slow of [1, 8]) {
+  test(`rally: the highest point of a shot needs no marks and respects the slow-motion factor (slow ${slow})`, () => {
+    const { a } = rally(slow);
+    const truth = 1 + (((-1 + 4.905 * 0.95 * 0.95) / 0.95) ** 2) / (2 * 9.81); // contact 1 m, 0.95 s to the floor
+    const none = rallyInsights(a, null, slow).shots[0]; // no court, no net
+    assert.ok(none.maxHeightM !== null && Math.abs(none.maxHeightM - truth) < 0.05, `${none.maxHeightM} vs ${truth.toFixed(2)}`);
+    assert.ok(none.apex && none.apex.t > 1 && none.apex.t < 1 + 0.95 * slow, 'the apex time is inside the flight, in video seconds');
+    assert.ok(rallyInsights(a, null, slow).topHeightM !== null);
+    // The same clip read as normal speed would call it a 8x longer flight: not a possible flight, so no number (not a wrong one).
+    if (slow === 8) assert.equal(rallyInsights(a, null, 1).shots[0].maxHeightM, null);
+  });
+}
