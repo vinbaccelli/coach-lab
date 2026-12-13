@@ -111,3 +111,28 @@ test('open problems: lost-ball stretches and a missing bounce per shot; with no 
   const answered = openProblems(noShot, markAbsent(EMPTY_MANUAL, p[0].t), 1);
   assert.equal(answered.length, p.length - 1, 'saying "not in the frame" answers that stretch');
 });
+
+import { pathAt } from '@/lib/analytics/manualBall';
+
+test('two clicks are connected: one point per frame between them; the tracker points that agree with the path stay, the ones off it go', () => {
+  const a = base(); // fps 30, 1280 x 720, tracker points at t = 1, 1.2, ..., 2 on y = 50, x = 100 t
+  let m = placePoint(EMPTY_MANUAL, { t: 1.0, x: 100, y: 50 });
+  m = placePoint(m, { t: 2.0, x: 200, y: 50 });
+  const out = withManualBall(a, m, 1);
+  const mine = out.ball.segments.find((g) => g.track >= 100000)!;
+  assert.equal(mine.points[0].t, 1.0); assert.equal(mine.points[mine.points.length - 1].t, 2.0);
+  assert.ok(mine.points.length >= 30, 'about one point per frame over 1 s');
+  assert.equal(mine.points.filter((p) => !p.interpolated).length, 2, 'only the two clicks are measurements');
+  const mid = mine.points.find((p) => Math.abs(p.t - 1.5) < 0.02)!;
+  assert.ok(Math.abs(mid.x - 150) < 1 && Math.abs(mid.y - 50) < 1, 'a straight line between two clicks on a straight path');
+  // The tracker's points at 1.2-1.8 lie on the same path (x = 100 t, y = 50): they agree and are kept.
+  const trackerLeft = out.ball.segments.filter((g) => g.track < 100000).flatMap((g) => g.points.map((p) => p.t));
+  for (const t of [1.2, 1.4, 1.6, 1.8]) assert.ok(trackerLeft.includes(t), `tracker point at ${t} agrees with the clicks`);
+  // A path that is far from the tracker's points: they are replaced.
+  let far = placePoint(EMPTY_MANUAL, { t: 1.0, x: 100, y: 600 });
+  far = placePoint(far, { t: 2.0, x: 200, y: 600 });
+  const out2 = withManualBall(a, far, 1);
+  assert.equal(out2.ball.segments.filter((g) => g.track < 100000).flatMap((g) => g.points).filter((p) => p.t > 1.05 && p.t < 1.95).length, 0, 'wrong tracker points between the clicks are removed');
+  const p = pathAt([{ t: 0, x: 0, y: 0 }, { t: 1, x: 10, y: 20 }, { t: 2, x: 20, y: 0 }], 1);
+  assert.deepEqual([p.x, p.y], [10, 20], 'the path passes through the clicks');
+});

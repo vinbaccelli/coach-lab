@@ -364,7 +364,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       {/* ── Generate ────────────────────────────────────────────── */}
       <AaTitle sl={showLabels}>Generate video</AaTitle>
       <AaRow sl={showLabels} testId="aa-generate" icon={busy && phase === 'rendering' ? <Loader2 size={18} className="animate-spin" /> : <Clapperboard size={18} />} label="Generate" accent
-        sub={busy && phase === 'rendering' ? `${Math.round(progress.frac * 100)}%` : result && sameSection(result) ? 'with the effects switched on' : 'analyzes first, then generates'}
+        sub={busy && phase === 'rendering' ? `${Math.round(progress.frac * 100)}%` : `${section.start !== null && section.end !== null ? `${section.start.toFixed(1)}–${section.end.toFixed(1)} s` : 'whole video'} · ${result && sameSection(result) ? 'with the effects switched on' : 'analyzes first, then generates'}`}
         disabled={busy} onPress={() => void onGenerate()} />
       <AaRow sl={showLabels} testId="aa-inc-drawings" switchRole icon={<PenLine size={18} />} label="Include my drawings" active={incDrawings} onPress={() => setIncDrawings(!incDrawings)} />
       <AaRow sl={showLabels} testId="aa-inc-column" switchRole icon={<Table size={18} />} label="Include the data column" sub="needs the skeleton" active={incColumn} onPress={() => setIncColumn(!incColumn)} />

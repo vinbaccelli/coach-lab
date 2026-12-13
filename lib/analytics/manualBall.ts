@@ -110,7 +110,7 @@ export function clearGap(m: ManualBall, g: TrackGap): ManualBall {
 /** How far (video seconds per slow factor) around a point the user placed or an "not in the frame" the tracker is overruled. */
 const OVERRULE_FRAMES_S = 0.04;
 /** Placed points closer than this (real seconds) are one piece of the user's track. */
-const JOIN_REAL_S = 0.5;
+const JOIN_REAL_S = 1.0;
 
 /** A contact the user marked for this shot (within one shot's reach of the tracker's time), or null. */
 export function manualContactFor(m: ManualBall, shotT: number, slow: number): ManualContact | null {
@@ -152,6 +152,27 @@ export function manualShotAt(m: ManualBall, t: number, slow: number): ManualShot
   return (m.shots ?? []).find((q) => Math.abs(q.t - t) <= lim) ?? null;
 }
 
+type XY = { t: number; x: number; y: number };
+/**
+ * The ball's position at time `t` along the user's points (a smooth Catmull-Rom curve through them, time-parameterised, so the
+ * path bends the way a flight does). Outside the points it returns the nearest end.
+ */
+export function pathAt(pts: readonly XY[], t: number): { x: number; y: number } {
+  const n = pts.length;
+  if (n === 1 || t <= pts[0].t) return { x: pts[0].x, y: pts[0].y };
+  if (t >= pts[n - 1].t) return { x: pts[n - 1].x, y: pts[n - 1].y };
+  let i = 0;
+  while (i < n - 2 && pts[i + 1].t < t) i++;
+  const p1 = pts[i], p2 = pts[i + 1];
+  const p0 = pts[Math.max(0, i - 1)], p3 = pts[Math.min(n - 1, i + 2)];
+  const dt = p2.t - p1.t;
+  const u = dt > 0 ? (t - p1.t) / dt : 0;
+  const vel = (a: XY, b: XY, k: 'x' | 'y') => (b.t > a.t ? (b[k] - a[k]) / (b.t - a.t) : 0);
+  const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, h11 = u ** 3 - u ** 2;
+  const at = (k: 'x' | 'y') => h00 * p1[k] + h10 * dt * vel(p0, p2, k) + h01 * p2[k] + h11 * dt * vel(p1, p3, k);
+  return { x: at('x'), y: at('y') };
+}
+
 /** The user's track: the placed points in time order, in pieces (a new piece when two points are far apart in time). */
 export function manualPieces(m: ManualBall, slow: number): ManualPoint[][] {
   const joinS = JOIN_REAL_S * Math.max(1, slow);
@@ -179,28 +200,55 @@ export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number):
   const k = Math.max(1, slow);
   const pieces = manualPieces(m, slow);
   const pad = OVERRULE_FRAMES_S * k;
-  const spans: Array<[number, number]> = [
-    ...pieces.map((pc) => [pc[0].t - pad, pc[pc.length - 1].t + pad] as [number, number]),
-    ...m.absent.map((x) => [x.t - pad, x.t + pad] as [number, number]),
-  ];
-  const overruled = (t: number) => spans.some(([lo, hi]) => t >= lo && t <= hi);
+  const frame = 1 / Math.max(1, a.fps);
+  // How far a tracker point may be from the user's connecting path and still be kept (it agrees with the user).
+  const agree = 0.04 * Math.hypot(a.w, a.h);
+  const absentSpans: Array<[number, number]> = m.absent.map((x) => [x.t - pad, x.t + pad]);
+  const clickTimes = m.points.map((p) => p.t);
+  /** Is this tracker point overruled? Next to a click or a "not in the frame"; or between two of the user's clicks and off their path. */
+  const overruled = (p: { t: number; x: number; y: number }) => {
+    if (absentSpans.some(([lo, hi]) => p.t >= lo && p.t <= hi)) return true;
+    if (clickTimes.some((ct) => Math.abs(ct - p.t) <= pad)) return true;
+    const pc = pieces.find((q) => q.length > 1 && p.t >= q[0].t && p.t <= q[q.length - 1].t);
+    if (!pc) return false;
+    const on = pathAt(pc, p.t);
+    return Math.hypot(on.x - p.x, on.y - p.y) > agree;
+  };
+  const touched = (g: BallSegment) =>
+    absentSpans.some(([lo, hi]) => g.end >= lo && g.start <= hi) || pieces.some((pc) => g.end >= pc[0].t - pad && g.start <= pc[pc.length - 1].t + pad);
   const kept: BallSegment[] = [];
   for (const g of a.ball.segments) {
-    if (!spans.some(([lo, hi]) => g.end >= lo && g.start <= hi)) { kept.push(g); continue; }
+    if (!touched(g)) { kept.push(g); continue; }
     // Split the segment where the user's say starts and ends: the pieces left keep the tracker's own fit.
     let run: BallSegment['points'] = [];
     const flush = () => {
       if (run.length >= 2) kept.push({ ...g, start: run[0].t, end: run[run.length - 1].t, points: run });
       run = [];
     };
-    for (const p of g.points) { if (overruled(p.t)) flush(); else run.push(p); }
+    for (const p of g.points) { if (overruled(p)) flush(); else run.push(p); }
     flush();
   }
-  const mine: BallSegment[] = pieces.map((pc, i) => ({
-    track: 100000 + i, start: pc[0].t, end: pc[pc.length - 1].t,
-    points: pc.map((p) => ({ t: p.t, x: p.x, y: p.y, rawX: p.x, rawY: p.y, score: 1, interpolated: false })),
-    fitX: { coef: [pc[0].x], t0: pc[0].t, s: 1 }, fitY: { coef: [pc[0].y], t0: pc[0].t, s: 1 }, rmsPx: 0, confidence: 1,
-  }));
+  // The user's own track: their clicks, joined by a smooth path with one point per video frame in between (the ball is
+  // "connected" between clicks, so the user does not have to click every frame). Only the clicks count as measurements.
+  const mine: BallSegment[] = pieces.map((pc, i) => {
+    const pts: BallSegment['points'] = [];
+    pc.forEach((p, j) => {
+      pts.push({ t: p.t, x: p.x, y: p.y, rawX: p.x, rawY: p.y, score: 1, interpolated: false });
+      const next = pc[j + 1];
+      if (!next) return;
+      const steps = Math.min(240, Math.floor((next.t - p.t) / frame - 0.5));
+      for (let q = 1; q <= steps; q++) {
+        const t = p.t + q * frame;
+        if (t >= next.t - 1e-6) break;
+        const at = pathAt(pc, t);
+        pts.push({ t, x: at.x, y: at.y, score: 0, interpolated: true });
+      }
+    });
+    return {
+      track: 100000 + i, start: pc[0].t, end: pc[pc.length - 1].t, points: pts,
+      fitX: { coef: [pc[0].x], t0: pc[0].t, s: 1 }, fitY: { coef: [pc[0].y], t0: pc[0].t, s: 1 }, rmsPx: 0, confidence: 1,
+    };
+  });
   // A tracker bounce / deflection inside a stretch the user replaced is not trusted any more: the user says bounce taps.
   const events = a.ball.events.filter((e) => !pieces.some((pc) => e.t >= pc[0].t - pad && e.t <= pc[pc.length - 1].t + pad));
   let shots = contacts.length

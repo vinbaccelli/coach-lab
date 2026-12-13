@@ -173,7 +173,7 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         <button style={small} disabled={!past.length || !!follower.busy} onClick={undo} data-testid="aa-fix-undo">Undo</button>
         {follower.busy && <><span style={note}>{follower.busy}</span><button style={small} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></>}
       </div>
-      {showLabels && (msg ?? follower.note) && <div style={{ ...note, color: 'var(--cl-accent)' }} data-testid="aa-fix-note">{msg ?? follower.note}</div>}
+      {(msg ?? follower.note) && <div role="status" style={{ ...note, color: 'var(--cl-accent)', fontWeight: 600 }} data-testid="aa-fix-note">{msg ?? follower.note}</div>}
     </div>
   );
 }
