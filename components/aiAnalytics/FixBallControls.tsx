@@ -88,7 +88,13 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         const shots = L.shown.shots.filter((s) => s.n);
         let idx = -1;
         shots.forEach((s, i) => { if (s.t <= p.time + 0.05 * k) idx = i; });
-        if (idx < 0) { setMsg('There is no shot before this moment. Mark the contact first (Contact), then the bounce.'); return; }
+        if (idx < 0) {
+          // No shot before this moment (the detector found none, or this is the ball before the first contact): the bounce is
+          // kept anyway and joins its shot as soon as one is marked, so the user can work in any order.
+          commit({ ...cur, bounces: [...cur.bounces.filter((b) => Math.abs(b.t - p.time) > 0.05 * k), { t: p.time, x: p.x, y: p.y }] });
+          setMsg('Bounce marked. It joins its shot once you mark the contact (Contact).');
+          return;
+        }
         commit(placeBounce(cur, shots[idx].t, shotWindow(shots[idx].t, shots[idx + 1]?.t, L.slow), { t: p.time, x: p.x, y: p.y }, L.slow));
         return;
       }

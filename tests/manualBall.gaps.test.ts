@@ -136,3 +136,20 @@ test('two clicks are connected: one point per frame between them; the tracker po
   const p = pathAt([{ t: 0, x: 0, y: 0 }, { t: 1, x: 10, y: 20 }, { t: 2, x: 20, y: 0 }], 1);
   assert.deepEqual([p.x, p.y], [10, 20], 'the path passes through the clicks');
 });
+
+import { manualPieces } from '@/lib/analytics/manualBall';
+
+test('clicks seconds apart are one flight (slow-motion clips) unless a shot lies between them; a lone click is held half a second', () => {
+  let m = placePoint(EMPTY_MANUAL, { t: 1, x: 10, y: 10 });
+  m = placePoint(m, { t: 5, x: 50, y: 30 }); // 4 s apart, slow factor not set
+  assert.equal(manualPieces(m, 1).length, 1, 'connected');
+  assert.equal(manualPieces(m, 1, [3]).length, 2, 'a shot at 3 s starts a new flight');
+  const far = placePoint(m, { t: 20, x: 90, y: 90 });
+  assert.equal(manualPieces(far, 1).length, 2, 'a 15 s gap is not one flight');
+  const lone = withManualBall(base(), placePoint(EMPTY_MANUAL, { t: 4, x: 33, y: 44 }), 1);
+  const seg = lone.ball.segments.find((g) => g.track >= 100000)!;
+  assert.equal(seg.points[0].t, 4);
+  assert.ok(seg.end >= 4.45 && seg.end <= 4.55, 'held for about half a second');
+  assert.ok(seg.points.every((p) => p.x === 33 && p.y === 44));
+  assert.equal(seg.points.filter((p) => !p.interpolated).length, 1, 'only the click is a measurement');
+});

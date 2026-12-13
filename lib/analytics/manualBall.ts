@@ -110,7 +110,11 @@ export function clearGap(m: ManualBall, g: TrackGap): ManualBall {
 /** How far (video seconds per slow factor) around a point the user placed or an "not in the frame" the tracker is overruled. */
 const OVERRULE_FRAMES_S = 0.04;
 /** Placed points closer than this (real seconds) are one piece of the user's track. */
-const JOIN_REAL_S = 1.0;
+const JOIN_REAL_S = 2.6;
+/** Clicks up to this far apart (video seconds) are connected whatever the slow-motion setting (the app cannot know a clip is slow motion unless told). */
+const JOIN_MIN_VIDEO_S = 6;
+/** A single click with no neighbour is shown for this long (video seconds), so it is seen in the video. */
+const HOLD_VIDEO_S = 0.5;
 
 /** A contact the user marked for this shot (within one shot's reach of the tracker's time), or null. */
 export function manualContactFor(m: ManualBall, shotT: number, slow: number): ManualContact | null {
@@ -174,12 +178,14 @@ export function pathAt(pts: readonly XY[], t: number): { x: number; y: number } 
 }
 
 /** The user's track: the placed points in time order, in pieces (a new piece when two points are far apart in time). */
-export function manualPieces(m: ManualBall, slow: number): ManualPoint[][] {
-  const joinS = JOIN_REAL_S * Math.max(1, slow);
+export function manualPieces(m: ManualBall, slow: number, splitAt: readonly number[] = []): ManualPoint[][] {
+  const joinS = Math.max(JOIN_REAL_S * Math.max(1, slow), JOIN_MIN_VIDEO_S);
   const pieces: ManualPoint[][] = [];
   for (const p of [...m.points].sort((x, y) => x.t - y.t)) {
     const last = pieces[pieces.length - 1];
-    if (last && p.t - last[last.length - 1].t <= joinS) last.push(p); else pieces.push([p]);
+    const prev = last ? last[last.length - 1] : null;
+    // Two clicks are one flight unless a shot (a contact) lies between them: a hit starts a new flight.
+    if (last && prev && p.t - prev.t <= joinS && !splitAt.some((st) => st > prev.t + 1e-6 && st < p.t - 1e-6)) last.push(p); else pieces.push([p]);
   }
   return pieces;
 }
@@ -198,7 +204,25 @@ export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number):
   const added = m.shots ?? [];
   if (!m.points.length && !m.absent.length && !contacts.length && !added.length) return a;
   const k = Math.max(1, slow);
-  const pieces = manualPieces(m, slow);
+  // Shots first (contacts moved, shots added): a shot between two clicks ends the user's flight.
+  let shots = contacts.length
+    ? a.shots.map((s) => {
+        const c = s.n ? manualContactFor(m, s.t, slow) : null;
+        return c ? { ...s, t: c.t, contact: { x: c.x, y: c.y } } : s;
+      })
+    : a.shots;
+  if (added.length) {
+    // Shots the user added replace any shot the detector left unconfirmed (n = 0) nearby; then everything is numbered again in time order.
+    const lim = SAME_SHOT_S * k;
+    const base = shots.filter((s) => s.n || !added.some((q) => Math.abs(q.t - s.t) <= lim));
+    const mineShots = added.map((q) => ({
+      n: 1, t: q.t, kind: q.kind, hand: q.hand, wrist: { x: q.x, y: q.y }, contact: { x: q.x, y: q.y }, feet: q.feet,
+      ballConfirmed: true, peakWristSpeed: 0, contactHeight: q.contactHeight,
+    }));
+    let n = 0;
+    shots = [...base, ...mineShots].sort((p, q) => p.t - q.t).map((s) => (s.n ? { ...s, n: ++n } : s));
+  }
+  const pieces = manualPieces(m, slow, shots.filter((s) => s.n).map((s) => s.t));
   const pad = OVERRULE_FRAMES_S * k;
   const frame = 1 / Math.max(1, a.fps);
   // How far a tracker point may be from the user's connecting path and still be kept (it agrees with the user).
@@ -235,7 +259,11 @@ export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number):
     pc.forEach((p, j) => {
       pts.push({ t: p.t, x: p.x, y: p.y, rawX: p.x, rawY: p.y, score: 1, interpolated: false });
       const next = pc[j + 1];
-      if (!next) return;
+      if (!next) {
+        // The last click of a piece: a lone click is held for half a second so the video shows it.
+        if (pc.length === 1) for (let q = 1; q * frame <= HOLD_VIDEO_S; q++) pts.push({ t: p.t + q * frame, x: p.x, y: p.y, score: 0, interpolated: true });
+        return;
+      }
       const steps = Math.min(240, Math.floor((next.t - p.t) / frame - 0.5));
       for (let q = 1; q <= steps; q++) {
         const t = p.t + q * frame;
@@ -245,29 +273,12 @@ export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number):
       }
     });
     return {
-      track: 100000 + i, start: pc[0].t, end: pc[pc.length - 1].t, points: pts,
+      track: 100000 + i, start: pc[0].t, end: pts[pts.length - 1].t, points: pts,
       fitX: { coef: [pc[0].x], t0: pc[0].t, s: 1 }, fitY: { coef: [pc[0].y], t0: pc[0].t, s: 1 }, rmsPx: 0, confidence: 1,
     };
   });
   // A tracker bounce / deflection inside a stretch the user replaced is not trusted any more: the user says bounce taps.
   const events = a.ball.events.filter((e) => !pieces.some((pc) => e.t >= pc[0].t - pad && e.t <= pc[pc.length - 1].t + pad));
-  let shots = contacts.length
-    ? a.shots.map((s) => {
-        const c = s.n ? manualContactFor(m, s.t, slow) : null;
-        return c ? { ...s, t: c.t, contact: { x: c.x, y: c.y } } : s;
-      })
-    : a.shots;
-  if (added.length) {
-    // Shots the user added replace any shot the detector left unconfirmed (n = 0) nearby; then everything is numbered again in time order.
-    const lim = SAME_SHOT_S * k;
-    const base = shots.filter((s) => s.n || !added.some((q) => Math.abs(q.t - s.t) <= lim));
-    const mineShots = added.map((q) => ({
-      n: 1, t: q.t, kind: q.kind, hand: q.hand, wrist: { x: q.x, y: q.y }, contact: { x: q.x, y: q.y }, feet: q.feet,
-      ballConfirmed: true, peakWristSpeed: 0, contactHeight: q.contactHeight,
-    }));
-    let n = 0;
-    shots = [...base, ...mineShots].sort((p, q) => p.t - q.t).map((s) => (s.n ? { ...s, n: ++n } : s));
-  }
   return { ...a, shots, ball: { ...a.ball, segments: [...kept, ...mine].sort((p, q) => p.start - q.start), events } };
 }
 
