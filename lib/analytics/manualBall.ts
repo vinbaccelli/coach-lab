@@ -202,7 +202,7 @@ export function manualPieces(m: ManualBall, slow: number, splitAt: readonly numb
 export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number): AnalyticsResult {
   const contacts = m.contacts ?? [];
   const added = m.shots ?? [];
-  if (!m.points.length && !m.absent.length && !contacts.length && !added.length) return a;
+  if (!m.points.length && !m.absent.length && !contacts.length && !added.length && !m.bounces.length && !m.none.length) return a;
   const k = Math.max(1, slow);
   // Shots first (contacts moved, shots added): a shot between two clicks ends the user's flight.
   let shots = contacts.length
@@ -277,8 +277,18 @@ export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number):
       fitX: { coef: [pc[0].x], t0: pc[0].t, s: 1 }, fitY: { coef: [pc[0].y], t0: pc[0].t, s: 1 }, rmsPx: 0, confidence: 1,
     };
   });
-  // A tracker bounce / deflection inside a stretch the user replaced is not trusted any more: the user says bounce taps.
-  const events = a.ball.events.filter((e) => !pieces.some((pc) => e.t >= pc[0].t - pad && e.t <= pc[pc.length - 1].t + pad));
+  // A tracker bounce / deflection inside a stretch the user replaced is not trusted any more.
+  const confirmed = shots.filter((s) => s.n);
+  /** The user decided this shot's bounce (placed it, or said there is none): the tracker's bounce in its window goes. */
+  const userDecided = (t: number) => confirmed.some((s, i) => {
+    const w = shotWindow(s.t, confirmed[i + 1]?.t, slow);
+    return t > w[0] && t < w[1] && (!!manualBounceFor(m, w) || saidNoBounce(m, s.t, slow));
+  });
+  // The user's bounces are events too, so the video and every effect draw them like the tracker's own (flagged `manual`).
+  const events = [
+    ...a.ball.events.filter((e) => !pieces.some((pc) => e.t >= pc[0].t - pad && e.t <= pc[pc.length - 1].t + pad) && !(e.kind === 'bounce' && userDecided(e.t))),
+    ...m.bounces.map((b) => ({ kind: 'bounce' as const, t: b.t, x: b.x, y: b.y, angleDeg: 0, manual: true })),
+  ].sort((p, q) => p.t - q.t);
   return { ...a, shots, ball: { ...a.ball, segments: [...kept, ...mine].sort((p, q) => p.start - q.start), events } };
 }
 

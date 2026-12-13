@@ -8961,6 +8961,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     columnRowPressRef.current = columnRowPress;
 
 
+    /** Hands a point (logical canvas coordinates) to the AI Analytics picker as video pixels + the video's time. */
+    const deliverAiPick = (lp: Pt) => {
+      const pick = aiPickerRef.current, map = aiMapRef.current, video = videoRef.current;
+      if (!pick || !map || !video) return;
+      pick({ x: (lp.x - map.dx) / map.sx, y: (lp.y - map.dy) / map.sy, time: video.currentTime });
+    };
+
     const onPointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
       const canvasEl = e.target as HTMLCanvasElement;
       const toolEarly = activeToolRef.current;
@@ -9066,7 +9073,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
 
       // ── AI Analytics "Fix the ball" picker: a single tap on the picture is reported to it, not to the tools ──
       // Taken on lift (onPointerUp) so a second finger (pinch) or a drag never counts as a pick.
-      if (aiPickerRef.current && (e.pointerType !== 'mouse' || e.button === 0)) {
+      // With the toolbar's Precision on (a phone), the touch goes to the precision crosshair below instead (anchor finger moves it,
+      // a second finger's tap places the point).
+      if (aiPickerRef.current && !(precisionTouchDrawRef.current && e.pointerType === 'touch') && (e.pointerType !== 'mouse' || e.button === 0)) {
         aiPickDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
         e.preventDefault();
         return;
@@ -9120,13 +9129,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       // A Motion Layer "Select Area" rubber-band is a modal gesture of its own: while it is armed the drag draws the
       // box, so a latched precision-draw mode must not take the finger as an anchor (it ended the drag with "Selection
       // cancelled" and no box; reproduced in the phone-emulated browser).
+      // (The AI Analytics picker, `aiPickerRef`, takes precision whatever tool is active: it owns the picture while it is set.)
       const precisionTouchEligible =
         precisionTouchDrawRef.current &&
         !isSelectingStroRegionRef.current &&
         e.pointerType === 'touch' &&
-        toolEarly !== 'zoom' &&
-        toolEarly !== 'objectMultiplier' &&
-        toolEarly !== 'select';
+        (!!aiPickerRef.current || (toolEarly !== 'zoom' && toolEarly !== 'objectMultiplier' && toolEarly !== 'select'));
 
       if (precisionTouchEligible && precisionAnchorPointerIdRef.current === null) {
         precisionAnchorPointerIdRef.current = e.pointerId;
@@ -10120,12 +10128,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (aiPickDownRef.current && aiPickDownRef.current.id === e.pointerId) {
         const down = aiPickDownRef.current;
         aiPickDownRef.current = null;
-        const pick = aiPickerRef.current;
-        const map = aiMapRef.current;
-        const video = videoRef.current;
-        if (e.type === 'pointerup' && pick && map && video && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12 && remainingTouch === 0) {
-          const lp = clientToLogical(e.clientX, e.clientY);
-          pick({ x: (lp.x - map.dx) / map.sx, y: (lp.y - map.dy) / map.sy, time: video.currentTime });
+        if (e.type === 'pointerup' && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12 && remainingTouch === 0) {
+          deliverAiPick(clientToLogical(e.clientX, e.clientY));
         }
         return;
       }
@@ -10389,6 +10393,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // re-entry into onPointerDown/onPointerUp — one coordinate source, one
     // dispatch path.
     const precisionCommitAt = (ch: Pt) => {
+      // AI Analytics "Fix the ball": the crosshair's point goes to the picker, not to a drawing tool.
+      if (aiPickerRef.current) {
+        precisionCrosshairTargetRef.current = ch;
+        precisionCrosshairDisplayRef.current = { ...ch };
+        precisionRippleRef.current = { x: ch.x, y: ch.y, t0: performance.now() };
+        renderDirtyRef.current = true;
+        deliverAiPick(ch);
+        return;
+      }
       const tool = activeToolRef.current;
       if (
         tool === 'zoom' ||

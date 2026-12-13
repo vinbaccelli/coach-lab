@@ -31,13 +31,11 @@ export function drawFixOverlay(ctx: CanvasRenderingContext2D, now: number, map: 
     const here = seg.points.find((p) => near(p.t, 0.6));
     if (here) { ctx.lineWidth = 3 * u; dash(!mine); ctx.beginPath(); ctx.arc(here.x, here.y, 12 * u, 0, Math.PI * 2); ctx.stroke(); dash(false); }
   }
+  // Bounces: the tracker's (green, dashed) and the user's (orange; they are events flagged `manual` in `shown`).
   for (const e of shown.ball.events) {
     if (e.kind !== 'bounce' || !near(e.t)) continue;
-    ctx.strokeStyle = '#30d158'; ctx.lineWidth = 3 * u; dash(true); ctx.beginPath(); ctx.ellipse(e.x, e.y, 18 * u, 9 * u, 0, 0, Math.PI * 2); ctx.stroke(); dash(false);
-  }
-  for (const b of manual.bounces) {
-    if (!near(b.t)) continue;
-    ctx.strokeStyle = '#ff9f0a'; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.ellipse(b.x, b.y, 18 * u, 9 * u, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = e.manual ? '#ff9f0a' : '#30d158'; ctx.lineWidth = 3 * u; dash(!e.manual);
+    ctx.beginPath(); ctx.ellipse(e.x, e.y, 18 * u, 9 * u, 0, 0, Math.PI * 2); ctx.stroke(); dash(false);
   }
   ctx.font = `${13 * u}px sans-serif`;
   for (const s of shown.shots) {

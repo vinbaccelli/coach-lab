@@ -153,3 +153,22 @@ test('clicks seconds apart are one flight (slow-motion clips) unless a shot lies
   assert.ok(seg.points.every((p) => p.x === 33 && p.y === 44));
   assert.equal(seg.points.filter((p) => !p.interpolated).length, 1, 'only the click is a measurement');
 });
+
+import { placeBounce, markNoBounce, shotWindow } from '@/lib/analytics/manualBall';
+
+test('the user\'s bounce is an event (so the video draws it); it replaces the tracker\'s bounce for that shot; "no bounce" removes it', () => {
+  const a = base(); // shot at t = 2, tracker bounce at 1.5 (before the shot), none after
+  const withTracker = { ...a, ball: { ...a.ball, events: [{ kind: 'bounce', t: 3.2, x: 1, y: 1, angleDeg: 20 }] } } as unknown as AnalyticsResult;
+  const w = shotWindow(2, undefined, 1);
+  const m = placeBounce(EMPTY_MANUAL, 2, w, { t: 3.0, x: 77, y: 88 }, 1);
+  const out = withManualBall(withTracker, m, 1);
+  const bounces = out.ball.events.filter((e) => e.kind === 'bounce');
+  assert.equal(bounces.length, 1, 'the tracker\'s bounce in the same shot is replaced, not doubled');
+  assert.deepEqual([bounces[0].t, bounces[0].x, bounces[0].y, bounces[0].manual], [3.0, 77, 88, true]);
+  const none = withManualBall(withTracker, markNoBounce(EMPTY_MANUAL, 2, w, 1), 1);
+  assert.equal(none.ball.events.filter((e) => e.kind === 'bounce').length, 0, '"no bounce" drops the tracker\'s bounce');
+  assert.equal(withManualBall(withTracker, EMPTY_MANUAL, 1).ball.events.length, 1, 'nothing said: nothing changed');
+  // A bounce with no shot yet is still an event (drawn in the video).
+  const free = withManualBall({ ...a, shots: [] } as unknown as AnalyticsResult, { ...EMPTY_MANUAL, bounces: [{ t: 5, x: 9, y: 9 }] }, 1);
+  assert.equal(free.ball.events.filter((e) => e.manual).length, 1);
+});

@@ -59,6 +59,8 @@ export interface BallEvent {
   y: number;
   /** Direction change at the event, degrees. */
   angleDeg: number;
+  /** True when the USER marked this event (lib/analytics/manualBall.ts withManualBall), not the tracker. */
+  manual?: boolean;
 }
 
 export interface BallTrackResult { segments: BallSegment[]; events: BallEvent[] }
