@@ -1445,6 +1445,9 @@ function Home() {
     void v.play().catch(() => {});
   }, []);
   const pauseMainVideo = useCallback(() => { videoRef.current?.pause(); }, []);
+  const setAiAnalyticsPicker = useCallback((pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => {
+    canvasRef.current?.setAiAnalyticsPicker?.(pick, cursor);
+  }, []);
   const setAiAnalyticsOverlay = useCallback((draw: import('@/lib/analytics/overlay').AiOverlayDraw | null) => {
     canvasRef.current?.setAiAnalyticsOverlay?.(draw);
   }, []);
@@ -7262,6 +7265,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         onPause={pauseMainVideo}
         getFrame={getMainVideoFrame}
         setOverlay={setAiAnalyticsOverlay}
+        setPicker={setAiAnalyticsPicker}
         showLabels={panelShowLabels}
         section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
         drawExportOverlay={(ctx, t, w, h, o) => canvasRef.current?.drawExportOverlay?.(ctx, t, w, h, o)

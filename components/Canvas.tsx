@@ -360,6 +360,12 @@ export interface CanvasHandle {
   /** AI Analytics effects (components/aiAnalytics): a READ-ONLY draw function the render loop calls with the
    *  video's on-screen rect; null draws nothing. Never writes a pose or any mode state. */
   setAiAnalyticsOverlay: (draw: AiOverlayDraw | null) => void;
+  /**
+   * AI Analytics "Fix the ball": while a picker is set, a tap or click on the picture is NOT handed to the drawing tools;
+   * it is reported (video pixels + the video's time) to the picker instead. Pinch zoom and the toolbar still work. `cursor`
+   * is the CSS cursor over the picture while it is set. Pass null to hand the canvas back to the tools.
+   */
+  setAiAnalyticsPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
   getBakedTrackInfo: () => { samples: number; start: number; end: number } | null;
   getBakedPoseAt: (t: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
   isRangeBaked: (start: number, end: number) => boolean;
@@ -3034,6 +3040,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     /** Read-only overlay drawn while a locked AI Track pass runs. */
     const aiTrackFollowRef = useRef<{ box: { x0: number; y0: number; x1: number; y1: number }; label: string } | null>(null);
     const aiAnalyticsOverlayRef = useRef<AiOverlayDraw | null>(null);
+    const aiPickerRef = useRef<((p: { x: number; y: number; time: number }) => void) | null>(null);
+    const aiPickCursorRef = useRef<string | null>(null);
+    /** Where the video sits in the canvas (the same map the overlay is drawn with), from the last frame. */
+    const aiMapRef = useRef<{ dx: number; dy: number; sx: number; sy: number } | null>(null);
+    const aiPickDownRef = useRef<{ id: number; x: number; y: number } | null>(null);
     /** Fill the pending lock's box/keypoints from a live pose (never writes the display). */
     const noteLivePoseForLock = (kps: Array<{ x: number; y: number; score: number; name: string }> | null) => {
       if (lockCapturePendingRef.current <= 0 || !kps) return;
@@ -4126,6 +4137,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       },
       setAiAnalyticsOverlay: (draw) => {
         aiAnalyticsOverlayRef.current = draw;
+        renderDirtyRef.current = true;
+      },
+      setAiAnalyticsPicker: (pick, cursor) => {
+        aiPickerRef.current = pick;
+        aiPickCursorRef.current = pick ? (cursor ?? 'crosshair') : null;
+        aiPickDownRef.current = null;
+        if (canvasRef.current) canvasRef.current.style.cursor = aiPickCursorRef.current ?? '';
         renderDirtyRef.current = true;
       },
       clearBakedTrack: () => {
@@ -7648,6 +7666,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           if (aiDraw) {
             ctx.save();
             try {
+              aiMapRef.current = { dx, dy, sx, sy };
               aiDraw(ctx, video.currentTime, {
                 dx, dy, sx, sy,
                 // The app's own AI Track skeleton look (same function, same skeleton settings), read-only.
@@ -9045,6 +9064,14 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
+      // ── AI Analytics "Fix the ball" picker: a single tap on the picture is reported to it, not to the tools ──
+      // Taken on lift (onPointerUp) so a second finger (pinch) or a drag never counts as a pick.
+      if (aiPickerRef.current && (e.pointerType !== 'mouse' || e.button === 0)) {
+        aiPickDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        e.preventDefault();
+        return;
+      }
+
       // ── Data column header drag / corner resize ──────────────────────────
       // Checked BEFORE the precision anchor (rule 3), which used to claim every
       // single-finger touch: with precision on the column could not be moved.
@@ -10089,6 +10116,20 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         (p) => p.pointerType === 'touch',
       ).length;
 
+      // ── AI Analytics "Fix the ball" picker: the tap ends here (see onPointerDown) ──
+      if (aiPickDownRef.current && aiPickDownRef.current.id === e.pointerId) {
+        const down = aiPickDownRef.current;
+        aiPickDownRef.current = null;
+        const pick = aiPickerRef.current;
+        const map = aiMapRef.current;
+        const video = videoRef.current;
+        if (e.type === 'pointerup' && pick && map && video && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12 && remainingTouch === 0) {
+          const lp = clientToLogical(e.clientX, e.clientY);
+          pick({ x: (lp.x - map.dx) / map.sx, y: (lp.y - map.dy) / map.sy, time: video.currentTime });
+        }
+        return;
+      }
+
       // ── End measurement column resize ──────────────────────────────────
       if (mcResizingRef.current) {
         mcResizingRef.current = null;
@@ -10778,7 +10819,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             userSelect: 'none',
             WebkitTapHighlightColor: 'transparent',
             cursor:
-              activeTool === 'objectMultiplier'
+              aiPickCursorRef.current
+                ? aiPickCursorRef.current
+                : activeTool === 'objectMultiplier'
                 ? 'default'
                 : ((activeTool === 'pan' && panModeEnabled) || handPanActive)
                   ? (isPanningRef.current ? 'grabbing' : 'grab')

@@ -27,7 +27,8 @@ import { rallyInsights } from '@/lib/analytics/rally';
 import { netRefFromMarks } from '@/lib/analytics/netApprox';
 import type { CanvasHandle } from '@/components/Canvas';
 import CourtMarkDialog, { type MarkFrame } from '@/components/aiAnalytics/CourtMarkDialog';
-import BallHelpDialog from '@/components/aiAnalytics/BallHelpDialog';
+import FixBallControls, { type FixMode } from '@/components/aiAnalytics/FixBallControls';
+import { drawFixOverlay } from '@/lib/analytics/drawFix';
 import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, manualBounceFor } from '@/lib/analytics/manualBall';
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import type { ColumnRow } from '@/lib/exportOverlay';
@@ -69,6 +70,8 @@ export interface AiAnalyticsPanelProps {
   getFrame: () => MarkFrame | null;
   /** Hand the canvas a read-only draw function (null = draw nothing). */
   setOverlay: (draw: AiOverlayDraw | null) => void;
+  /** "Fix the ball": hands the main picture's clicks to the panel (Canvas.setAiAnalyticsPicker). */
+  setPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
   /** The timeline's section (null = the whole video). */
   section: { start: number; end: number } | null;
   /** The canvas's export overlay: the coach's drawings, the AI Track skeleton look and the data column. */
@@ -81,7 +84,7 @@ export interface AiAnalyticsPanelProps {
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   const result = st.src === videoSrc ? st.result : null;
@@ -112,7 +115,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // The analysis plus the ball positions the user placed where the tracker lost it.
   const shown = useMemo(() => (result ? withManualBall(result, st.manual, slow) : null), [result, st.manual, slow]);
   const stats = useMemo(() => (shown ? rallyInsights(shown, cal, slow, st.manual, netOnly) : null), [shown, cal, slow, st.manual, netOnly]);
-  const [ballHelp, setBallHelp] = useState(false);
+  /** The "Fix the ball" toggles: off, or marking the ball, or marking contacts and bounces. */
+  const [fixMode, setFixMode] = useState<FixMode | null>(null);
   // How many confirmed shots have no bounce (neither the tracker nor the user gave one): the user can help there.
   const needHelp = useMemo(() => {
     if (!result) return 0;
@@ -128,7 +132,12 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     });
     return n;
   }, [result, slow, st.manual]);
-  const draw = useMemo(() => (shown ? makeAnalyticsOverlay(shown, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [shown, st.options, cal, slow, stats]);
+  const baseDraw = useMemo(() => (shown ? makeAnalyticsOverlay(shown, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [shown, st.options, cal, slow, stats]);
+  // While the user fixes the ball, the ball track (green tracker, orange you), bounce rings and contact boxes are drawn on top.
+  const draw = useMemo<AiOverlayDraw | null>(() => {
+    if (!fixMode || !shown || !result) return baseDraw;
+    return (ctx, t, map) => { baseDraw?.(ctx, t, map); drawFixOverlay(ctx, t, map, shown, st.manual, slow, result); };
+  }, [baseDraw, fixMode, shown, result, st.manual, slow]);
   useEffect(() => { setOverlay(draw); }, [draw, setOverlay]);
   useEffect(() => () => setOverlay(null), [setOverlay]);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
@@ -262,8 +271,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if (!on && !hasNeeds(e)) { setMarkFor({ focus: e.needs === 'net' ? 'net' : 'court', then: e.key }); return; }
     setOpt(e.key, !on);
   };
-  const shots = result?.shots.filter((s) => s.n) ?? [];
-  const swings = result?.shots.filter((s) => !s.n) ?? [];
+  const shots = shown?.shots.filter((s) => s.n) ?? [];
+  const swings = shown?.shots.filter((s) => !s.n) ?? [];
   const insightFor = (n: number) => stats?.shots.find((x) => x.n === n) ?? null;
 
   if (!videoSrc) {
@@ -301,9 +310,18 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       )}
 
       {result && (
-        <AaRow sl={showLabels} testId="aa-ballhelp" icon={<MousePointerClick size={18} />} label="Fix the ball" accent={needHelp > 0}
-          sub={needHelp > 0 ? `${needHelp} spot${needHelp === 1 ? '' : 's'} where the ball was lost: tap it` : st.manual.bounces.length || st.manual.none.length || st.manual.points.length ? 'your taps are used' : 'the tracker is sure: optional'}
-          disabled={busy} onPress={() => setBallHelp(true)} />
+        <>
+          <AaRow sl={showLabels} testId="aa-fixball" switchRole icon={<MousePointerClick size={18} />} label="Fix the ball" active={fixMode === 'ball'} accent={needHelp > 0 && fixMode !== 'ball'}
+            sub={fixMode === 'ball' ? 'on: click the ball on the picture' : needHelp > 0 ? `${needHelp} spot${needHelp === 1 ? '' : 's'} where the ball was lost` : st.manual.points.length ? 'your clicks are used' : 'the tracker is sure: optional'}
+            disabled={busy} onPress={() => { if (fixMode !== 'ball') onPause(); setFixMode(fixMode === 'ball' ? null : 'ball'); }} />
+          <AaRow sl={showLabels} testId="aa-fixevents" switchRole icon={<Crosshair size={18} />} label="Contact and bounce" active={fixMode === 'events'}
+            sub={fixMode === 'events' ? 'on: click contact or bounce' : st.manual.bounces.length || st.manual.none.length || st.manual.shots?.length || st.manual.contacts?.length ? 'your marks are used' : 'add or correct a hit or a bounce'}
+            disabled={busy} onPress={() => { if (fixMode !== 'events') onPause(); setFixMode(fixMode === 'events' ? null : 'events'); }} />
+          {fixMode && shown && (
+            <FixBallControls mode={fixMode} result={result} shown={shown} videoSrc={videoSrc} slow={slow} manual={st.manual}
+              getCurrentTime={getCurrentTime} onSeek={onSeek} setPicker={setPicker} showLabels={showLabels} />
+          )}
+        </>
       )}
 
       {/* ── Effects: one switch each, like Motion Layer ─────────────────────── */}
@@ -410,10 +428,6 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         </>
       )}
 
-      {ballHelp && result && videoSrc && (
-        <BallHelpDialog videoSrc={videoSrc} result={result} slow={slow} manual={st.manual}
-          onSave={(m) => { setAiAnalytics({ manual: m }); setBallHelp(false); }} onClose={() => setBallHelp(false)} />
-      )}
 
       {markFor && (
         <CourtMarkDialog getFrame={getFrame} marks={court.marks} focus={markFor.focus} intro={markFor.focus ? MARK_INTRO[markFor.focus] : undefined}

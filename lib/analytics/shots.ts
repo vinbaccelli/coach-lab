@@ -124,6 +124,25 @@ function classify(kps: Kp[] | null, hand: Hand, s: number): { kind: StrokeKind; 
 }
 
 /**
+ * The stroke the player is making at time `t`, read from the skeleton alone (for a contact the USER marked where the
+ * detector found no shot). Looks at the pose nearest `t` (within 0.25 s) and, when the side of the body is not clear
+ * there, at the poses in the 0.3 s before it. Null when there is no usable pose near `t`.
+ */
+export function strokeAt(poses: PoseSample[], t: number, minScore = DEF.minScore): { kind: StrokeKind; hand: Hand; wrist: Pt | null; feet: Pt | null; contactHeight: number | null } | null {
+  const near = poses.filter((p) => p.kps && Math.abs(p.t - t) <= 0.25).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+  if (!near) return null;
+  const hand = guessHand(poses, minScore);
+  let cls = classify(near.kps, hand, minScore);
+  if (cls.kind === 'unknown') {
+    const before = poses.filter((p) => p.kps && p.t < near.t && p.t >= near.t - 0.3).sort((a, b) => b.t - a.t);
+    for (const p of before) { const c = classify(p.kps, hand, minScore); if (c.kind !== 'unknown') { cls = { kind: c.kind, height: cls.height ?? c.height }; break; } }
+  }
+  const w = kp(near.kps, `${hand}_wrist`, minScore);
+  const aL = kp(near.kps, 'left_ankle', minScore), aR = kp(near.kps, 'right_ankle', minScore);
+  return { kind: cls.kind, hand, wrist: w ? { x: w.x, y: w.y } : null, feet: aL && aR ? mid(aL, aR) : null, contactHeight: cls.height };
+}
+
+/**
  * Ball evidence of a hit around swing peak `t`. Measured on a real clip: the incoming flight ENDS at the
  * racket and the outgoing flight STARTS there, both within ~0.1 s of the racket-wrist speed peak and
  * within RACKET_REACH torso lengths of the wrist. A bounce is never contact (it is on the ground).

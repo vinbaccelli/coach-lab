@@ -1,0 +1,179 @@
+'use client';
+
+/**
+ * AI Analytics "Fix the ball" — the controls under the two toggles. The user is always in control:
+ *  - toggle "Fix the ball": the cursor over the main picture becomes a ball marker; the user plays or steps the video with the
+ *    app's own controls and clicks the ball on any frame the track is wrong or missing. The app then follows the ball by
+ *    itself (useFollowBall) until it loses it; the user's points replace the tracker's in that stretch.
+ *  - toggle "Contact and bounce": the user clicks where the racket met the ball (a shot the detector missed is ADDED), or where
+ *    the ball bounced. A click near a detected shot corrects that shot.
+ * Everything is saved at once (lib/analytics/store.ts manual); Undo steps back. Nothing is required.
+ * The picture itself is drawn by the main canvas (Canvas.setAiAnalyticsPicker + lib/analytics/drawFix.ts); this file only
+ * receives the clicks. Rules and tests: lib/analytics/manualBall.ts.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
+import {
+  SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
+  removeShot, clearContact, clearShot, shotWindow, type ManualBall,
+} from '@/lib/analytics/manualBall';
+import { getAiAnalytics, setAiAnalytics } from '@/lib/analytics/store';
+import { useFollowBall } from '@/components/aiAnalytics/useFollowBall';
+
+export type FixMode = 'ball' | 'events';
+type EventKind = 'contact' | 'bounce';
+
+const svgCursor = (svg: string, hot: number) => `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hot} ${hot}, crosshair`;
+/** A yellow ball ring with a dot: the cursor while the user marks the ball. */
+const BALL_CURSOR = svgCursor("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><circle cx='16' cy='16' r='10' fill='none' stroke='black' stroke-width='5'/><circle cx='16' cy='16' r='10' fill='none' stroke='#ffd60a' stroke-width='3'/><circle cx='16' cy='16' r='2' fill='#ffd60a'/></svg>", 16);
+/** A cyan cross in a ring: the cursor while the user marks a contact or a bounce. */
+const EVENT_CURSOR = svgCursor("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><path d='M16 3v26M3 16h26' stroke='black' stroke-width='5'/><path d='M16 3v26M3 16h26' stroke='#64d2ff' stroke-width='2.5'/><circle cx='16' cy='16' r='7' fill='none' stroke='#64d2ff' stroke-width='2.5'/></svg>", 16);
+
+export interface FixBallControlsProps {
+  mode: FixMode;
+  result: AnalyticsResult;
+  /** The analysis with the user's say applied (withManualBall). */
+  shown: AnalyticsResult;
+  videoSrc: string | null;
+  slow: number;
+  /** What the user has told the app so far (the saved copy). */
+  manual: ManualBall;
+  getCurrentTime: () => number;
+  onSeek: (t: number) => void;
+  setPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
+  showLabels: boolean;
+}
+
+export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, setPicker, showLabels }: FixBallControlsProps) {
+  const [kind, setKind] = useState<EventKind>('contact');
+  const [auto, setAuto] = useState(true);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [past, setPast] = useState<ManualBall[]>([]);
+  const follower = useFollowBall(videoSrc, result);
+  const frameDt = 1 / Math.max(1, result.fps);
+  const problems = useMemo(() => openProblems(shown, manual, slow), [shown, manual, slow]);
+
+  // Latest values for the click handler (it is registered once per mode, not once per render).
+  const live = useRef({ kind, auto, result, shown, slow, follower });
+  live.current = { kind, auto, result, shown, slow, follower };
+
+  /** Every change goes through here: saved at once, and Undo can step back. */
+  const commit = useCallback((next: ManualBall) => {
+    setPast((p) => [...p.slice(-40), getAiAnalytics().manual]);
+    setAiAnalytics({ manual: next });
+  }, []);
+  const undo = () => setPast((p) => { if (!p.length) return p; setAiAnalytics({ manual: p[p.length - 1] }); return p.slice(0, -1); });
+
+  useEffect(() => {
+    const onPick = (p: { x: number; y: number; time: number }) => {
+      const L = live.current;
+      const cur = getAiAnalytics().manual;
+      const k = Math.max(1, L.slow);
+      setMsg(null);
+      if (mode === 'events') L.follower.setNote(null);
+      if (mode === 'ball') {
+        commit(placePoint(cur, { t: p.time, x: p.x, y: p.y }));
+        if (L.auto && !L.follower.busy) {
+          void L.follower.run({ t: p.time, x: p.x, y: p.y }, 1, L.slow).then((found) => {
+            if (!found.length) return;
+            let m = getAiAnalytics().manual;
+            for (const q of found) m = placePoint(m, q);
+            // Saved without a new Undo step: Undo takes back the click AND what the app followed from it.
+            setAiAnalytics({ manual: m });
+          });
+        }
+        return;
+      }
+      if (L.kind === 'bounce') {
+        const shots = L.shown.shots.filter((s) => s.n);
+        let idx = -1;
+        shots.forEach((s, i) => { if (s.t <= p.time + 0.05 * k) idx = i; });
+        if (idx < 0) { setMsg('There is no shot before this moment. Mark the contact first (Contact), then the bounce.'); return; }
+        commit(placeBounce(cur, shots[idx].t, shotWindow(shots[idx].t, shots[idx + 1]?.t, L.slow), { t: p.time, x: p.x, y: p.y }, L.slow));
+        return;
+      }
+      // Contact: correct the nearest shot, or add a shot the detector missed.
+      const detected = L.result.shots.filter((s) => s.n).map((s) => ({ key: s.t, at: manualContactFor(cur, s.t, L.slow)?.t ?? s.t }));
+      const added = (cur.shots ?? []).map((q) => ({ key: q.t, at: q.t, added: true as const }));
+      const nearest = [...detected.map((d) => ({ ...d, added: false as const })), ...added].sort((a, b) => Math.abs(a.at - p.time) - Math.abs(b.at - p.time))[0];
+      if (nearest && Math.abs(nearest.at - p.time) <= SHOT_REACH_S * k) {
+        commit(nearest.added ? addShot(removeShot(cur, nearest.key, L.slow), L.result, { t: p.time, x: p.x, y: p.y }, L.slow) : placeContact(cur, nearest.key, { t: p.time, x: p.x, y: p.y }, L.slow));
+        setMsg('Contact corrected.');
+      } else {
+        commit(addShot(cur, L.result, { t: p.time, x: p.x, y: p.y }, L.slow));
+        setMsg('Shot added here. Now mark its bounce (Bounce) if you can see it.');
+      }
+    };
+    setPicker(onPick, mode === 'ball' ? BALL_CURSOR : EVENT_CURSOR);
+    return () => setPicker(null);
+  }, [mode, setPicker, commit]);
+
+  const step = (n: number) => { if (!follower.busy) onSeek(getCurrentTime() + n * frameDt); };
+  const jump = (dir: 1 | -1) => {
+    if (follower.busy || !problems.length) return;
+    const now = getCurrentTime();
+    const next = dir === 1 ? problems.find((q) => q.t > now + frameDt) ?? problems[0] : [...problems].reverse().find((q) => q.t < now - frameDt) ?? problems[problems.length - 1];
+    onSeek(next.t);
+  };
+  const nearShotKey = () => {
+    const now = getCurrentTime(); const k = Math.max(1, slow);
+    const shots = shown.shots.filter((s) => s.n);
+    let idx = -1; shots.forEach((s, i) => { if (s.t <= now + 0.05 * k) idx = i; });
+    return idx < 0 ? null : { shots, idx };
+  };
+
+  const wrap: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, padding: showLabels ? '6px 4px' : 2 };
+  const small: React.CSSProperties = { padding: '4px 8px', borderRadius: 8, border: '1px solid var(--cl-border)', background: 'var(--cl-bg-panel)', color: 'var(--cl-text-primary)', fontSize: 12, cursor: 'pointer', minHeight: 30 };
+  const on: React.CSSProperties = { ...small, border: '1px solid var(--cl-accent)', background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill, #fff)' };
+  const note: React.CSSProperties = { fontSize: 11, opacity: 0.85, lineHeight: 1.35 };
+  const row: React.CSSProperties = { display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' };
+  const noBounce = () => { const n = nearShotKey(); if (n) commit(markNoBounce(getAiAnalytics().manual, n.shots[n.idx].t, shotWindow(n.shots[n.idx].t, n.shots[n.idx + 1]?.t, slow), slow)); };
+
+  return (
+    <div style={wrap} data-testid="aa-fix-controls">
+      {showLabels && (
+        <div style={note}>
+          {mode === 'ball'
+            ? 'Play or step the video, then click the ball on any frame where the green track is wrong or missing. Green = tracker, orange = you.'
+            : kind === 'contact' ? 'Step to the frame where the racket meets the ball and click that spot. Near a detected shot it corrects it; elsewhere it adds a shot.'
+              : 'Step to the frame where the ball touches the ground and click that spot.'}
+        </div>
+      )}
+      <div style={row}>
+        <button style={small} onClick={() => step(-5)} aria-label="Back 5 frames">−5</button>
+        <button style={small} onClick={() => step(-1)} aria-label="Back 1 frame" data-testid="aa-fix-back">−1</button>
+        <button style={small} onClick={() => step(1)} aria-label="Forward 1 frame" data-testid="aa-fix-fwd">+1</button>
+        <button style={small} onClick={() => step(5)} aria-label="Forward 5 frames">+5</button>
+        <button style={small} onClick={() => jump(-1)} aria-label="Previous problem">◀ !</button>
+        <button style={small} onClick={() => jump(1)} aria-label="Next problem" data-testid="aa-fix-next">! ▶</button>
+        {showLabels && <span style={note}>{problems.length ? `${problems.length} to look at` : 'all set'}</span>}
+      </div>
+      {mode === 'ball' ? (
+        <div style={row}>
+          <label style={{ ...note, display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+            <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} data-testid="aa-fix-auto" /> follow by itself
+          </label>
+          <button style={small} disabled={!!follower.busy} onClick={() => { commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); }} data-testid="aa-fix-absent">Not in the frame</button>
+        </div>
+      ) : (
+        <div style={row}>
+          <button style={kind === 'contact' ? on : small} onClick={() => setKind('contact')} data-testid="aa-fix-kind-contact">Contact</button>
+          <button style={kind === 'bounce' ? on : small} onClick={() => setKind('bounce')} data-testid="aa-fix-kind-bounce">Bounce</button>
+          <button style={small} onClick={noBounce} data-testid="aa-fix-nobounce">No bounce here</button>
+          <button style={small} onClick={() => {
+            const now = getCurrentTime(); const cur = getAiAnalytics().manual; const k = Math.max(1, slow);
+            const nearAdded = (cur.shots ?? []).find((q) => Math.abs(q.t - now) <= SHOT_REACH_S * k);
+            if (nearAdded) { commit(removeShot(cur, nearAdded.t, slow)); return; }
+            const near = result.shots.filter((s) => s.n).find((s) => Math.abs((manualContactFor(cur, s.t, slow)?.t ?? s.t) - now) <= SHOT_REACH_S * k);
+            if (near) commit(clearContact(clearShot(cur, near.t, shotWindow(near.t, undefined, slow), slow), near.t, slow));
+          }}>Use the tracker here</button>
+        </div>
+      )}
+      <div style={row}>
+        <button style={small} disabled={!past.length || !!follower.busy} onClick={undo} data-testid="aa-fix-undo">Undo</button>
+        {follower.busy && <><span style={note}>{follower.busy}</span><button style={small} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></>}
+      </div>
+      {showLabels && (msg ?? follower.note) && <div style={{ ...note, color: 'var(--cl-accent)' }} data-testid="aa-fix-note">{msg ?? follower.note}</div>}
+    </div>
+  );
+}

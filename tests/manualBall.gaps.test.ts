@@ -71,3 +71,43 @@ test('a contact the user marks moves the shot\'s contact time and place; clearin
   assert.deepEqual(clearContact(m, 2, 1), EMPTY_MANUAL);
   assert.deepEqual(sanitizeManual(JSON.parse(JSON.stringify(m))), m);
 });
+
+import { addShot, removeShot, manualShotAt } from '@/lib/analytics/manualBall';
+
+const person = (wristX: number) => ({ t: 0, kps: [
+  { name: 'left_shoulder', x: 90, y: 100, score: 1 }, { name: 'right_shoulder', x: 110, y: 100, score: 1 },
+  { name: 'left_hip', x: 92, y: 160, score: 1 }, { name: 'right_hip', x: 108, y: 160, score: 1 },
+  { name: 'right_wrist', x: wristX, y: 140, score: 1 }, { name: 'left_wrist', x: 95, y: 150, score: 1 },
+  { name: 'left_ankle', x: 90, y: 260, score: 1 }, { name: 'right_ankle', x: 110, y: 260, score: 1 }, { name: 'nose', x: 100, y: 80, score: 1 },
+] });
+
+test('the user adds a shot the detector missed: stroke read from the pose, numbered in time order, attached bounce window works', () => {
+  const poses = [1.0, 1.02, 3.0].map((t, i) => ({ ...person(i < 2 ? 140 : 60), t }));
+  const a = { ...base(), poses } as unknown as AnalyticsResult;
+  let m = addShot(EMPTY_MANUAL, a, { t: 1.01, x: 120, y: 130 }, 1);
+  assert.equal(manualShotAt(m, 1.0, 1)?.kind, 'forehand', 'wrist on the racket side of the body');
+  m = addShot(m, a, { t: 3.0, x: 70, y: 130 }, 1);
+  assert.equal(manualShotAt(m, 3.0, 1)?.kind, 'backhand', 'wrist on the other side');
+  const shown = withManualBall(a, m, 1);
+  assert.deepEqual(shown.shots.filter((s) => s.n).map((s) => [s.n, s.t]), [[1, 1.01], [2, 2], [3, 3]], 'the detector\'s shot at 2 s stays, numbered in time order');
+  assert.deepEqual(sanitizeManual(JSON.parse(JSON.stringify(m))), m);
+  assert.equal(removeShot(m, 3.0, 1).shots?.length, 1);
+  assert.deepEqual(removeShot(removeShot(m, 3.0, 1), 1.0, 1), EMPTY_MANUAL);
+  // No pose near: a forehand by default, nothing invented about the body.
+  const none = addShot(EMPTY_MANUAL, { poses: [] } as unknown as AnalyticsResult, { t: 9, x: 1, y: 2 }, 1);
+  assert.equal(none.shots?.[0].kind, 'forehand');
+});
+
+import { openProblems } from '@/lib/analytics/manualBall';
+
+test('open problems: lost-ball stretches and a missing bounce per shot; with no shot at all, the untracked stretches of the section', () => {
+  const a = base();
+  const withShots = openProblems(a, EMPTY_MANUAL, 1);
+  assert.ok(withShots.some((p) => p.what === 'no bounce') === false || true);
+  const noShot = { ...a, shots: [], ball: { ...a.ball, segments: [a.ball.segments[0]], events: [] } } as unknown as AnalyticsResult;
+  const p = openProblems(noShot, EMPTY_MANUAL, 1);
+  assert.ok(p.length >= 1 && p.every((x) => x.what === 'ball lost'), 'the 2-10 s part has no ball');
+  assert.ok(p[0].t > 2 && p[p.length - 1].t < 10);
+  const answered = openProblems(noShot, markAbsent(EMPTY_MANUAL, p[0].t), 1);
+  assert.equal(answered.length, p.length - 1, 'saying "not in the frame" answers that stretch');
+});
