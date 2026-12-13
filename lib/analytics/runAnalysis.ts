@@ -27,7 +27,7 @@ import { detectLockedPose, TRACK_QUALITY } from '@/lib/mediapipePose';
 
 import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
 
-const DETECT_W = 640;
+export const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
 export const ANALYSIS_RATES = [0.25, 0.15, 0.1] as const;
 const POSE_MAX_HZ = 30;

@@ -301,7 +301,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       )}
 
       {result && (
-        <AaRow sl={showLabels} testId="aa-ballhelp" icon={<MousePointerClick size={18} />} label="Check the ball" accent={needHelp > 0}
+        <AaRow sl={showLabels} testId="aa-ballhelp" icon={<MousePointerClick size={18} />} label="Fix the ball" accent={needHelp > 0}
           sub={needHelp > 0 ? `${needHelp} spot${needHelp === 1 ? '' : 's'} where the ball was lost: tap it` : st.manual.bounces.length || st.manual.none.length || st.manual.points.length ? 'your taps are used' : 'the tracker is sure: optional'}
           disabled={busy} onPress={() => setBallHelp(true)} />
       )}

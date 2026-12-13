@@ -18,7 +18,9 @@ export interface AbsentAt { t: number }
 export interface ManualBounce { t: number; x: number; y: number }
 /** The user says this shot's ball has no bounce in the video (left the frame, hit the net...). */
 export interface NoBounce { shotT: number; none: true }
-export interface ManualBall { bounces: ManualBounce[]; none: NoBounce[]; points: ManualPoint[]; absent: AbsentAt[] }
+/** The user says: the racket met the ball HERE (video time and place). `shotT` = the shot's tracker time it corrects. */
+export interface ManualContact { shotT: number; t: number; x: number; y: number }
+export interface ManualBall { bounces: ManualBounce[]; none: NoBounce[]; points: ManualPoint[]; absent: AbsentAt[]; contacts?: ManualContact[] }
 
 export const EMPTY_MANUAL: ManualBall = { bounces: [], none: [], points: [], absent: [] };
 
@@ -102,25 +104,84 @@ export function clearGap(m: ManualBall, g: TrackGap): ManualBall {
   return { ...m, points: m.points.filter((p) => !(p.t >= g.t0 && p.t <= g.t1)), absent: m.absent.filter((a) => !(a.t >= g.t0 && a.t <= g.t1)) };
 }
 
-/**
- * The analysis with the user's ball positions added to the ball track (as short pieces: points the tail and the other effects
- * can use). Nothing is changed when the user placed nothing. Positions closer than `joinS` (video seconds per slow-motion factor)
- * are one piece; pieces keep the tracker's data type, with a constant fit.
- */
-export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number): AnalyticsResult {
-  if (!m.points.length) return a;
-  const joinS = 0.5 * Math.max(1, slow);
+/** How far (video seconds per slow factor) around a point the user placed or an "not in the frame" the tracker is overruled. */
+const OVERRULE_FRAMES_S = 0.04;
+/** Placed points closer than this (real seconds) are one piece of the user's track. */
+const JOIN_REAL_S = 0.5;
+
+/** A contact the user marked for this shot (within one shot's reach of the tracker's time), or null. */
+export function manualContactFor(m: ManualBall, shotT: number, slow: number): ManualContact | null {
+  const lim = SAME_SHOT_S * Math.max(1, slow);
+  return (m.contacts ?? []).find((c) => Math.abs(c.shotT - shotT) <= lim) ?? null;
+}
+export function placeContact(m: ManualBall, shotT: number, c: { t: number; x: number; y: number }, slow: number): ManualBall {
+  const lim = SAME_SHOT_S * Math.max(1, slow);
+  return { ...m, contacts: [...(m.contacts ?? []).filter((q) => Math.abs(q.shotT - shotT) > lim), { shotT, t: c.t, x: c.x, y: c.y }] };
+}
+export function clearContact(m: ManualBall, shotT: number, slow: number): ManualBall {
+  const lim = SAME_SHOT_S * Math.max(1, slow);
+  const left = (m.contacts ?? []).filter((q) => Math.abs(q.shotT - shotT) > lim);
+  const { contacts: _drop, ...rest } = m; void _drop;
+  return left.length ? { ...rest, contacts: left } : rest;
+}
+
+/** The user's track: the placed points in time order, in pieces (a new piece when two points are far apart in time). */
+export function manualPieces(m: ManualBall, slow: number): ManualPoint[][] {
+  const joinS = JOIN_REAL_S * Math.max(1, slow);
   const pieces: ManualPoint[][] = [];
   for (const p of [...m.points].sort((x, y) => x.t - y.t)) {
     const last = pieces[pieces.length - 1];
     if (last && p.t - last[last.length - 1].t <= joinS) last.push(p); else pieces.push([p]);
   }
-  const segs: BallSegment[] = pieces.map((pc, i) => ({
+  return pieces;
+}
+
+/**
+ * The analysis with the user's say applied (the user is always in control):
+ *  - where the user placed the ball (a piece of points), the tracker's own points in that stretch of time are REMOVED, so a
+ *    wrong ball track is replaced, not just added to; the stretch is first point to last point of the piece;
+ *  - where the user said "not in the frame", the tracker's points at that moment are removed;
+ *  - the user's points become ball track pieces the tail and the other effects use;
+ *  - a contact the user marked moves that shot's contact time and place.
+ * Nothing changes when the user said nothing. `slow` = how many times slower than real life the clip plays.
+ */
+export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number): AnalyticsResult {
+  const contacts = m.contacts ?? [];
+  if (!m.points.length && !m.absent.length && !contacts.length) return a;
+  const k = Math.max(1, slow);
+  const pieces = manualPieces(m, slow);
+  const pad = OVERRULE_FRAMES_S * k;
+  const spans: Array<[number, number]> = [
+    ...pieces.map((pc) => [pc[0].t - pad, pc[pc.length - 1].t + pad] as [number, number]),
+    ...m.absent.map((x) => [x.t - pad, x.t + pad] as [number, number]),
+  ];
+  const overruled = (t: number) => spans.some(([lo, hi]) => t >= lo && t <= hi);
+  const kept: BallSegment[] = [];
+  for (const g of a.ball.segments) {
+    if (!spans.some(([lo, hi]) => g.end >= lo && g.start <= hi)) { kept.push(g); continue; }
+    // Split the segment where the user's say starts and ends: the pieces left keep the tracker's own fit.
+    let run: BallSegment['points'] = [];
+    const flush = () => {
+      if (run.length >= 2) kept.push({ ...g, start: run[0].t, end: run[run.length - 1].t, points: run });
+      run = [];
+    };
+    for (const p of g.points) { if (overruled(p.t)) flush(); else run.push(p); }
+    flush();
+  }
+  const mine: BallSegment[] = pieces.map((pc, i) => ({
     track: 100000 + i, start: pc[0].t, end: pc[pc.length - 1].t,
     points: pc.map((p) => ({ t: p.t, x: p.x, y: p.y, rawX: p.x, rawY: p.y, score: 1, interpolated: false })),
     fitX: { coef: [pc[0].x], t0: pc[0].t, s: 1 }, fitY: { coef: [pc[0].y], t0: pc[0].t, s: 1 }, rmsPx: 0, confidence: 1,
   }));
-  return { ...a, ball: { ...a.ball, segments: [...a.ball.segments, ...segs] } };
+  // A tracker bounce / deflection inside a stretch the user replaced is not trusted any more: the user says bounce taps.
+  const events = a.ball.events.filter((e) => !pieces.some((pc) => e.t >= pc[0].t - pad && e.t <= pc[pc.length - 1].t + pad));
+  const shots = contacts.length
+    ? a.shots.map((s) => {
+        const c = s.n ? manualContactFor(m, s.t, slow) : null;
+        return c ? { ...s, t: c.t, contact: { x: c.x, y: c.y } } : s;
+      })
+    : a.shots;
+  return { ...a, shots, ball: { ...a.ball, segments: [...kept, ...mine].sort((p, q) => p.start - q.start), events } };
 }
 
 export type BounceState = 'tracker' | 'you' | 'none' | 'missing';
@@ -145,5 +206,6 @@ export function sanitizeManual(raw: unknown): ManualBall {
   const none = (Array.isArray(o.none) ? o.none : []).filter((n): n is NoBounce => !!n && num((n as NoBounce).shotT)).map((n) => ({ shotT: n.shotT, none: true as const }));
   const pts = (Array.isArray((raw as { points?: unknown })?.points) ? (raw as { points: unknown[] }).points : []).filter((b): b is ManualPoint => !!b && num((b as ManualPoint).t) && num((b as ManualPoint).x) && num((b as ManualPoint).y)).map((b) => ({ t: b.t, x: b.x, y: b.y }));
   const abs = (Array.isArray((raw as { absent?: unknown })?.absent) ? (raw as { absent: unknown[] }).absent : []).filter((b): b is AbsentAt => !!b && num((b as AbsentAt).t)).map((b) => ({ t: b.t }));
-  return { bounces, none, points: pts, absent: abs };
+  const contacts = (Array.isArray((raw as { contacts?: unknown })?.contacts) ? (raw as { contacts: unknown[] }).contacts : []).filter((c): c is ManualContact => !!c && num((c as ManualContact).shotT) && num((c as ManualContact).t) && num((c as ManualContact).x) && num((c as ManualContact).y)).map((c) => ({ shotT: c.shotT, t: c.t, x: c.x, y: c.y }));
+  return contacts.length ? { bounces, none, points: pts, absent: abs, contacts } : { bounces, none, points: pts, absent: abs };
 }
