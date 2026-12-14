@@ -26,8 +26,8 @@ test('bright ball finder: finds a small white ball that moves slowly; drops stat
   let early: ReturnType<BrightBallFinder['step']> = { candidates: [] };
   for (let i = 0; i < 40; i++) {
     const f = frame(i);
-    disc(f, 60 + i * 1.5, 100 + i * 0.5, 3.2);            // the ball: 1.5 px per frame
-    disc(f, 250, 40, 3.2);                                 // a static glint of the same size (a net knot, a sign)
+    disc(f, 60 + i * 1.5, 100 + i * 0.5, 2.4);            // the ball: 1.5 px per frame
+    disc(f, 250, 40, 2.4);                                 // a static glint of the same size (a net knot, a sign)
     rect(f, 20, 170, 200, 3);                              // a white line: long and thin
     rect(f, 230, 120, 60, 60);                             // a big white area (a shirt, the sky)
     last = finder.step(f);
@@ -45,7 +45,7 @@ test('bright ball finder: a ball-sized blob with no darker surround (a bright pa
   const finder = new BrightBallFinder(W, H);
   const f = frame(1);
   rect(f, 100, 60, 60, 60, 240);       // a large light area
-  disc(f, 130, 90, 3.2, 255);          // a "ball" inside it: no darker ring
+  disc(f, 130, 90, 2.4, 255);          // a "ball" inside it: no darker ring
   const c = finder.step(f).candidates;
   assert.ok(!c.some((q) => Math.hypot(q.x - 130, q.y - 90) < 4));
 });
