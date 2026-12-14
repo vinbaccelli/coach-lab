@@ -21,6 +21,7 @@ import { MAX_TRACK_POSES, splitAtGaps, TRACK_GAP_SPLIT_SEC } from '@/lib/aiTrack
 import { NO_PLAYER, pickPlayer, type PlayerPick } from '@/lib/analytics/followPlayer';
 import { detectionLag, DUPLICATE_FRAME_DIFF, evenFrameTimes, MAX_DETECTION_LAG, meanFrameDiff } from '@/lib/analytics/ball/frameSampling';
 import { BackgroundBallFinder, detectMovingBalls, mergeCandidates } from '@/lib/analytics/ball/motionDetect';
+import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
 import { detectLockedPose, TRACK_QUALITY } from '@/lib/mediapipePose';
@@ -31,6 +32,10 @@ export const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
 export const ANALYSIS_RATES = [0.25, 0.15, 0.1] as const;
 const POSE_MAX_HZ = 30;
+/** The bright-ball finder adds at most this many candidates per frame, scored lower than the others (the tracker's flight fit decides). */
+const BRIGHT_PER_FRAME = 8;
+/** Above 1: where the motion finders also find things, the bright candidates must not be crowded out (measured on the 960 fps clip: weight 0.7 gave 0% of the ball path, 1.2 gave 94%). */
+const BRIGHT_WEIGHT = 1.2;
 /** No frame for this long (and not inside a skeleton call) = playback has stalled: try to resume it. */
 const STALL_MS = 6000;
 /** At the end of the section the last frame may never arrive: finish after this long without one. */
@@ -84,6 +89,8 @@ export async function runAnalysis(
     // The slow-ball finder (motionDetect.ts BackgroundBallFinder): adds finds where the frame difference has none, for a
     // ball that drifts too slowly between nearby frames (slow motion, a ball high in the air at its peak).
     const slowFinder = new BackgroundBallFinder(cw, ch);
+    // The bright-ball finder: a small WHITE ball in slow motion, which the two motion finders cannot see (KNOWN_ISSUES 093).
+    const brightFinder = new BrightBallFinder(cw, ch);
     const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('No 2D canvas available.');
 
@@ -151,10 +158,12 @@ export async function runAnalysis(
           const fpsNow = dts.length > 5 ? 1 / Math.max(1e-3, median(dts.slice(-30))) : 30;
           const lag = detectionLag(fpsNow);
           const slow = slowFinder.step(rgba);
+          const bright = brightFinder.step(rgba).candidates.slice(0, BRIGHT_PER_FRAME).map((c) => ({ ...c, score: c.score * BRIGHT_WEIGHT }));
           if (prev.length >= 2 * lag) {
             const r = detectMovingBalls(rgba, prev[prev.length - lag], prev[prev.length - 2 * lag], cw, ch);
             if (r.cameraMoved) cameraMoves++;
-            const found = r.cameraMoved ? r.candidates : mergeCandidates(r.candidates, slow.candidates, 4);
+            const moving = r.cameraMoved ? r.candidates : mergeCandidates(r.candidates, slow.candidates, 4);
+            const found = mergeCandidates(moving, bright, 4, 14);
             cands = found.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
           }
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
