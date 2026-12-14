@@ -167,7 +167,7 @@ export function matchFingerprint(saved: VideoFingerprint, candidate: VideoFinger
     return { ok: false, reason: `different resolution (${saved.width}×${saved.height} vs ${candidate.width}×${candidate.height})` };
   }
   if (Math.abs(saved.durationSec - candidate.durationSec) > DURATION_TOLERANCE_SEC) {
-    return { ok: false, reason: `different length (${saved.durationSec.toFixed(1)} s vs ${candidate.durationSec.toFixed(1)} s)` };
+    return { ok: false, reason: `different length: the saved work is from a ${saved.durationSec.toFixed(1)} s clip, this video is ${candidate.durationSec.toFixed(1)} s` };
   }
   if (saved.sig && candidate.sig) {
     const d = hammingHex(saved.sig, candidate.sig);

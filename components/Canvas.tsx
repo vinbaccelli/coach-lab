@@ -3049,6 +3049,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     /** Where the video sits in the canvas (the same map the overlay is drawn with), from the last frame. */
     const aiMapRef = useRef<{ dx: number; dy: number; sx: number; sy: number } | null>(null);
     const aiPickDownRef = useRef<{ id: number; x: number; y: number } | null>(null);
+    /** The locked track whose "Following locked player" tag is showing, and since when (hidden after 3 s). */
+    const lockedTagSeenRef = useRef<{ track: object; since: number } | null>(null);
     /** Fill the pending lock's box/keypoints from a live pose (never writes the display). */
     const noteLivePoseForLock = (kps: Array<{ x: number; y: number; score: number; name: string }> | null) => {
       if (lockCapturePendingRef.current <= 0 || !kps) return;
@@ -7700,8 +7702,14 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           ) {
             const track = findBakedTrack(video.currentTime);
             if (track?.locked) {
+              // Shown for 3 s when a locked track comes into view, then hidden (bug list 4a: it covered the video for minutes).
+              const seen = lockedTagSeenRef.current;
+              const now = performance.now();
+              if (!seen || seen.track !== track) lockedTagSeenRef.current = { track, since: now };
               const tb = poseBox(lookupBakedPose(video.currentTime));
-              if (tb) drawTag(tb, 'Following locked player', false);
+              if (tb && now - (lockedTagSeenRef.current?.since ?? now) < 3000) drawTag(tb, 'Following locked player', false);
+            } else {
+              lockedTagSeenRef.current = null;
             }
           }
         }
@@ -8680,7 +8688,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const last = lastClickPosRef.current;
           const timeSinceLast = now - lastClickTimeRef.current;
           const distSinceLast = last ? Math.hypot(pos.x - last.x, pos.y - last.y) : Infinity;
-          const isDoubleClick = timeSinceLast < 400 || distSinceLast < 8;
+          // A double click is quick AND in the same place (as the joint chain below), measured in screen pixels:
+          // with OR, two fast clicks anywhere or a turning point near the last click ended the path (zoom made 8 px huge).
+          const isDoubleClick = timeSinceLast < 400 && distSinceLast * zoomRef.current < 8;
 
           if (isDoubleClick && manualSwingActiveRef.current) {
             finishManualSwingPath();
@@ -9943,6 +9953,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
+      // ── AI Analytics picker: a drag of 12 px or more is a pan, not a pick (the pick is taken on lift, see onPointerUp) ──
+      {
+        const pd = aiPickDownRef.current;
+        if (pd && pd.id === e.pointerId && !isPanningRef.current && Math.hypot(e.clientX - pd.x, e.clientY - pd.y) >= 12) {
+          isPanningRef.current = true;
+          panStartRef.current = { x: pd.x, y: pd.y, px: panXRef.current, py: panYRef.current };
+        }
+      }
+
       // ── Pan drag ────────────────────────────────────────────────────────
       if (isPanningRef.current && panStartRef.current) {
         const canvas = canvasRef.current;
@@ -10135,6 +10154,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         if (e.type === 'pointerup' && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12 && remainingTouch === 0) {
           deliverAiPick(clientToLogical(e.clientX, e.clientY));
         }
+        // The drag that moved the video (onPointerMove) ends with the finger.
+        if (isPanningRef.current) { isPanningRef.current = false; panStartRef.current = null; }
         return;
       }
 

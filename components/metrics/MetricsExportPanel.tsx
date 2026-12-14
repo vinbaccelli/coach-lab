@@ -1243,7 +1243,7 @@ export default function MetricsExportPanel({
             <div data-testid="export-estimate" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.06)' }}>
               <span style={{ fontSize: 15, fontWeight: 800 }}>
                 {selected ? `≈ ${formatMegabytes(estimateBytes)}` : '≈ — MB'}
-                <span style={{ fontSize: 12, fontWeight: 500, opacity: 0.75 }}> estimated (approximate)</span>
+                <span style={{ fontSize: 12, fontWeight: 500, opacity: 0.75 }}> estimated (a phone can make it up to 2× larger)</span>
               </span>
               <span style={muted}>
                 {selected

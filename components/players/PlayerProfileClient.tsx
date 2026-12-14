@@ -422,6 +422,9 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
           />
         </label>
         <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
+          {/* V2: a "Photo URL" text field. Commented out (bug list 3b): after a photo upload it showed the long storage
+              address above Date of birth. The photo is set with the avatar upload above (PlayerAvatar); photo_url is
+              still saved from there.
           <label style={lb}>
             Photo URL
             <input
@@ -431,6 +434,7 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
               placeholder="https://…"
             />
           </label>
+          */}
           <label style={lb}>
             Date of birth
             <input

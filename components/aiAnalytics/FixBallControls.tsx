@@ -42,13 +42,15 @@ export interface FixBallControlsProps {
   onSeek: (t: number) => void;
   setPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
   showLabels: boolean;
+  /** Undo history. Kept by the panel, so it survives switching Fix the ball / Contact and bounce off and on. */
+  past: ManualBall[];
+  setPast: React.Dispatch<React.SetStateAction<ManualBall[]>>;
 }
 
-export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, setPicker, showLabels }: FixBallControlsProps) {
+export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
   const [kind, setKind] = useState<EventKind>('contact');
   const [auto, setAuto] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
-  const [past, setPast] = useState<ManualBall[]>([]);
   const follower = useFollowBall(videoSrc, result);
   const frameDt = 1 / Math.max(1, result.fps);
   const problems = useMemo(() => openProblems(shown, manual, slow), [shown, manual, slow]);
@@ -61,8 +63,8 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   const commit = useCallback((next: ManualBall) => {
     setPast((p) => [...p.slice(-40), getAiAnalytics().manual]);
     setAiAnalytics({ manual: next });
-  }, []);
-  const undo = () => setPast((p) => { if (!p.length) return p; setAiAnalytics({ manual: p[p.length - 1] }); return p.slice(0, -1); });
+  }, [setPast]);
+  const undo = () => { if (!past.length) return; setAiAnalytics({ manual: past[past.length - 1] }); setPast(past.slice(0, -1)); };
 
   useEffect(() => {
     const onPick = (p: { x: number; y: number; time: number }) => {

@@ -29,7 +29,7 @@ import type { CanvasHandle } from '@/components/Canvas';
 import CourtMarkDialog, { type MarkFrame } from '@/components/aiAnalytics/CourtMarkDialog';
 import FixBallControls, { type FixMode } from '@/components/aiAnalytics/FixBallControls';
 import { drawFixOverlay } from '@/lib/analytics/drawFix';
-import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, manualBounceFor } from '@/lib/analytics/manualBall';
+import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, manualBounceFor, type ManualBall } from '@/lib/analytics/manualBall';
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
@@ -142,6 +142,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const court = st.court;
   const cal = useMemo(() => calibrateCamera(court.marks), [court.marks]);
   // The marking dialog: closed, or open (for an effect that needs it, turned on once the marks allow it).
+  // Undo history of Fix the ball / Contact and bounce: here, not in FixBallControls, which unmounts when both are off.
+  const [fixPast, setFixPast] = useState<ManualBall[]>([]);
+  useEffect(() => { setFixPast([]); }, [videoSrc]);
   const [markFor, setMarkFor] = useState<{ focus?: 'net' | 'court'; then?: AiEffectKey } | null>(null);
   const slow = court.slowFactor;
   const netOnly = useMemo(() => netRefFromMarks(court.marks), [court.marks]);
@@ -238,7 +241,10 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       setPhase('rendering');
       setProgress({ label: 'Generating the video…', frac: 0 });
       const src = await (await fetch(videoSrc, { signal: ac.signal })).blob();
-      const quality = exportQualityOptions(r.w, r.h).find((q) => q.id === '1080p' && !q.disabled)
+      // On a phone (coarse pointer) 720p first: the 1080p recording plus the result video was killed by the phone (memory)
+      // at the end of Generate (docs/KNOWN_ISSUES.md 094).
+      const phone = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+      const quality = (phone ? null : exportQualityOptions(r.w, r.h).find((q) => q.id === '1080p' && !q.disabled))
         ?? exportQualityOptions(r.w, r.h).find((q) => q.id === '720p' && !q.disabled)
         ?? exportQualityOptions(r.w, r.h)[2];
       // The skeleton, the coach's drawings and the data column come from the canvas's own export overlay (the same
@@ -308,6 +314,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const toggleEffect = (e: EffectInfo) => {
     const on = st.options[e.key];
     if (!on && !hasNeeds(e)) { setMarkFor({ focus: e.needs === 'net' ? 'net' : 'court', then: e.key }); return; }
+    // Net taps saved with the video (lib/analytics/persist.ts): open them to check, Save switches the effect on.
+    if (!on && e.needs === 'net' && !cal?.P && netOnly) { setMarkFor({ focus: 'net', then: e.key }); return; }
     setOpt(e.key, !on);
   };
   const shots = shown?.shots.filter((s) => s.n) ?? [];
@@ -324,6 +332,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if (!hasNeeds(e)) return e.needs === 'net' ? 'tap to mark the net' : 'tap to mark the court';
     if (e.key === 'netClearance' && st.options.netClearance && !cal?.P && netOnly) return '≈ approximate (net taps only)';
     if (e.key === 'netClearance' && st.options.netClearance && slow === 1) return 'slow motion? set it below';
+    // The net taps are saved with the video, so this row only switches: say where to change them (it opened nothing before).
+    if (e.key === 'netClearance' && !st.options.netClearance && !cal?.P && netOnly) return 'net taps saved · tap to check them';
     return e.hint ?? null;
   };
 
@@ -358,7 +368,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
             disabled={busy} onPress={() => { if (fixMode !== 'events') onPause(); setFixMode(fixMode === 'events' ? null : 'events'); }} />
           {fixMode && shown && (
             <FixBallControls mode={fixMode} result={result} shown={shown} videoSrc={videoSrc} slow={slow} manual={st.manual}
-              getCurrentTime={getCurrentTime} onSeek={onSeek} setPicker={setPicker} showLabels={showLabels} />
+              getCurrentTime={getCurrentTime} onSeek={onSeek} setPicker={setPicker} showLabels={showLabels} past={fixPast} setPast={setFixPast} />
           )}
         </>
       )}
@@ -382,7 +392,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       {/* ── Court, net and camera ───────────────────────────────── */}
       <AaTitle sl={showLabels}>Court and camera</AaTitle>
       <AaRow sl={showLabels} testId="aa-mark" icon={<Crosshair size={18} />} label={cal ? 'Court marked' : 'Mark court and net'} active={!!cal}
-        sub={cal ? `${cal.floorMarks} floor${cal.P ? ` + ${cal.raisedMarks} net` : ', net not marked'} · ${cal.rmsPx.toFixed(1)} px${cal.worst.px > 4 ? ` · check ${MARK_LABELS[cal.worst.name]}` : ''}` : 'for net clearance, placement map, speed from behind'}
+        sub={!cal && netOnly ? 'net marked (taps saved) · tap to re-mark or add the court' : cal ? `${cal.floorMarks} floor${cal.P ? ` + ${cal.raisedMarks} net` : ', net not marked'} · ${cal.rmsPx.toFixed(1)} px${cal.worst.px > 4 ? ` · check ${MARK_LABELS[cal.worst.name]}` : ''}` : 'for net clearance, placement map, speed from behind'}
         disabled={busy} onPress={() => setMarkFor({})} />
       {court.marks.length > 0 && showLabels && (
         <AaRow sl={showLabels} testId="aa-clear-marks" icon={<Trash2 size={18} />} label="Clear marks" destructive disabled={busy} onPress={() => setAiAnalytics({ court: { ...court, marks: [] } })} />

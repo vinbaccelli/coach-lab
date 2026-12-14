@@ -77,9 +77,22 @@ export function racketLike(seg: BallSegment, poses: ReadonlyArray<{ t: number; k
   return judged >= 4 && near / judged >= share;
 }
 
-/** The pieces worth drawing as the ball's trail: the tracker's without the racket-like ones, plus all of the user's. */
-export function drawableSegments(segments: readonly BallSegment[], poses: ReadonlyArray<{ t: number; kps: readonly Kp[] | null }>): BallSegment[] {
-  return segments.filter((s) => !racketLike(s, poses));
+/** Seconds of video around a contact (before, after; × slow motion) where the ball is at the hand anyway: never filtered there. */
+export const CONTACT_KEEP_BEFORE_S = 0.5;
+export const CONTACT_KEEP_AFTER_S = 0.3;
+
+/**
+ * The pieces worth drawing as the ball's trail: the tracker's without the racket-like ones, plus all of the user's.
+ * A piece that overlaps a shot's contact window is always kept: the ball arriving at the racket is near the wrist too, and
+ * dropping it cut the trail before contact (measured: 3 of 4 shots on fh / sinner12 lost the trail before contact).
+ */
+export function drawableSegments(
+  segments: readonly BallSegment[], poses: ReadonlyArray<{ t: number; kps: readonly Kp[] | null }>,
+  contactTimes: readonly number[] = [], slow = 1,
+): BallSegment[] {
+  const k = Math.max(1, slow);
+  const atContact = (s: BallSegment) => contactTimes.some((c) => s.start <= c + CONTACT_KEEP_AFTER_S * k && s.end >= c - CONTACT_KEEP_BEFORE_S * k);
+  return segments.filter((s) => atContact(s) || !racketLike(s, poses));
 }
 export interface PlayerRing { cx: number; cy: number; rx: number; ry: number }
 

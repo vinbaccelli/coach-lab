@@ -214,3 +214,18 @@ test('a tracker piece that stays at the racket hand is left out of the trail; a 
   assert.deepEqual(drawableSegments([racket, flight, mine] as never, poses as never).map((s) => s.track), [2, 100000]);
   assert.equal(racketLike(racket as never, [] as never), false, 'no pose: nothing is dropped');
 });
+
+test('around a contact the racket filter keeps the tracker piece: the ball arriving at the racket is near the wrist too', () => {
+  const person = (t: number) => ({ t, kps: [
+    { name: 'left_shoulder', x: 90, y: 100, score: 1 }, { name: 'right_shoulder', x: 110, y: 100, score: 1 },
+    { name: 'left_hip', x: 92, y: 160, score: 1 }, { name: 'right_hip', x: 108, y: 160, score: 1 },
+    { name: 'right_wrist', x: 140, y: 140, score: 1 },
+  ] });
+  const poses = Array.from({ length: 80 }, (_, i) => person(i * 0.05));
+  const piece = (track: number, t0: number) => ({ track, start: t0, end: t0 + 0.55, points: Array.from({ length: 12 }, (_, i) => ({ t: t0 + i * 0.05, x: 145, y: 138, score: 1, interpolated: false })), fitX: { coef: [0], t0: 0, s: 1 }, fitY: { coef: [0], t0: 0, s: 1 }, rmsPx: 0, confidence: 1 });
+  const incoming = piece(1, 1.5); // 1.5-2.05 s, contact at 2.0 s
+  const far = piece(2, 3.0); // 3.0-3.55 s, no contact near
+  assert.equal(racketLike(incoming as never, poses as never), true, 'judged alone it looks like the racket');
+  assert.deepEqual(drawableSegments([incoming, far] as never, poses as never, [2.0]).map((s) => s.track), [1], 'kept at the contact, dropped far from it');
+  assert.deepEqual(drawableSegments([incoming, far] as never, poses as never, [3.9], 4).map((s) => s.track), [2], 'the window scales with slow motion');
+});
