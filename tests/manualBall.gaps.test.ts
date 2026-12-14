@@ -227,5 +227,7 @@ test('around a contact the racket filter keeps the tracker piece: the ball arriv
   const far = piece(2, 3.0); // 3.0-3.55 s, no contact near
   assert.equal(racketLike(incoming as never, poses as never), true, 'judged alone it looks like the racket');
   assert.deepEqual(drawableSegments([incoming, far] as never, poses as never, [2.0]).map((s) => s.track), [1], 'kept at the contact, dropped far from it');
-  assert.deepEqual(drawableSegments([incoming, far] as never, poses as never, [3.9], 4).map((s) => s.track), [2], 'the window scales with slow motion');
+  // Contact at 4.5 s: in real time (window 4.0-4.8 s) it reaches neither piece; at 4x slow motion (2.5-5.7 s) it reaches the far one only.
+  assert.deepEqual(drawableSegments([incoming, far] as never, poses as never, [4.5], 1).map((s) => s.track), [], 'outside the window both are dropped');
+  assert.deepEqual(drawableSegments([incoming, far] as never, poses as never, [4.5], 4).map((s) => s.track), [2], 'the window scales with slow motion');
 });
