@@ -2574,3 +2574,17 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Note.** Each tap on the sheet saves at once (there is no Save button), so each answer or comment edit is its own timeline entry.
 
 **Class of mistake.** A summary that reduced information to a count when the data to show it was already there. **Severity.** Medium. Fault: earlier design (mine).
+
+## 092 — AI Analytics: the user's clicks were lost when the same video was loaded again
+**Symptom.** After "Fix the ball" clicks and a generated video, loading the same file again (a reload, or opening it a second time) started from scratch: the user's path, contact, bounce and net marks were gone and the next video looked like a regression (reported 2026-12-14).
+
+**Root cause (from the code).** `bindAiAnalyticsVideo(src)` in `lib/analytics/store.ts` treats a different blob address as a different video and clears everything; the blob address of a loaded file is new at every load, and the state was kept in memory only.
+
+**Fix.** The user's work (clicks, bounces, contacts, added shots) and the court and net marks are saved in the browser under a fingerprint of the video file (`lib/analytics/persist.ts`: size + hash of the first and last 64 KB) and put back when the same file is loaded again. The analysis itself is not saved. **Severity.** High (lost user work). Fault: earlier design. **Class of mistake.** Keying saved work on an address that changes, instead of on the file.
+
+## 093 — AI Analytics: a small WHITE ball in a slow-motion clip is not found by the ball finders (open)
+**Symptom.** On the 960 fps Sinner clip (shown at 60 fps) the ball is clearly visible to a person but the analysis finds "0 shots · 24 ball flights" in its first 15 s, and the track covers only about half of the flight (reported 2026-12-14).
+
+**Root cause (measured, one verified frame).** At t = 5.5 s the ball is at (243, 374) in the 640-wide analysis frame: pure white (255, 255, 255), about 6 px across, on a dark net. (a) `ballColourScore` (`lib/analytics/ball/motionDetect.ts`) scores yellow-green and gives 0 for a white ball. (b) The two motion finders found no candidate within 14 px of it in the 7 frames around that time, at frame gaps of 3, 8 and 16 frames (`detectMovingBalls` and `BackgroundBallFinder`): in slow motion the ball moves about 1.5 px per frame. (c) A plain "compact bright blob with a dark surround" detector finds about 60 blobs per frame there (sky, signs, lines), so it needs static-clutter suppression (a blob that stays within 3 px for more than 1 s is clutter; the ball moves about 90 px in that time).
+
+**Proposed fix (not done, awaiting approval).** Add a bright-blob finder with static-clutter suppression to the candidates, feeding the same tracker; measure before and after on this clip and on the fh clip, with timing (CLAUDE.md section 7). **Severity.** High for slow-motion footage. Fault: earlier design (the finders were tuned on yellow balls at normal speed). **Class of mistake.** Assuming the ball's colour and its speed.

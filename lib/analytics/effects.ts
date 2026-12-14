@@ -24,7 +24,9 @@ const len = (p: TailPoint[]) => p.reduce((s, q, i) => (i ? s + Math.hypot(q.x - 
 export function ballTail(segments: readonly BallSegment[], t: number, videoW: number): TailPoint[] {
   const here = segments.filter((s) => s.start <= t && t <= s.end + 0.2);
   if (!here.length) return [];
-  const cur = here.reduce((b, s) => (s.confidence * s.points.length > b.confidence * b.points.length ? s : b));
+  // What the user clicked (lib/analytics/manualBall.ts: track >= 100000) wins over any tracker piece that overlaps it.
+  const pool = here.some((s) => s.track >= 100000) ? here.filter((s) => s.track >= 100000) : here;
+  const cur = pool.reduce((b, s) => (s.confidence * s.points.length > b.confidence * b.points.length ? s : b));
   const used = new Set<BallSegment>([cur]);
   let tail: TailPoint[] = cur.points.filter((p) => p.t <= t).map((p) => ({ x: p.x, y: p.y, t: p.t }));
   if (!tail.length) return [];

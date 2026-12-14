@@ -33,6 +33,7 @@ import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, man
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
+import { fingerprintBlob, isEmptyManual, loadWork, saveWork } from '@/lib/analytics/persist';
 import { exportEditedVideo } from '@/lib/cropExport';
 import { exportQualityOptions } from '@/lib/exportEstimate';
 import { drawVideoWatermark } from '@/lib/videoWatermark';
@@ -87,6 +88,38 @@ type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
+  // The user's clicks and court marks are kept in the browser under a fingerprint of the video FILE, and put back when the same
+  // file is loaded again (the blob address changes at every load, which used to drop everything).
+  const fingerprint = useRef<string | null>(null);
+  useEffect(() => {
+    fingerprint.current = null;
+    if (!videoSrc) return;
+    let live = true;
+    void (async () => {
+      try {
+        const blob = await (await fetch(videoSrc)).blob();
+        const fp = await fingerprintBlob(blob);
+        if (!live) return;
+        const saved = loadWork(fp);
+        const cur = getAiAnalytics();
+        if (saved && cur.src === videoSrc) {
+          const patch: Partial<typeof cur> = {};
+          if (isEmptyManual(cur.manual) && !isEmptyManual(saved.manual)) patch.manual = saved.manual;
+          if (!cur.court.marks.length && saved.court) patch.court = saved.court;
+          if (Object.keys(patch).length) setAiAnalytics(patch);
+        }
+        fingerprint.current = fp; // saving starts only now, so an empty start never overwrites the saved work
+        saveWork(fp, { manual: getAiAnalytics().manual, court: getAiAnalytics().court });
+      } catch { /* no fingerprint: the work stays in memory only */ }
+    })();
+    return () => { live = false; };
+  }, [videoSrc]);
+  useEffect(() => {
+    const fp = fingerprint.current;
+    if (!fp) return;
+    const id = window.setTimeout(() => saveWork(fp, { manual: st.manual, court: st.court }), 400);
+    return () => window.clearTimeout(id);
+  }, [st.manual, st.court]);
   const result = st.src === videoSrc ? st.result : null;
 
   const [phase, setPhase] = useState<Phase>('idle');

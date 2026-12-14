@@ -4340,6 +4340,14 @@ function Home() {
     if (!precisionAvailable && precisionDrawEnabled) setPrecisionDrawEnabled(false);
   }, [precisionAvailable, precisionDrawEnabled]);
 
+  /** The always-available Precision button (under the Hand button): turns precision on or off without changing the tool. */
+  const handlePrecisionButton = useCallback(() => {
+    setPrecisionDrawEnabled((prev) => {
+      const next = !prev;
+      if (next && typeof window !== 'undefined' && !hasSeenPrecisionInstructions()) queueMicrotask(() => setPrecisionInstructionsOpen(true));
+      return next;
+    });
+  }, []);
   const handlePrecisionDrawToggle = useCallback(() => {
     setPrecisionDrawEnabled((prev) => {
       const next = !prev;
@@ -8308,6 +8316,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   panModeEnabled={panModeEnabled}
                   handPanActive={handPanActive}
                   onHandPanToggle={toggleHandPan}
+                  onPrecisionToggle={precisionAvailable ? handlePrecisionButton : undefined}
                   onPanModeToggle={() => setPanModeEnabled((p) => !p)}
                   onObjMultiplierRegionSelected={() => setObjMultiplierHasRegion(true)}
                   videoSourceKey={videoSrc}
@@ -9096,6 +9105,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                       panModeEnabled={panModeEnabled}
                   handPanActive={handPanActive}
                   onHandPanToggle={toggleHandPan}
+                  onPrecisionToggle={precisionAvailable ? handlePrecisionButton : undefined}
                       onPanModeToggle={() => setPanModeEnabled((p) => !p)}
                       videoSourceKey={videoSrcB}
                     />

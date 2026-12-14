@@ -35,10 +35,8 @@ export const NET_FIRST_ORDER: MarkName[] = [
   ...MARK_ORDER.filter((n) => !n.startsWith('net_')),
 ];
 
-/** Precision: on a touch screen the crosshair sits this far (screen pixels) above the finger, so the finger never hides the spot. */
-const PRECISION_OFFSET_PX = 72;
-const LOUPE = 132;
-const ZOOM = 4;
+/** Precision (the same gesture as the toolbar's Precision): the crosshair sits this share of the picture's height above the finger. */
+const PRECISION_OFFSET_RATIO = 0.12;
 const DOT = 7;
 
 export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onClose, focus, intro }: CourtMarkDialogProps) {
@@ -47,16 +45,14 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
   const [marks, setMarks] = useState<Mark[]>(initial);
   const [skipped, setSkipped] = useState<MarkName[]>([]);
   const [picked, setPicked] = useState<MarkName | null>(null);
-  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null); // video px, while a finger / mouse is down
   const drag = useRef<{ name: MarkName | null; precise?: boolean } | null>(null);
-  // Precision (touch): slide one finger to move a crosshair above it, then place it with a second finger's tap or "Place here".
+  // Precision (touch), the app's own two-finger gesture: one finger moves a crosshair above it, a second finger's tap places the point.
   const [precise, setPrecise] = useState<boolean>(() => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches);
   const [pend, setPend] = useState<{ x: number; y: number } | null>(null); // video px: the crosshair waiting to be placed
   const downIds = useRef<Set<number>>(new Set());
   const ignoreIds = useRef<Set<number>>(new Set());
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const overRef = useRef<HTMLCanvasElement | null>(null);
-  const loupeRef = useRef<HTMLCanvasElement | null>(null);
 
   const placed = useMemo(() => new Set(marks.map((m) => m.name)), [marks]);
   // The mark the next tap places: the one picked in the list (even an already placed one: it is placed again), else the next in order.
@@ -107,32 +103,16 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
     });
   }, [marks, cal, frame, order, pend]);
 
-  // The magnifier.
-  useEffect(() => {
-    const c = loupeRef.current;
-    if (!c || !frame) return;
-    c.width = LOUPE; c.height = LOUPE;
-    const g = c.getContext('2d'); if (!g) return;
-    g.fillStyle = '#000'; g.fillRect(0, 0, LOUPE, LOUPE);
-    const at = cursor ?? pend;
-    if (!at) return;
-    const s = frame.canvas.width / frame.nativeW;
-    const half = LOUPE / ZOOM / 2;
-    g.imageSmoothingEnabled = false;
-    g.drawImage(frame.canvas, at.x * s - half, at.y * s - half, half * 2, half * 2, 0, 0, LOUPE, LOUPE);
-    g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(LOUPE / 2, 0); g.lineTo(LOUPE / 2, LOUPE); g.moveTo(0, LOUPE / 2); g.lineTo(LOUPE, LOUPE / 2); g.stroke();
-  }, [cursor, pend, frame]);
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const toVideo = useCallback((e: React.PointerEvent, liftPx = 0): { x: number; y: number } | null => {
+  const toVideo = useCallback((e: React.PointerEvent, lifted = false): { x: number; y: number } | null => {
     const c = overRef.current; if (!c || !frame) return null;
     const r = c.getBoundingClientRect();
+    const liftPx = lifted ? PRECISION_OFFSET_RATIO * r.height : 0;
     return { x: Math.max(0, Math.min(frame.nativeW, ((e.clientX - r.left) / r.width) * frame.nativeW)), y: Math.max(0, Math.min(frame.nativeH, ((e.clientY - r.top - liftPx) / r.height) * frame.nativeH)) };
   }, [frame]);
   /** Touch with Precision on (a mouse is accurate already and places at once). */
@@ -143,7 +123,7 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
     setMarks((ms) => (ms.some((m) => m.name === next) ? ms.map((m) => (m.name === next ? { ...m, image: p } : m)) : [...ms, { name: next, image: p }]));
     setPicked(null);
   };
-  const nudge = (dx: number, dy: number) => setPend((q) => (q && frame ? { x: Math.max(0, Math.min(frame.nativeW, q.x + dx)), y: Math.max(0, Math.min(frame.nativeH, q.y + dy)) } : q));
+
 
   const onDown = (e: React.PointerEvent) => {
     downIds.current.add(e.pointerId);
@@ -153,8 +133,8 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
       if (pend && next) { place(pend); setPend(null); }
       return;
     }
-    const p = toVideo(e, isPrecise(e) ? PRECISION_OFFSET_PX : 0); if (!p || !frame) return;
-    (e.target as Element).setPointerCapture?.(e.pointerId);
+    const p = toVideo(e, isPrecise(e)); if (!p || !frame) return;
+    try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* a pointer that is already gone */ }
     const r = overRef.current!.getBoundingClientRect();
     const dist = (m: Mark) => Math.hypot(((m.image.x - p.x) / frame.nativeW) * r.width, ((m.image.y - p.y) / frame.nativeH) * r.height);
     // While a mark is still to be placed, a tap places it, even right next to another mark (far lines are close together on
@@ -162,13 +142,11 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
     // When everything is placed, any mark can be dragged.
     const grab = next ? (last && !picked && dist(last) < 16 ? last : null) : marks.find((m) => dist(m) < 22) ?? null;
     drag.current = { name: grab ? grab.name : null, precise: isPrecise(e) };
-    setCursor(p);
     if (isPrecise(e) && !grab) setPend(p);
   };
   const onMove = (e: React.PointerEvent) => {
     if (!drag.current || ignoreIds.current.has(e.pointerId)) return;
-    const p = toVideo(e, drag.current.precise ? PRECISION_OFFSET_PX : 0); if (!p) return;
-    setCursor(p);
+    const p = toVideo(e, !!drag.current.precise); if (!p) return;
     const d = drag.current.name;
     if (d) setMarks((ms) => ms.map((m) => (m.name === d ? { ...m, image: p } : m)));
     else if (drag.current.precise) setPend(p);
@@ -177,9 +155,8 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
     downIds.current.delete(e.pointerId);
     if (ignoreIds.current.delete(e.pointerId)) return; // the second finger's tap: already handled in onDown
     const d = drag.current; drag.current = null;
-    const p = toVideo(e, d?.precise ? PRECISION_OFFSET_PX : 0);
-    setCursor(null);
-    if (d?.precise) return; // Precision: lifting leaves the crosshair there; "Place here" or a second finger's tap places it
+    const p = toVideo(e, !!d?.precise);
+    if (d?.precise) { setPend(null); return; } // Precision: the crosshair goes when the finger lifts; only a second finger's tap places the point
     if (d && !d.name && p && next) place(p);
   };
 
@@ -194,7 +171,7 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
       <div style={{ padding: '10px 12px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', borderBottom: '1px solid rgba(255,255,255,0.15)' }}>
         <b style={{ fontSize: 15 }}>Mark the court and the net</b>
         <span style={{ opacity: 0.8, flex: '1 1 220px' }}>
-          {next ? <>{placed.has(next) ? 'Place again' : precise ? 'Slide one finger: the crosshair sits above it. Tap with a second finger or press Place here' : 'Touch and slide to the spot, lift to place'}: <b>{MARK_LABELS[next]}</b></> : 'All marks placed. Drag any dot to adjust, then Save.'}
+          {next ? <>{placed.has(next) ? 'Place again' : precise ? 'Touch with one finger to move the crosshair, tap with a second finger to place the point' : 'Touch and slide to the spot, lift to place'}: <b>{MARK_LABELS[next]}</b></> : 'All marks placed. Drag any dot to adjust, then Save.'}
         </span>
         <button style={{ ...btn, borderColor: precise ? '#ffd60a' : undefined }} onClick={() => { setPrecise((v) => !v); setPend(null); }} data-testid="cm-precision" aria-pressed={precise}>Precision {precise ? 'on' : 'off'}</button>
         <button style={btn} onClick={undo} disabled={!marks.length}>Undo</button>
@@ -211,24 +188,12 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
           Blue = floor, orange = top of the net. Mark every point you can see: the nearest ones matter most. To move an earlier mark, press it in the list below. The camera must not move or zoom during the clip.
         </details>
       </div>
-      {pend && (
-        <div style={{ padding: '4px 12px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', background: 'rgba(255,255,255,0.08)' }} data-testid="cm-pending">
-          <span style={{ fontSize: 12, opacity: 0.85 }}>Crosshair: nudge 1 px</span>
-          <button style={btn} onClick={() => nudge(-1, 0)} aria-label="Nudge left">←</button>
-          <button style={btn} onClick={() => nudge(1, 0)} aria-label="Nudge right">→</button>
-          <button style={btn} onClick={() => nudge(0, -1)} aria-label="Nudge up">↑</button>
-          <button style={btn} onClick={() => nudge(0, 1)} aria-label="Nudge down">↓</button>
-          <button style={{ ...btn, background: '#34c759', borderColor: '#34c759', fontWeight: 700 }} disabled={!next} onClick={() => { place(pend); setPend(null); }} data-testid="cm-place">Place here</button>
-          <button style={btn} onClick={() => setPend(null)}>Drop</button>
-        </div>
-      )}
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 }}>
         {frame ? (
           <div style={{ position: 'relative', maxWidth: '100%', maxHeight: '100%', aspectRatio: `${frame.nativeW} / ${frame.nativeH}`, height: '100%' }}>
             <canvas ref={baseRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
             <canvas ref={overRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none', cursor: 'crosshair' }} />
-            <canvas ref={loupeRef} width={LOUPE} height={LOUPE} style={{ position: 'absolute', right: 6, top: 6, width: LOUPE, height: LOUPE, borderRadius: '50%', border: '2px solid #fff', visibility: cursor || pend ? 'visible' : 'hidden', pointerEvents: 'none' }} />
           </div>
         ) : <p>The video frame is not ready. Close this, press pause on the video, and try again.</p>}
       </div>

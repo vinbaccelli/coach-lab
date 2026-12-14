@@ -140,6 +140,12 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
         const tApex = s.t + mh.apexAfterS * k;
         const near = obs.reduce<PixelObs | null>((b, o) => (b === null || Math.abs(o.t - tApex) < Math.abs(b.t - tApex) ? o : b), null);
         if (near && Math.abs(near.t - tApex) <= 0.35 * k) apex = { t: tApex, image: { x: near.x, y: near.y } };
+        else if (obs.length >= 2) {
+          // No ball seen near the computed time (a slow clip, or the user clicked every few frames): the label goes where the
+          // tracked path is highest in the picture, so a number is shown whenever the shot's height is known.
+          const top = obs.reduce((b, o) => (o.y < b.y ? o : b), obs[0]);
+          apex = { t: top.t, image: { x: top.x, y: top.y } };
+        }
       }
     }
 

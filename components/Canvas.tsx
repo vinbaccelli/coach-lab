@@ -40,7 +40,7 @@ import { modeLabel, lookAheadDecodeOnly, lookAheadLeadOverride, liveEngineSwitch
 import { poseBox, splitAtGaps, type LockTarget } from '@/lib/aiTrackLock';
 import { eraseUnderRing } from '@/lib/eraser';
 import { liveColumnRows, overlayTransform, type ColumnRow, type VideoBox } from '@/lib/exportOverlay';
-import { HelpCircle, Hand } from 'lucide-react';
+import { HelpCircle, Hand, Crosshair } from 'lucide-react';
 import { renderStroMotionComposite, exportStroMotionVideo, pickStroVideoMime, canvasSupportsVideoExport, temporalGhostOpacity, hashCanvasContent, recordExportParity, setStroMotionPreviewHash, type StroMotionResult, type StroMotionSubjectBox } from '@/lib/stroMotion';
 import { recordStage } from '@/lib/restartBreadcrumb';
 import { buildMedianBackgroundPlate } from '@/lib/stroMotionDraft/backgroundPlate';
@@ -657,6 +657,8 @@ export interface CanvasProps {
   /** The hand toggle in the zoom controls: while on, a one-finger / mouse drag moves the video with ANY tool. */
   handPanActive?: boolean;
   onHandPanToggle?: () => void;
+  /** Phone: the Precision toggle (crosshair above the finger, a second finger's tap places the point), always at hand under the Hand button. */
+  onPrecisionToggle?: () => void;
   /** Callback to toggle pan mode from the on-canvas UI */
   onPanModeToggle?: () => void;
   /** When true, render guided-tour ? at top of zoom cluster (analysis mobile/desktop). */
@@ -2464,6 +2466,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       panModeEnabled = false,
       handPanActive = false,
       onHandPanToggle,
+      onPrecisionToggle,
       onPanModeToggle,
       onObjMultiplierRegionSelected,
       showTourHelpInZoomCluster = false,
@@ -11174,6 +11177,23 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
               }}
             >
               <Hand size={18} strokeWidth={2.25} aria-hidden />
+            </button>
+          ) : null}
+          {onPrecisionToggle ? (
+            <button
+              type="button"
+              data-testid="precision-button"
+              aria-label="Precision"
+              aria-pressed={precisionTouchDraw}
+              title={precisionTouchDraw ? 'Precision on: slide one finger to move the crosshair above it, tap with a second finger to place the point. Tap to turn off.' : 'Precision: a crosshair above your finger for exact points'}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={onPrecisionToggle}
+              style={{
+                ...zoomControlBtnStyle,
+                background: precisionTouchDraw ? 'var(--cl-accent, #007AFF)' : zoomControlBtnStyle.background,
+              }}
+            >
+              <Crosshair size={18} strokeWidth={2.25} aria-hidden />
             </button>
           ) : null}
         </div>

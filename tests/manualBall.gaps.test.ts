@@ -172,3 +172,25 @@ test('the user\'s bounce is an event (so the video draws it); it replaces the tr
   const free = withManualBall({ ...a, shots: [] } as unknown as AnalyticsResult, { ...EMPTY_MANUAL, bounces: [{ t: 5, x: 9, y: 9 }] }, 1);
   assert.equal(free.ball.events.filter((e) => e.manual).length, 1);
 });
+
+import { ballTail } from '@/lib/analytics/effects';
+import { rallyInsights } from '@/lib/analytics/rally';
+
+test('the trail follows what the user clicked when a tracker piece overlaps it', () => {
+  const seg = (track: number, conf: number, pts: Array<[number, number, number]>) => ({ track, start: pts[0][0], end: pts[pts.length - 1][0], points: pts.map(([t, x, y]) => ({ t, x, y, score: 1, interpolated: false })), fitX: { coef: [0], t0: 0, s: 1 }, fitY: { coef: [0], t0: 0, s: 1 }, rmsPx: 0, confidence: conf });
+  const wrong = seg(1, 0.95, Array.from({ length: 40 }, (_, i) => [1 + i * 0.05, 500, 500] as [number, number, number])); // a long, confident, WRONG piece
+  const mine = seg(100000, 1, [[1.5, 10, 10], [1.6, 12, 11], [1.7, 14, 12]]);
+  const tail = ballTail([wrong, mine] as never, 1.7, 720);
+  assert.equal(tail[tail.length - 1].x, 14, 'the tail head is on the user\'s ball, not the tracker\'s long piece');
+  assert.equal(ballTail([wrong] as never, 1.7, 720)[0].x, 500, 'with no clicks the tracker piece is used as before');
+});
+
+test('max height: the label gets a place even when no ball was seen near the computed apex time', () => {
+  const a = base();
+  // One shot at t = 2 (contact), a bounce at 3.2 s: a 1.2 s flight. The tracked points are only at the very start of the flight.
+  const seg0 = { ...a.ball.segments[0], points: [2.1, 2.2, 2.3].map((t, i) => ({ t, x: 100 + i * 5, y: 300 - i * 20, score: 1, interpolated: false })), start: 2.1, end: 2.3 };
+  const aa = { ...a, ball: { segments: [seg0], events: [{ kind: 'bounce', t: 3.2, x: 1, y: 1, angleDeg: 30 }] } } as unknown as AnalyticsResult;
+  const s = rallyInsights(aa, null, 1).shots[0];
+  assert.ok(s.maxHeightM !== null, 'a height is known from the flight time');
+  assert.ok(s.apex !== null, 'and the label has a place to be drawn');
+});
