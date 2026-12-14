@@ -194,3 +194,23 @@ test('max height: the label gets a place even when no ball was seen near the com
   assert.ok(s.maxHeightM !== null, 'a height is known from the flight time');
   assert.ok(s.apex !== null, 'and the label has a place to be drawn');
 });
+
+import { racketLike, drawableSegments } from '@/lib/analytics/effects';
+
+test('a tracker piece that stays at the racket hand is left out of the trail; a flight that leaves it and the user\'s clicks are kept', () => {
+  const person = (t: number, wx: number, wy: number) => ({ t, kps: [
+    { name: 'left_shoulder', x: 90, y: 100, score: 1 }, { name: 'right_shoulder', x: 110, y: 100, score: 1 },
+    { name: 'left_hip', x: 92, y: 160, score: 1 }, { name: 'right_hip', x: 108, y: 160, score: 1 },
+    { name: 'right_wrist', x: wx, y: wy, score: 1 }, { name: 'left_wrist', x: 80, y: 150, score: 1 },
+  ] });
+  const poses = Array.from({ length: 40 }, (_, i) => person(i * 0.05, 140 + i * 2, 140)); // the right wrist swings away to the right
+  const piece = (track: number, pts: Array<[number, number, number]>) => ({ track, start: pts[0][0], end: pts[pts.length - 1][0], points: pts.map(([t, x, y]) => ({ t, x, y, score: 1, interpolated: false })), fitX: { coef: [0], t0: 0, s: 1 }, fitY: { coef: [0], t0: 0, s: 1 }, rmsPx: 0, confidence: 1 });
+  const racket = piece(1, Array.from({ length: 12 }, (_, i) => [i * 0.05, 140 + i * 2 + 8, 135] as [number, number, number])); // rides 8 px from the wrist
+  const flight = piece(2, Array.from({ length: 12 }, (_, i) => [i * 0.05, 150 + i * 40, 120 - i * 4] as [number, number, number])); // leaves the hand fast
+  const mine = piece(100000, racket.points.map((p) => [p.t, p.x, p.y] as [number, number, number]));
+  assert.equal(racketLike(racket as never, poses as never), true);
+  assert.equal(racketLike(flight as never, poses as never), false);
+  assert.equal(racketLike(mine as never, poses as never), false, 'what the user clicked is never judged');
+  assert.deepEqual(drawableSegments([racket, flight, mine] as never, poses as never).map((s) => s.track), [2, 100000]);
+  assert.equal(racketLike(racket as never, [] as never), false, 'no pose: nothing is dropped');
+});

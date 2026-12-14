@@ -133,7 +133,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const [incColumn, setIncColumn] = useState(false);
   const resultVideoRef = useRef<HTMLVideoElement | null>(null);
   // What Generate was asked for and what the renderer did, so a video that is not the length of the selection says why.
-  const [report, setReport] = useState<{ start: number; end: number; asked: number; used: number | null; lines: string[] } | null>(null);
+  const [report, setReport] = useState<{ start: number; end: number; asked: number; used: number | null; lines: string[]; yours?: string } | null>(null);
   const [fileSec, setFileSec] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const busy = phase === 'analyzing' || phase === 'rendering';
@@ -245,7 +245,12 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       // drawing code as the Metrics export); the ball effects come from ours. The analysed player's pose is
       // preferred over any stored AI Track, so the skeleton is the player the analysis followed.
       setPlaying(false); onPause();
-      const fx = (() => { const rm = withManualBall(r, getAiAnalytics().manual, slow); return makeAnalyticsOverlay(rm, { ...st.options, skeleton: false }, cal, slow, rallyInsights(rm, cal, slow, getAiAnalytics().manual, netOnly)); })();
+      const manualNow = getAiAnalytics().manual;
+      const rm = withManualBall(r, manualNow, slow);
+      const fx = makeAnalyticsOverlay(rm, { ...st.options, skeleton: false }, cal, slow, rallyInsights(rm, cal, slow, manualNow, netOnly));
+      // What of the user's work goes into this video (shown after Generate, so a mismatch is visible at once).
+      const pieces = rm.ball.segments.filter((g) => g.track >= 100000);
+      const yours = `${manualNow.points.length} ball click${manualNow.points.length === 1 ? '' : 's'} in ${pieces.length} piece${pieces.length === 1 ? '' : 's'}${pieces.length ? ` (${pieces.map((g) => `${g.start.toFixed(1)}–${g.end.toFixed(1)} s`).join(', ')})` : ''}, ${manualNow.bounces.length} bounce${manualNow.bounces.length === 1 ? '' : 's'}, ${manualNow.shots?.length ?? 0} added shot${(manualNow.shots?.length ?? 0) === 1 ? '' : 's'}, ${manualNow.contacts?.length ?? 0} corrected contact${(manualNow.contacts?.length ?? 0) === 1 ? '' : 's'}`;
       const frozen = drawExportOverlay(null, r.start, 1, 1, { skeleton: false, drawings: false });
       const col = incColumn && st.options.skeleton ? getLiveColumn() : null;
       const diagLines: string[] = [];
@@ -258,6 +263,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         pauseWhenHidden: true,
         playbackRate: speed,
         includeAudio: false,
+        warmUpFirstFrame: true,
         drawOverlay: (ctx, t, w, h) => {
           drawExportOverlay(ctx, t, w, h, {
             skeleton: st.options.skeleton,
@@ -273,7 +279,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         onRenderProgress: (f) => setProgress({ label: 'Generating the video…', frac: f }),
       });
       if (ac.signal.aborted) { setPhase('idle'); return; }
-      setReport({ start: r.start, end: r.end, asked: speed, used: out.ok ? out.rate ?? null : null, lines: diagLines });
+      setReport({ start: r.start, end: r.end, asked: speed, used: out.ok ? out.rate ?? null : null, lines: diagLines, yours });
       if (!out.ok) throw new Error(out.error);
       const name = `anglemotion-ai-analytics-${Date.now()}.${out.ext}`;
       setFile({ url: URL.createObjectURL(out.blob), name, blob: out.blob });
@@ -419,6 +425,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
                 Selected {report.start.toFixed(2)}–{report.end.toFixed(2)} s ({selected.toFixed(1)} s) at {used}× → should be {expected.toFixed(1)} s.
                 {fileSec !== null ? ` Generated: ${fileSec.toFixed(1)} s.` : ' Generated length not readable by this browser.'}
                 {report.used !== null && report.used !== report.asked ? ` This device could not play at ${report.asked}×; it used ${report.used}×.` : ''}
+                {report.yours ? <div data-testid="aa-yours">Your work in this video: {report.yours}.</div> : null}
                 {short && (
                   <details style={{ marginTop: 4 }}>
                     <summary style={{ cursor: 'pointer' }}>The video is not the length selected. Details to send to Vin</summary>

@@ -51,6 +51,36 @@ export function ballTail(segments: readonly BallSegment[], t: number, videoW: nu
 }
 
 type Kp = { name?: string; x: number; y: number; score: number };
+
+/**
+ * A tracker piece that stays at the racket hand all its life is the racket (white strings, the frame) or the hand, not the ball:
+ * a real flight spends only its first moments near the wrist. At least 4 points and at least `share` of them within `reach`
+ * torso lengths of a wrist. What the user clicked (track >= 100000, lib/analytics/manualBall.ts) is never judged.
+ */
+export function racketLike(seg: BallSegment, poses: ReadonlyArray<{ t: number; kps: readonly Kp[] | null }>, reach = 1.6, share = 0.8): boolean {
+  if (seg.track >= 100000 || seg.points.length < 4 || !poses.length) return false;
+  let near = 0, judged = 0, pi = 0;
+  for (const pt of seg.points) {
+    while (pi + 1 < poses.length && Math.abs(poses[pi + 1].t - pt.t) <= Math.abs(poses[pi].t - pt.t)) pi++;
+    const kps = poses[pi].kps;
+    if (!kps || Math.abs(poses[pi].t - pt.t) > 0.25) continue;
+    const k = (n: string) => { const q = kps.find((x) => x.name === n); return q && q.score >= 0.3 ? q : null; };
+    const ls = k('left_shoulder'), rs = k('right_shoulder'), lh = k('left_hip'), rh = k('right_hip');
+    if (!ls || !rs || !lh || !rh) continue;
+    const torso = Math.hypot((ls.x + rs.x) / 2 - (lh.x + rh.x) / 2, (ls.y + rs.y) / 2 - (lh.y + rh.y) / 2);
+    if (!(torso > 4)) continue;
+    const wrists = [k('left_wrist'), k('right_wrist')].filter((q): q is Kp => !!q);
+    if (!wrists.length) continue;
+    judged++;
+    if (Math.min(...wrists.map((w) => Math.hypot(w.x - pt.x, w.y - pt.y))) <= reach * torso) near++;
+  }
+  return judged >= 4 && near / judged >= share;
+}
+
+/** The pieces worth drawing as the ball's trail: the tracker's without the racket-like ones, plus all of the user's. */
+export function drawableSegments(segments: readonly BallSegment[], poses: ReadonlyArray<{ t: number; kps: readonly Kp[] | null }>): BallSegment[] {
+  return segments.filter((s) => !racketLike(s, poses));
+}
 export interface PlayerRing { cx: number; cy: number; rx: number; ry: number }
 
 /**

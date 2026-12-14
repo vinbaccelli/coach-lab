@@ -105,7 +105,8 @@ const AUTO_FOCUS_MARGIN = 0.25;
  * desktop. Deliberately NOT clamped: near the very top edge the crosshair may
  * still leave the canvas, which is accepted behaviour.
  */
-const PRECISION_CURSOR_OFFSET_RATIO = 0.12;
+/** 0.12 left too little space between the finger and the crosshair on a phone (user report 2026-12-14); 0.2 is about 140 px on a 700 px canvas. */
+const PRECISION_CURSOR_OFFSET_RATIO = 0.2;
 /**
  * Tools under which the OUTLINE ERASER may act, and therefore under which its
  * cursor must be tracked and drawn.

@@ -9,7 +9,7 @@
  */
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { Shot } from '@/lib/analytics/shots';
-import { ballTail, playerRing } from '@/lib/analytics/effects';
+import { ballTail, drawableSegments, playerRing } from '@/lib/analytics/effects';
 import { courtLines, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 import { rallyInsights, type RallyStats } from '@/lib/analytics/rally';
 import { drawMaxHeight, drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
@@ -133,6 +133,8 @@ export function makeAnalyticsOverlay(
   const rally = stats ?? rallyInsights(a, court, slow);
   const speedText = o.speeds ? shotSpeedLabels(rally) : new Map<number, string>();
   const hold = MARK_SEC * Math.max(1, Math.min(4, slow / 2));
+  // The trail never follows the racket: tracker pieces that stay at the hand are left out (lib/analytics/effects.ts racketLike).
+  const trailSegments = o.trail ? drawableSegments(a.ball.segments, a.poses) : a.ball.segments;
   return (ctx, t, map) => {
     if (t < a.start - 0.05 || t > a.end + MARK_SEC) return;
     // One screen pixel in video pixels, so lines and text keep their on-screen size at any zoom / output size.
@@ -190,7 +192,7 @@ export function makeAnalyticsOverlay(
       if (r) drawRing(ctx, r, t, o.ringStyle, px);
     }
 
-    if (o.trail) drawTail(ctx, ballTail(a.ball.segments, t, a.w), t, o.tailStyle, px);
+    if (o.trail) drawTail(ctx, ballTail(trailSegments, t, a.w), t, o.tailStyle, px);
 
     if (o.bounces) {
       ctx.strokeStyle = '#30d158'; ctx.lineWidth = 3 * px;

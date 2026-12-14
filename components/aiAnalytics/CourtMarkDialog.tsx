@@ -35,8 +35,8 @@ export const NET_FIRST_ORDER: MarkName[] = [
   ...MARK_ORDER.filter((n) => !n.startsWith('net_')),
 ];
 
-/** Precision (the same gesture as the toolbar's Precision): the crosshair sits this share of the picture's height above the finger. */
-const PRECISION_OFFSET_RATIO = 0.12;
+/** Precision (the same gesture and the same ratio as the toolbar's Precision): the crosshair sits this share of the picture's height above the finger. */
+const PRECISION_OFFSET_RATIO = 0.2;
 const DOT = 7;
 
 export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onClose, focus, intro }: CourtMarkDialogProps) {

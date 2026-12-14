@@ -63,6 +63,12 @@ export interface EditExportOptions {
    */
   onRenderProgress?: (fraction: number) => void;
   /**
+   * Opt-in (AI Analytics): the first frames of a just-loaded video element can paint BLACK although readyState says there is a
+   * frame (about a second of black with only the overlay on a phone, one frame on desktop). Play until the first real frame is
+   * presented, go back to the in-point, then start recording.
+   */
+  warmUpFirstFrame?: boolean;
+  /**
    * Draws on top of each video frame, right after it is drawn: `mediaTime` is
    * the source video's time, `ow`×`oh` the output size (Metrics export:
    * skeleton + drawings). `hold` is the index into `holds` while one is shown,
@@ -134,7 +140,7 @@ export async function exportEditedVideo(
   {
     region = null, trim = null, onProgress,
     maxHeight = null, videoBitsPerSecond, signal, pauseWhenHidden = false, onRenderProgress, drawOverlay, holds, onDiag,
-    playbackRate: wantedRate = 1, includeAudio = true,
+    playbackRate: wantedRate = 1, includeAudio = true, warmUpFirstFrame = false,
   }: EditExportOptions = {},
 ): Promise<EditExportResult> {
   if (typeof MediaRecorder === 'undefined') {
@@ -517,6 +523,26 @@ export async function exportEditedVideo(
 
     onProgress?.(trim ? 'Rendering edit…' : 'Rendering crop…');
     onDiag?.(`render start: in=${inPoint.toFixed(3)} out=${Number.isFinite(outPoint) ? outPoint.toFixed(3) : 'end'} holds=${holdList.length} ${ow}x${oh} rate=${rate}${rate !== wantedRate ? ` (asked ${wantedRate})` : ''}`);
+    if (warmUpFirstFrame && !hold) {
+      try {
+        await playRated();
+        await new Promise<void>((res) => {
+          let d = false; const fin = () => { if (!d) { d = true; res(); } };
+          const vv = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
+          if (typeof vv.requestVideoFrameCallback === 'function') vv.requestVideoFrameCallback(() => fin());
+          window.setTimeout(fin, 2500);
+        });
+        video.pause();
+        if (Math.abs(video.currentTime - inPoint) > 1e-3) {
+          await new Promise<void>((res) => {
+            let d = false; const fin = () => { if (!d) { d = true; res(); } };
+            video.onseeked = fin; window.setTimeout(fin, 3000);
+            try { video.currentTime = inPoint; } catch { fin(); }
+          });
+          video.onseeked = null;
+        }
+      } catch { /* record anyway */ }
+    }
     const startedAt = Date.now();
     recorder.start(250);
     draw();
