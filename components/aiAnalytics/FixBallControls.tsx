@@ -15,10 +15,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
   SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
-  removeShot, clearContact, clearShot, shotWindow, type ManualBall,
+  removeShot, clearContact, clearShot, shotWindow, applyAuto, userBounds, type ManualBall,
 } from '@/lib/analytics/manualBall';
 import { getAiAnalytics, setAiAnalytics } from '@/lib/analytics/store';
 import { useFollowBall } from '@/components/aiAnalytics/useFollowBall';
+import { chainFromClick } from '@/lib/analytics/ball/chain';
 
 export type FixMode = 'ball' | 'events';
 type EventKind = 'contact' | 'bounce';
@@ -56,6 +57,9 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   const problems = useMemo(() => openProblems(shown, manual, slow), [shown, manual, slow]);
 
   // Latest values for the click handler (it is registered once per mode, not once per render).
+  // The follow started by the latest ball click: a newer click makes the older one abandon its work (and stops its video run).
+  const runRef = useRef(0);
+  const pendingRef = useRef<Promise<void>>(Promise.resolve());
   const live = useRef({ kind, auto, result, shown, slow, follower });
   live.current = { kind, auto, result, shown, slow, follower };
 
@@ -75,15 +79,39 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       if (mode === 'events') L.follower.setNote(null);
       if (mode === 'ball') {
         commit(placePoint(cur, { t: p.time, x: p.x, y: p.y }));
-        if (L.auto && !L.follower.busy) {
-          void L.follower.run({ t: p.time, x: p.x, y: p.y }, 1, L.slow).then((found) => {
-            if (!found.length) return;
-            let m = getAiAnalytics().manual;
-            for (const q of found) m = placePoint(m, q);
-            // Saved without a new Undo step: Undo takes back the click AND what the app followed from it.
-            setAiAnalytics({ manual: m });
-          });
-        }
+        if (!L.auto) return;
+        // One click is enough. The app follows the ball by itself, and a later click only corrects:
+        //  1. the tracker's own pieces that continue the ball, backward and forward (instant, lib/analytics/ball/chain.ts);
+        //  2. the video follow (all three finders, any direction change, short disappearances) forward, then backward, from
+        //     where the chain ends, until the ball is lost, Stop, or it meets something the USER already answered.
+        // Everything the app adds is `auto`: saved without a new Undo step (one Undo takes back the click and all of it), and a
+        // later click replaces the auto points around it, never another click. A new click stops a follow still running.
+        const click = { t: p.time, x: p.x, y: p.y };
+        const token = ++runRef.current;
+        L.follower.stop();
+        pendingRef.current = pendingRef.current.then(async () => {
+          if (token !== runRef.current) return;
+          const R = live.current;
+          const tol = 0.5 / Math.max(1, R.result.fps);
+          const save = (pts: ReadonlyArray<{ t: number; x: number; y: number }>) => { if (pts.length) setAiAnalytics({ manual: applyAuto(getAiAnalytics().manual, pts, tol) }); };
+          const { lo, hi } = userBounds(getAiAnalytics().manual, click.t);
+          const chained = chainFromClick(R.result.ball.segments, click, { frameDiagPx: Math.hypot(R.result.w, R.result.h), slow: R.slow }).filter((q) => q.t > lo && q.t < hi);
+          save(chained);
+          const ahead = chained.filter((q) => q.t > click.t), behind = chained.filter((q) => q.t < click.t);
+          const fwd = await R.follower.run(ahead.length ? ahead[ahead.length - 1] : click, 1, R.slow, (f) => { if (token === runRef.current) save(f); }, hi);
+          if (token !== runRef.current) return;
+          save(fwd);
+          if (R.follower.stopped()) { setMsg('Stopped. Your click and what the app followed so far are kept.'); return; }
+          const back = await R.follower.run(behind.length ? behind[0] : click, -1, R.slow, (f) => { if (token === runRef.current) save(f); }, lo);
+          if (token !== runRef.current) return;
+          save(back);
+          if (R.follower.stopped()) { setMsg('Stopped. Your click and what the app followed so far are kept.'); return; }
+          const all = [...chained, ...fwd, ...back].map((q) => q.t);
+          R.follower.setNote(null);
+          setMsg(all.length
+            ? `Followed the ball over ${all.length} frames (${Math.min(click.t, ...all).toFixed(1)}–${Math.max(click.t, ...all).toFixed(1)} s). Click again only where it is wrong; your click replaces what the app followed around it.`
+            : 'The app could not follow the ball from there (it may be too slow, too small or hidden). Step a few frames and click it again.');
+        });
         return;
       }
       if (L.kind === 'bounce') {

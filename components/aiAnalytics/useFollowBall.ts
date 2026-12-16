@@ -7,14 +7,20 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DETECT_W, type AnalyticsResult } from '@/lib/analytics/runAnalysis';
-import { detectMovingBalls } from '@/lib/analytics/ball/motionDetect';
+import { BackgroundBallFinder, detectMovingBalls, mergeCandidates } from '@/lib/analytics/ball/motionDetect';
+import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
 import { detectionLag } from '@/lib/analytics/ball/frameSampling';
 import { followBall, type FollowFrame, type FollowPoint } from '@/lib/analytics/ball/follow';
 
-/** Most frames one follow run visits (about 3 s of a 30 fps clip). */
-const MAX_FRAMES = 90;
-/** The ball counts as lost after this long (real seconds) without a fitting find. */
-const LOST_AFTER_S = 0.25;
+/** Most frames one follow run visits (about 50 s of a 30 fps clip): it runs until the ball is lost, the section or the next click of the user ends it, or Stop. */
+const MAX_FRAMES = 1500;
+/** The ball counts as lost after this long (real seconds) without a fitting find: it may be hidden for a moment (behind the player, the net). */
+const LOST_AFTER_S = 0.5;
+/** Frames shown to the finders before the start, so their background and "static clutter" memory are not empty at the first step. */
+const WARM_FRAMES = 12;
+/** The white-ball finder's share of each frame's candidates, as in the analysis (lib/analytics/runAnalysis.ts). */
+const BRIGHT_PER_FRAME = 8;
+const BRIGHT_WEIGHT = 1.2;
 
 export function useFollowBall(videoSrc: string | null, result: AnalyticsResult | null) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -37,8 +43,11 @@ export function useFollowBall(videoSrc: string | null, result: AnalyticsResult |
     return v;
   }, [videoSrc]);
 
-  /** Follow from `p` forward (dir 1) or backward (-1). Resolves with the points found (possibly none). */
-  const run = useCallback(async (p: FollowPoint, dir: 1 | -1, slow: number, onProgress?: (found: FollowPoint[]) => void): Promise<FollowPoint[]> => {
+  /**
+   * Follow from `p` forward (dir 1) or backward (-1). Resolves with the points found (possibly none). `until` = a time it must
+   * not pass (the user's next click or "not in the frame" in that direction). `onProgress` gets the points found so far.
+   */
+  const run = useCallback(async (p: FollowPoint, dir: 1 | -1, slow: number, onProgress?: (found: FollowPoint[]) => void, until?: number): Promise<FollowPoint[]> => {
     if (!result) return [];
     stopRef.current = false;
     setBusy(dir === 1 ? 'Following the ball…' : 'Following the ball backward…'); setNote(null);
@@ -63,15 +72,27 @@ export function useFollowBall(videoSrc: string | null, result: AnalyticsResult |
       const bufs: Uint8ClampedArray[] = [];
       const frames: FollowFrame[] = [];
       let found: FollowPoint[] = [];
-      // The finder compares a frame with two earlier ones: take them from before the click (in visiting order).
-      for (let i = -2 * lag; i <= 0; i++) bufs.push(await grab(p.t + dir * i * frameDt));
+      // The same three finders as the analysis, so a white or slow ball is seen here too (KNOWN_ISSUES 093).
+      const slowFinder = new BackgroundBallFinder(cw, ch);
+      const brightFinder = new BrightBallFinder(cw, ch);
+      // The finders compare a frame with earlier ones: take them from before the click (in visiting order).
+      for (let i = -Math.max(2 * lag, WARM_FRAMES); i <= 0; i++) {
+        const buf = await grab(p.t + dir * i * frameDt);
+        slowFinder.step(buf); brightFinder.step(buf);
+        bufs.push(buf); if (bufs.length > 2 * lag + 1) bufs.shift();
+      }
       for (let i = 1; i <= MAX_FRAMES && !stopRef.current; i++) {
         const time = p.t + dir * i * frameDt;
         if (time < result.start || time > result.end) break;
+        if (until !== undefined && (dir === 1 ? time >= until - 0.5 * frameDt : time <= until + 0.5 * frameDt)) break; // the user already answered there
         const cur = await grab(time);
         const r = detectMovingBalls(cur, bufs[bufs.length - lag], bufs[bufs.length - 2 * lag], cw, ch);
+        const slowR = slowFinder.step(cur);
+        const bright = brightFinder.step(cur).candidates.slice(0, BRIGHT_PER_FRAME).map((c) => ({ ...c, score: c.score * BRIGHT_WEIGHT }));
         bufs.push(cur); if (bufs.length > 2 * lag + 1) bufs.shift();
-        frames.push({ t: time, candidates: r.cameraMoved ? [] : r.candidates.map((c) => ({ x: c.x / scale, y: c.y / scale, score: c.score })) });
+        const moving = r.cameraMoved ? r.candidates : mergeCandidates(r.candidates, slowR.candidates, 4);
+        const merged = mergeCandidates(moving, bright, 4, 14);
+        frames.push({ t: time, candidates: r.cameraMoved ? [] : merged.map((c) => ({ x: c.x / scale, y: c.y / scale, score: c.score })) });
         if (i % 6 === 0) {
           found = followBall(p, frames, opts);
           onProgress?.(found);
@@ -90,5 +111,8 @@ export function useFollowBall(videoSrc: string | null, result: AnalyticsResult |
     } finally { setBusy(null); }
   }, [result, getVideo]);
 
-  return { busy, note, setNote, run, stop };
+  /** True once Stop (or a newer click) ended the latest run: the caller must not start the next direction. */
+  const stopped = useCallback(() => stopRef.current, []);
+
+  return { busy, note, setNote, run, stop, stopped };
 }

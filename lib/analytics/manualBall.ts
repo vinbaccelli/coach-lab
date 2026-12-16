@@ -12,7 +12,8 @@ import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import { strokeAt, type Hand, type Pt, type StrokeKind } from '@/lib/analytics/shots';
 
 /** A ball position the user placed on a frame where the tracker had lost it (video time, video pixels). */
-export interface ManualPoint { t: number; x: number; y: number }
+/** `auto`: the app followed the ball here after a click (chain, video follow); absent = the user clicked it. A later click replaces the auto points around it, never another click. */
+export interface ManualPoint { t: number; x: number; y: number; auto?: boolean }
 /** The user says the ball is NOT in the frame at this time (so the gap there is answered). */
 export interface AbsentAt { t: number }
 /** A bounce the user placed: video time and the place in the picture (video pixels). */
@@ -98,6 +99,31 @@ export function gapAnswered(m: ManualBall, g: TrackGap): boolean {
 export function placePoint(m: ManualBall, p: ManualPoint): ManualBall {
   // One point per frame: placing again at (almost) the same time replaces it.
   return { ...m, points: [...m.points.filter((q) => Math.abs(q.t - p.t) > 1e-3), { t: p.t, x: p.x, y: p.y }].sort((a, b) => a.t - b.t), absent: m.absent.filter((a) => Math.abs(a.t - p.t) > 1e-3) };
+}
+/**
+ * The nearest times before and after `t` that the USER answered (a click that is not `auto`, or a "not in the frame"), or
+ * -Infinity / Infinity. A follow started by a click stops there: it never runs over what the user already told the app.
+ */
+export function userBounds(m: ManualBall, t: number): { lo: number; hi: number } {
+  let lo = -Infinity, hi = Infinity;
+  const see = (q: number) => { if (q < t - 1e-3) lo = Math.max(lo, q); else if (q > t + 1e-3) hi = Math.min(hi, q); };
+  for (const q of m.points) if (!q.auto) see(q.t);
+  for (const a of m.absent) see(a.t);
+  return { lo, hi };
+}
+
+/**
+ * Save points the app followed (chain / video follow). A point where the user clicked, or said "not in the frame", is never
+ * replaced (`tolS` = half a frame). Earlier auto points inside the new span are replaced, so a correction click re-anchors the
+ * stretch around it; auto points outside the span stay. Calling it again with a longer run (progress) is fine.
+ */
+export function applyAuto(m: ManualBall, pts: ReadonlyArray<{ t: number; x: number; y: number }>, tolS: number): ManualBall {
+  const said = (t: number) => m.points.some((q) => !q.auto && Math.abs(q.t - t) < tolS) || m.absent.some((a) => Math.abs(a.t - t) < tolS);
+  const add: ManualPoint[] = pts.filter((p) => !said(p.t)).map((p) => ({ t: p.t, x: p.x, y: p.y, auto: true }));
+  if (!add.length) return m;
+  const lo = Math.min(...add.map((p) => p.t)), hi = Math.max(...add.map((p) => p.t));
+  const keep = m.points.filter((q) => !(q.auto && q.t >= lo - 1e-6 && q.t <= hi + 1e-6) && !add.some((a) => Math.abs(a.t - q.t) < 1e-3));
+  return { ...m, points: [...keep, ...add].sort((a, b) => a.t - b.t) };
 }
 export function markAbsent(m: ManualBall, t: number): ManualBall {
   return { ...m, absent: [...m.absent.filter((a) => Math.abs(a.t - t) > 1e-3), { t }], points: m.points.filter((q) => Math.abs(q.t - t) > 1e-3) };
@@ -343,7 +369,7 @@ export function sanitizeManual(raw: unknown): ManualBall {
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   const bounces = (Array.isArray(o.bounces) ? o.bounces : []).filter((b): b is ManualBounce => !!b && num((b as ManualBounce).t) && num((b as ManualBounce).x) && num((b as ManualBounce).y)).map((b) => ({ t: b.t, x: b.x, y: b.y }));
   const none = (Array.isArray(o.none) ? o.none : []).filter((n): n is NoBounce => !!n && num((n as NoBounce).shotT)).map((n) => ({ shotT: n.shotT, none: true as const }));
-  const pts = (Array.isArray((raw as { points?: unknown })?.points) ? (raw as { points: unknown[] }).points : []).filter((b): b is ManualPoint => !!b && num((b as ManualPoint).t) && num((b as ManualPoint).x) && num((b as ManualPoint).y)).map((b) => ({ t: b.t, x: b.x, y: b.y }));
+  const pts = (Array.isArray((raw as { points?: unknown })?.points) ? (raw as { points: unknown[] }).points : []).filter((b): b is ManualPoint => !!b && num((b as ManualPoint).t) && num((b as ManualPoint).x) && num((b as ManualPoint).y)).map((b) => (b.auto === true ? { t: b.t, x: b.x, y: b.y, auto: true } : { t: b.t, x: b.x, y: b.y }));
   const abs = (Array.isArray((raw as { absent?: unknown })?.absent) ? (raw as { absent: unknown[] }).absent : []).filter((b): b is AbsentAt => !!b && num((b as AbsentAt).t)).map((b) => ({ t: b.t }));
   const contacts = (Array.isArray((raw as { contacts?: unknown })?.contacts) ? (raw as { contacts: unknown[] }).contacts : []).filter((c): c is ManualContact => !!c && num((c as ManualContact).shotT) && num((c as ManualContact).t) && num((c as ManualContact).x) && num((c as ManualContact).y)).map((c) => ({ shotT: c.shotT, t: c.t, x: c.x, y: c.y }));
   const kinds: StrokeKind[] = ['forehand', 'backhand', 'overhead', 'unknown'];

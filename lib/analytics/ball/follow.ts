@@ -23,6 +23,7 @@ export interface FollowOptions {
  * Follow from `start` through `frames` (in the order they will be visited: increasing time to follow forward,
  * decreasing time to follow backward). A candidate fits when it is within a radius of where the ball should be
  * (the last position plus the last velocity); the radius grows with the speed. The nearest fitting candidate wins.
+ * When none fits (a hit or a bounce turned the ball), the area around the last position is searched too.
  */
 export function followBall(start: FollowPoint, frames: FollowFrame[], o: FollowOptions): FollowPoint[] {
   const maxMissed = o.maxMissed ?? 3;
@@ -43,11 +44,21 @@ export function followBall(start: FollowPoint, frames: FollowFrame[], o: FollowO
       const d = Math.hypot(c.x - px, c.y - py);
       if (d <= r && d - 0.5 * c.score < bd) { best = c; bd = d - 0.5 * c.score; }
     }
+    // A hit or a bounce turns the ball: nothing is near where the straight line put it. Look around where it WAS, as far as it
+    // could have travelled, and if it is found there take the new direction as it is (no smoothing with the old one).
+    let turned = false;
+    if (!best && out.length) {
+      const r2 = baseR + 0.4 * Math.hypot(vx, vy) * Math.abs(dt);
+      for (const c of f.candidates) {
+        const d = Math.hypot(c.x - last.x, c.y - last.y);
+        if (d <= r2 && d - 0.5 * c.score < bd) { best = c; bd = d - 0.5 * c.score; turned = true; }
+      }
+    }
     if (!best) { if (++missed >= maxMissed) break; continue; }
     missed = 0;
     // Smooth the velocity a little: one wrong pick must not fling the prediction away.
     const nvx = (best.x - last.x) / dt, nvy = (best.y - last.y) / dt;
-    vx = out.length ? 0.6 * nvx + 0.4 * vx : nvx; vy = out.length ? 0.6 * nvy + 0.4 * vy : nvy;
+    vx = out.length && !turned ? 0.6 * nvx + 0.4 * vx : nvx; vy = out.length && !turned ? 0.6 * nvy + 0.4 * vy : nvy;
     last = { t: f.t, x: best.x, y: best.y };
     out.push(last);
     if (out.length >= maxPoints) break;
