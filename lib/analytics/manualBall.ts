@@ -32,6 +32,15 @@ export interface ManualBall {
   rejected?: RejectedPiece[];
   /** "Start over": every tracker piece is ignored, only the user's own path counts. */
   ignoreTracker?: boolean;
+  /** The user said which stroke a shot is (2026-12-16: an added backhand was read as a forehand). `t` = the shot's time. */
+  strokes?: StrokeSay[];
+}
+export interface StrokeSay { t: number; kind: 'forehand' | 'backhand' }
+
+/** The user says the shot at `shotT` is a forehand or a backhand (replaces an earlier say for that shot). */
+export function setStroke(m: ManualBall, shotT: number, kind: 'forehand' | 'backhand', slow: number): ManualBall {
+  const lim = SAME_SHOT_S * Math.max(1, slow);
+  return { ...m, strokes: [...(m.strokes ?? []).filter((q) => Math.abs(q.t - shotT) > lim), { t: shotT, kind }] };
 }
 
 export const EMPTY_MANUAL: ManualBall = { bounces: [], none: [], points: [], absent: [] };
@@ -302,7 +311,7 @@ export function withManualBall(a0: AnalyticsResult, m: ManualBall, slow: number)
   const a = pruneTracker(a0, m);
   const contacts = m.contacts ?? [];
   const added = m.shots ?? [];
-  if (!m.points.length && !m.absent.length && !contacts.length && !added.length && !m.bounces.length && !m.none.length) return a;
+  if (!m.points.length && !m.absent.length && !contacts.length && !added.length && !m.bounces.length && !m.none.length && !m.strokes?.length) return a;
   const k = Math.max(1, slow);
   // Shots first (contacts moved, shots added): a shot between two clicks ends the user's flight.
   let shots = contacts.length
@@ -322,7 +331,14 @@ export function withManualBall(a0: AnalyticsResult, m: ManualBall, slow: number)
     let n = 0;
     shots = [...base, ...mineShots].sort((p, q) => p.t - q.t).map((s) => (s.n ? { ...s, n: ++n } : s));
   }
-  const pieces = manualPieces(m, slow, shots.filter((s) => s.n).map((s) => s.t));
+  // What the user said a stroke is wins over the skeleton's reading (forehand when it could not tell).
+  if (m.strokes?.length) {
+    const lim = SAME_SHOT_S * k;
+    shots = shots.map((s) => { const say = m.strokes!.find((q) => Math.abs(q.t - s.t) <= lim); return say ? { ...s, kind: say.kind } : s; });
+  }
+  // A flight of the user's ends at a shot, at a change of take (a cut: lib/analytics/cuts.ts) and where the user said
+  // "No ball here" (2026-12-16: clicks on two strokes were joined into one line across the gap).
+  const pieces = manualPieces(m, slow, [...shots.filter((s) => s.n).map((s) => s.t), ...(a.cuts ?? []), ...m.absent.map((x) => x.t)]);
   const pad = OVERRULE_FRAMES_S * k;
   const frame = 1 / Math.max(1, a.fps);
   // How far a tracker point may be from the user's connecting path and still be kept (it agrees with the user).
@@ -458,5 +474,9 @@ export function sanitizeManual(raw: unknown): ManualBall {
   if ((raw as { ignoreTracker?: unknown })?.ignoreTracker === true) out.ignoreTracker = true;
   if (contacts.length) out.contacts = contacts;
   if (addedShots.length) out.shots = addedShots;
+  const strokes = (Array.isArray((raw as { strokes?: unknown })?.strokes) ? (raw as { strokes: unknown[] }).strokes : [])
+    .filter((q): q is StrokeSay => !!q && num((q as StrokeSay).t) && ((q as StrokeSay).kind === 'forehand' || (q as StrokeSay).kind === 'backhand'))
+    .map((q) => ({ t: q.t, kind: q.kind }));
+  if (strokes.length) out.strokes = strokes;
   return out;
 }

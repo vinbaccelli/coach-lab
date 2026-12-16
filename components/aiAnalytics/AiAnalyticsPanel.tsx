@@ -283,7 +283,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       const diagLines: string[] = [];
       const out = await exportEditedVideo(src, {
         trim: { start: r.start, end: r.end },
-        onDiag: (m) => { if (diagLines.length < 60 && /render start|speed probe|audio|no frame|stalled|ended/i.test(m)) diagLines.push(m); },
+        onDiag: (m) => { if (diagLines.length < 60 && /render start|speed probe|audio|no frame|stalled|ended|frame clock/i.test(m)) diagLines.push(m); },
         maxHeight: quality.maxHeight,
         videoBitsPerSecond: quality.videoBitsPerSecond,
         signal: ac.signal,
@@ -291,6 +291,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         playbackRate: speed,
         includeAudio: false,
         warmUpFirstFrame: true,
+        // Each frame's overlay at that frame's own time (an iPhone's media clock drifted from the painted frame: KNOWN_ISSUES 101).
+        frameClock: true,
         drawOverlay: (ctx, t, w, h) => {
           drawExportOverlay(ctx, t, w, h, {
             skeleton: st.options.skeleton,

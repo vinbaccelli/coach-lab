@@ -17,6 +17,7 @@
  * The playback rate steps down (0.25x -> 0.15x -> 0.1x) when the device cannot keep up, so frames are not
  * skipped. Cancelable (AbortSignal).
  */
+import { CutDetector } from '@/lib/analytics/cuts';
 import { MAX_TRACK_POSES, splitAtGaps, TRACK_GAP_SPLIT_SEC } from '@/lib/aiTrackLock';
 import { NO_PLAYER, pickPlayer, type PlayerPick } from '@/lib/analytics/followPlayer';
 import { detectionLag, DUPLICATE_FRAME_DIFF, evenFrameTimes, MAX_DETECTION_LAG, meanFrameDiff } from '@/lib/analytics/ball/frameSampling';
@@ -56,6 +57,9 @@ export interface AnalyticsResult {
   w: number;
   h: number;
   ball: BallTrackResult;
+  /** Where the video changes to another take (video seconds; lib/analytics/cuts.ts). The user's clicks and the follow never
+   *  cross one. Missing in analyses made before 2026-12-16. */
+  cuts?: number[];
   /** Ball-confirmed shots numbered 1..n; skeleton-only swings have n = 0. */
   shots: Shot[];
   ms: number;
@@ -91,6 +95,8 @@ export async function runAnalysis(
     const slowFinder = new BackgroundBallFinder(cw, ch);
     // The bright-ball finder: a small WHITE ball in slow motion, which the two motion finders cannot see (KNOWN_ISSUES 093).
     const brightFinder = new BrightBallFinder(cw, ch);
+    // Where the video changes to another take (a cut or a cross-fade): nothing the user marks is joined across one.
+    const cutFinder = new CutDetector();
     const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('No 2D canvas available.');
 
@@ -149,6 +155,7 @@ export async function runAnalysis(
         try {
           ctx.drawImage(v, 0, 0, cw, ch);
           const rgba = ctx.getImageData(0, 0, cw, ch).data;
+          cutFinder.step(rgba, cw, ch, meta.mediaTime);
           // The same picture shown again (a 20 fps clip in a 60 fps container): not a new frame.
           if (prev.length && meanFrameDiff(rgba, prev[prev.length - 1]) < DUPLICATE_FRAME_DIFF) return;
           if (lastT >= 0) dts.push(meta.mediaTime - lastT);
@@ -238,6 +245,7 @@ export async function runAnalysis(
     return {
       start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
       frames, poses, fps, w: vw, h: vh, ball, shots,
+      cuts: [...cutFinder.cuts],
       ms: performance.now() - t0, rate: ANALYSIS_RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly,
     };
   } finally {
