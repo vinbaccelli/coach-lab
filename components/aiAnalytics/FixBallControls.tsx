@@ -12,6 +12,7 @@
  * receives the clicks. Rules and tests: lib/analytics/manualBall.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
   SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
@@ -43,6 +44,8 @@ export interface FixBallControlsProps {
   onSeek: (t: number) => void;
   /** Pauses the main video (pressing "Ball is wrong here" while it plays). */
   onPause?: () => void;
+  /** Done on the Fix bar: switch Fix the ball off. */
+  onDone?: () => void;
   setPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
   showLabels: boolean;
   /** Undo history. Kept by the panel, so it survives switching Fix the ball / Contact and bounce off and on. */
@@ -55,13 +58,15 @@ const DELETE_REACH_S = 1;
 /** A click this close (in frames) to an older click of yours moves it instead of adding a second one. */
 const MOVE_CLICK_FRAMES = 3;
 
-export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, onPause, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
+export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, onPause, onDone, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
   const [kind, setKind] = useState<EventKind>('contact');
   // V2: the "follow by itself" checkbox was removed from the screen (2026-12-16, too many controls); the app always follows.
   const [auto] = useState(true);
   /** "Ball is wrong here" was pressed: the next tap on the picture is the real ball. Taps do nothing otherwise (no stray clicks
    *  while stepping through the video). */
   const [armed, setArmed] = useState(false);
+  /** Where the Fix bar sits on the picture: at the bottom (default: the far court, where the ball often is, stays free) or the top. */
+  const [barAtTop, setBarAtTop] = useState(false);
   const armedRef = useRef(false); armedRef.current = armed;
   const [msg, setMsg] = useState<string | null>(null);
   const follower = useFollowBall(videoSrc, result);
@@ -251,31 +256,51 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   const row: React.CSSProperties = { display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' };
   const noBounce = () => { const n = nearShotKey(); if (n) commit(markNoBounce(getAiAnalytics().manual, n.shots[n.idx].t, shotWindow(n.shots[n.idx].t, n.shots[n.idx + 1]?.t, slow), slow)); };
 
+  // Fix the ball: the buttons sit on a bar OVER THE PICTURE (2026-12-16: on a phone they were below the visible part of the
+  // panel and the user never saw them). The panel only says where the bar is.
+  const barBtn: React.CSSProperties = { ...small, minHeight: 34, fontSize: 12.5, padding: '5px 8px' };
+  const fixBar = mode === 'ball' && typeof document !== 'undefined' ? createPortal(
+    <div data-testid="aa-fix-bar" role="toolbar" aria-label="Fix the ball"
+      style={{ position: 'fixed', zIndex: 2000, left: '50%', transform: 'translateX(-50%)', width: 'min(560px, calc(100vw - 64px))',
+        ...(barAtTop ? { top: 'calc(env(safe-area-inset-top, 0px) + 56px)' } : { bottom: 'calc(env(safe-area-inset-bottom, 0px) + 132px)' }),
+        display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 12, background: 'rgba(16,18,24,0.86)', color: '#fff', boxShadow: '0 4px 18px rgba(0,0,0,0.35)', backdropFilter: 'blur(6px)' }}>
+      <div style={{ ...row, gap: 6 }}>
+        <button style={armed ? { ...on, minHeight: 34, fontSize: 12.5, padding: '5px 8px' } : { ...barBtn, fontWeight: 700, background: '#0a84ff', color: '#fff', border: '1px solid #0a84ff' }} disabled={!!follower.busy}
+          onClick={() => { onPause?.(); setArmed(!armed); setMsg(armed ? null : 'Now tap the real ball on the picture.'); }} data-testid="aa-fix-wrong">
+          {armed ? 'Tap the ball… (cancel)' : 'Ball is wrong here'}
+        </button>
+        <button style={barBtn} disabled={!!follower.busy} onClick={() => { setArmed(false); commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); setMsg('Marked: no ball in this frame.'); }} data-testid="aa-fix-absent">No ball here</button>
+        <button style={barBtn} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
+        <button style={barBtn} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then press "Ball is wrong here" and tap the ball, and the app follows it again. Undo brings the track back.')) { setArmed(false); startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
+        <button style={{ ...barBtn, marginLeft: 'auto' }} onClick={() => setBarAtTop(!barAtTop)} data-testid="aa-fix-move" aria-label={barAtTop ? 'Move this bar to the bottom' : 'Move this bar to the top'}>{barAtTop ? '↓' : '↑'}</button>
+        <button style={barBtn} onClick={() => { setArmed(false); onDone?.(); }} data-testid="aa-fix-done">Done</button>
+      </div>
+      {follower.busy && <div style={{ ...row, gap: 6 }}><span style={{ ...note, color: '#fff' }}>{follower.busy}</span><button style={barBtn} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></div>}
+      <div role="status" style={{ ...note, color: '#fff', opacity: 0.95 }} data-testid="aa-fix-note">
+        {msg ?? follower.note ?? 'Ring not on the ball? Press "Ball is wrong here", then tap the ball.'}
+      </div>
+    </div>,
+    document.body,
+  ) : null;
+
+  if (mode === 'ball') {
+    return (
+      <div style={wrap} data-testid="aa-fix-controls">
+        {showLabels && <div style={note}>The Fix bar is on the picture. Done closes it.</div>}
+        {fixBar}
+      </div>
+    );
+  }
+
   return (
     <div style={wrap} data-testid="aa-fix-controls">
       {showLabels && (
         <div style={note}>
-          {mode === 'ball'
-            ? 'Play or step through the video (arrows in the bottom bar). Where the ring is not on the ball, press "Ball is wrong here" and tap the real ball.'
-            : kind === 'contact' ? 'Step to the frame where the racket meets the ball and click that spot. Near a detected shot it corrects it; elsewhere it adds a shot.'
+          {kind === 'contact' ? 'Step to the frame where the racket meets the ball and click that spot. Near a detected shot it corrects it; elsewhere it adds a shot.'
               : 'Step to the frame where the ball touches the ground and click that spot.'}
         </div>
       )}
-      {mode === 'ball' ? (
-        <>
-          <div style={row}>
-            <button style={armed ? on : { ...small, fontWeight: 700 }} disabled={!!follower.busy} onClick={() => { onPause?.(); setArmed(!armed); setMsg(armed ? null : 'Now tap the real ball on the picture.'); }} data-testid="aa-fix-wrong">
-              {armed ? 'Tap the ball… (cancel)' : 'Ball is wrong here'}
-            </button>
-            <button style={small} disabled={!!follower.busy} onClick={() => { setArmed(false); commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); setMsg('Marked: no ball in this frame.'); }} data-testid="aa-fix-absent">No ball in this frame</button>
-          </div>
-          <div style={row}>
-            <button style={small} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
-            <button style={small} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then tap the ball (after "Ball is wrong here") and the app follows it again. Undo brings the track back.')) { setArmed(false); startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
-            {follower.busy && <><span style={note}>{follower.busy}</span><button style={small} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></>}
-          </div>
-        </>
-      ) : (
+      {(
         <>
           <div style={row}>
             <button style={kind === 'contact' ? on : small} onClick={() => setKind('contact')} data-testid="aa-fix-kind-contact">Contact</button>

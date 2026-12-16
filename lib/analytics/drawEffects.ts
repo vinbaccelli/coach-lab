@@ -92,7 +92,8 @@ export function drawRing(ctx: CanvasRenderingContext2D, r: PlayerRing, t: number
   if (style === 'target') {
     // A turning segmented ring (like a lock-on marker) with a solid inner ring.
     const turn = (t * 1.2) % (Math.PI * 2);
-    ctx.strokeStyle = 'rgba(48,209,88,0.95)'; ctx.shadowColor = 'rgba(48,209,88,0.8)'; ctx.shadowBlur = 10 * px;
+    // White like every player circle (2026-12-16, the user asked for a white circle).
+    ctx.strokeStyle = 'rgba(255,255,255,0.97)'; ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 6 * px;
     ctx.lineWidth = 4 * px;
     for (let i = 0; i < 4; i++) {
       const a0 = turn + (i * Math.PI) / 2;
@@ -103,10 +104,10 @@ export function drawRing(ctx: CanvasRenderingContext2D, r: PlayerRing, t: number
     ctx.restore();
     return;
   }
-  // Halo: a glowing double ring with a soft fill.
-  ctx.shadowColor = 'rgba(190,100,255,0.9)'; ctx.shadowBlur = 12 * px;
-  ctx.strokeStyle = 'rgba(205,130,255,0.95)'; ctx.lineWidth = 3 * px;
-  ctx.fillStyle = 'rgba(190,100,255,0.14)';
+  // Halo: a glowing double ring with a soft fill. White (2026-12-16; was purple), with a white glow.
+  ctx.shadowColor = 'rgba(255,255,255,0.9)'; ctx.shadowBlur = 12 * px;
+  ctx.strokeStyle = 'rgba(255,255,255,0.97)'; ctx.lineWidth = 3 * px;
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
   ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   ctx.lineWidth = 2 * px;
   ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx * 0.6, r.ry * 0.6, 0, 0, Math.PI * 2); ctx.stroke();

@@ -34,6 +34,7 @@ import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
 import { forgetAllWork } from '@/lib/analytics/persist';
+import { bodyCleanSegments } from '@/lib/analytics/bodyFilter';
 import { exportEditedVideo } from '@/lib/cropExport';
 import { exportQualityOptions } from '@/lib/exportEstimate';
 import { drawVideoWatermark } from '@/lib/videoWatermark';
@@ -73,6 +74,8 @@ export interface AiAnalyticsPanelProps {
   setOverlay: (draw: AiOverlayDraw | null) => void;
   /** "Fix the ball": hands the main picture's clicks to the panel (Canvas.setAiAnalyticsPicker). */
   setPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
+  /** Fold the side panel away (phone: Fix the ball works on the whole picture with its own bar). */
+  onCollapsePanel?: () => void;
   /** The timeline's section (null = the whole video). */
   section: { start: number; end: number } | null;
   /** The canvas's export overlay: the coach's drawings, the AI Track skeleton look and the data column. */
@@ -85,7 +88,7 @@ export interface AiAnalyticsPanelProps {
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   // Every video starts clean: no clicks, marks or fixes come back from an earlier session (the user asked for this on 2026-12-16:
@@ -154,7 +157,10 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const slow = court.slowFactor;
   const netOnly = useMemo(() => netRefFromMarks(court.marks), [court.marks]);
   // The analysis plus the ball positions the user placed where the tracker lost it.
-  const shown = useMemo(() => (result ? withManualBall(result, st.manual, slow) : null), [result, st.manual, slow]);
+  // The tracker's pieces that move with the player (sock, shoe, wristband, hand) are left out first (lib/analytics/bodyFilter.ts),
+  // so the Fix view's guess and the one-click follow never start from them (KNOWN_ISSUES 099).
+  const cleaned = useMemo(() => (result ? { ...result, ball: { ...result.ball, segments: bodyCleanSegments(result.ball.segments, result.poses, result.shots.map((s) => s.t), slow) } } : null), [result, slow]);
+  const shown = useMemo(() => (cleaned ? withManualBall(cleaned, st.manual, slow) : null), [cleaned, st.manual, slow]);
   const stats = useMemo(() => (shown ? rallyInsights(shown, cal, slow, st.manual, netOnly) : null), [shown, cal, slow, st.manual, netOnly]);
   /** The "Fix the ball" toggles: off, or marking the ball, or marking contacts and bounces. */
   const [fixMode, setFixMode] = useState<FixMode | null>(null);
@@ -386,13 +392,13 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         <>
           <AaRow sl={showLabels} testId="aa-fixball" switchRole icon={<MousePointerClick size={18} />} label="Fix the ball" active={fixMode === 'ball'} accent={needHelp > 0 && fixMode !== 'ball'}
             sub={fixMode === 'ball' ? 'on: "Ball is wrong here", then tap the ball' : st.manual.points.length ? 'your corrections are used' : 'ball track wrong somewhere? correct it'}
-            disabled={busy} onPress={() => { if (fixMode !== 'ball') onPause(); setPickingPlayer(false); setFixMode(fixMode === 'ball' ? null : 'ball'); }} />
+            disabled={busy} onPress={() => { if (fixMode !== 'ball') { onPause(); onCollapsePanel?.(); } setPickingPlayer(false); setFixMode(fixMode === 'ball' ? null : 'ball'); }} />
           <AaRow sl={showLabels} testId="aa-fixevents" switchRole icon={<Crosshair size={18} />} label="Contact and bounce" active={fixMode === 'events'}
             sub={fixMode === 'events' ? 'on: click contact or bounce' : st.manual.bounces.length || st.manual.none.length || st.manual.shots?.length || st.manual.contacts?.length ? 'your marks are used' : 'add or correct a hit or a bounce'}
             disabled={busy} onPress={() => { if (fixMode !== 'events') onPause(); setPickingPlayer(false); setFixMode(fixMode === 'events' ? null : 'events'); }} />
           {fixMode && shown && (
-            <FixBallControls mode={fixMode} result={result} shown={shown} videoSrc={videoSrc} slow={slow} manual={st.manual}
-              getCurrentTime={getCurrentTime} onSeek={onSeek} onPause={onPause} setPicker={setPicker} showLabels={showLabels} past={fixPast} setPast={setFixPast} />
+            <FixBallControls mode={fixMode} result={cleaned ?? result} shown={shown} videoSrc={videoSrc} slow={slow} manual={st.manual}
+              getCurrentTime={getCurrentTime} onSeek={onSeek} onPause={onPause} onDone={() => setFixMode(null)} setPicker={setPicker} showLabels={showLabels} past={fixPast} setPast={setFixPast} />
           )}
         </>
       )}
@@ -536,9 +542,12 @@ interface AaRowProps {
  * icon button in the narrow rail. Filled = on. Defined at module level so a re-render (progress updates) never remounts it.
  */
 function AaRow({ sl, icon, label: text, sub, active = false, accent = false, destructive = false, disabled, onPress, testId, switchRole = false }: AaRowProps) {
-  const fill = active || accent;
+  // A switch row is filled ONLY when it is on (2026-12-16: "Fix the ball" was filled blue as a hint while off, and looked on).
+  // A hint on a switch is an accent border and a dot; an action row (Analyze, Generate) may still be filled as a hint.
+  const fill = active || (accent && !switchRole);
+  const hint = accent && switchRole && !active;
   const base: React.CSSProperties = {
-    border: fill ? '1px solid var(--cl-accent)' : '1px solid var(--cl-border)',
+    border: fill || hint ? '1px solid var(--cl-accent)' : '1px solid var(--cl-border)',
     background: fill ? 'var(--cl-accent)' : 'var(--cl-bg-panel)',
     color: destructive ? 'var(--cl-destructive)' : fill ? 'var(--cl-text-on-fill, #fff)' : 'var(--cl-text-primary)',
     cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1,
@@ -555,6 +564,12 @@ function AaRow({ sl, icon, label: text, sub, active = false, accent = false, des
         <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <span>{text}</span>
           {sub ? <span style={{ fontSize: 11, opacity: 0.75, fontWeight: 400 }}>{sub}</span> : null}
+        </span>
+      )}
+      {sl && switchRole && (
+        <span aria-hidden style={{ marginLeft: 'auto', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, fontWeight: 700, letterSpacing: 0.3 }}>
+          {hint && <span style={{ width: 7, height: 7, borderRadius: 4, background: '#ff9f0a' }} />}
+          <span style={{ padding: '1px 5px', borderRadius: 6, border: `1px solid ${active ? 'rgba(255,255,255,0.8)' : 'var(--cl-border)'}`, opacity: active ? 1 : 0.6 }}>{active ? 'ON' : 'OFF'}</span>
         </span>
       )}
     </button>

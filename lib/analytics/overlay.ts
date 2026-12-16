@@ -9,7 +9,8 @@
  */
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { Shot } from '@/lib/analytics/shots';
-import { ballTail, drawableSegments, playerRing } from '@/lib/analytics/effects';
+import { ballTail, playerRing } from '@/lib/analytics/effects';
+import { bodyCleanSegments } from '@/lib/analytics/bodyFilter';
 import { courtLines, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 import { rallyInsights, type RallyStats } from '@/lib/analytics/rally';
 import { drawMaxHeight, drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
@@ -57,7 +58,7 @@ export type AiEffectKey = { [K in keyof AiOverlayOptions]: AiOverlayOptions[K] e
 
 export const DEFAULT_AI_OVERLAY: AiOverlayOptions = {
   skeleton: true, trail: true, shots: true, bounces: true, speeds: true, playerRing: true, courtLines: false, unconfirmed: false, raw: false,
-  maxHeight: true, netClearance: false, placementMap: false, statsPanel: true, tailStyle: 'comet', ringStyle: 'halo',
+  maxHeight: true, netClearance: false, placementMap: false, statsPanel: true, tailStyle: 'comet', ringStyle: 'spotlight',
 };
 
 /**
@@ -133,9 +134,11 @@ export function makeAnalyticsOverlay(
   const rally = stats ?? rallyInsights(a, court, slow);
   const speedText = o.speeds ? shotSpeedLabels(rally) : new Map<number, string>();
   const hold = MARK_SEC * Math.max(1, Math.min(4, slow / 2));
-  // The trail never follows the racket: tracker pieces that stay at the hand are left out (lib/analytics/effects.ts racketLike),
-  // except around a contact, where the real ball is at the hand too.
-  const trailSegments = o.trail ? drawableSegments(a.ball.segments, a.poses, a.shots.map((s) => s.t), slow) : a.ball.segments;
+  // The trail never follows the player: tracker pieces that move with a joint (sock, shoe, wristband, hand) are left out
+  // (lib/analytics/bodyFilter.ts), except around a contact, where the real ball is at the hand too.
+  // V2/measured 2026-12-16: the racket filter (effects.ts drawableSegments / racketLike) dropped real ball pieces (5/48 sampled
+  // frames on the ball vs 13/48 with no filter) and is no longer used here; kept for its tests and a later rework.
+  const trailSegments = o.trail ? bodyCleanSegments(a.ball.segments, a.poses, a.shots.map((s) => s.t), slow) : a.ball.segments;
   return (ctx, t, map) => {
     if (t < a.start - 0.05 || t > a.end + MARK_SEC) return;
     // One screen pixel in video pixels, so lines and text keep their on-screen size at any zoom / output size.
