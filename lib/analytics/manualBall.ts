@@ -24,7 +24,15 @@ export interface NoBounce { shotT: number; none: true }
 export interface ManualContact { shotT: number; t: number; x: number; y: number }
 /** A shot the user ADDED (the detector found none there): where the racket met the ball, and the stroke read from the pose. */
 export interface ManualShot { t: number; x: number; y: number; kind: StrokeKind; hand: Hand; feet: Pt | null; contactHeight: number | null }
-export interface ManualBall { bounces: ManualBounce[]; none: NoBounce[]; points: ManualPoint[]; absent: AbsentAt[]; contacts?: ManualContact[]; shots?: ManualShot[] }
+/** A tracker piece the user said is NOT the ball. A piece is identified by its track and its first time. */
+export interface RejectedPiece { track: number; start: number }
+export interface ManualBall {
+  bounces: ManualBounce[]; none: NoBounce[]; points: ManualPoint[]; absent: AbsentAt[]; contacts?: ManualContact[]; shots?: ManualShot[];
+  /** Tracker pieces the user said are not the ball (hidden everywhere: the editor, the trail, the numbers). */
+  rejected?: RejectedPiece[];
+  /** "Start over": every tracker piece is ignored, only the user's own path counts. */
+  ignoreTracker?: boolean;
+}
 
 export const EMPTY_MANUAL: ManualBall = { bounces: [], none: [], points: [], absent: [] };
 
@@ -160,6 +168,36 @@ export function deleteClick(m: ManualBall, t: number, reachS: number): { manual:
   return { manual, removed, lo: clickAt(lo), hi: clickAt(hi) };
 }
 
+/** The tracker piece the user says is not the ball: it disappears from the editor and from the result. */
+export function rejectPiece(m: ManualBall, seg: { track: number; start: number }): ManualBall {
+  if ((m.rejected ?? []).some((r) => r.track === seg.track && Math.abs(r.start - seg.start) < 1e-6)) return m;
+  return { ...m, rejected: [...(m.rejected ?? []), { track: seg.track, start: seg.start }] };
+}
+/** Start over: forget the user's ball path and every rejection, and ignore all of the tracker's pieces. Contacts, shots and bounces are kept. */
+export function startOver(m: ManualBall): ManualBall {
+  return { ...m, points: [], absent: [], rejected: [], ignoreTracker: true };
+}
+/** The tracker's pieces that still count: none after "start over", and not the rejected ones. */
+export function pruneTracker(a: AnalyticsResult, m: ManualBall): AnalyticsResult {
+  const rej = m.rejected ?? [];
+  if (!m.ignoreTracker && !rej.length) return a;
+  const segments = a.ball.segments.filter((g) => g.track >= 100000 || (!m.ignoreTracker && !rej.some((r) => r.track === g.track && Math.abs(r.start - g.start) < 1e-6)));
+  return segments.length === a.ball.segments.length ? a : { ...a, ball: { ...a.ball, segments } };
+}
+/**
+ * The ONE tracker piece the editor shows at time `t`: the most trustworthy piece (confidence x points) alive within
+ * `windowS` before `t`, or null. Same rule the generated trail uses (lib/analytics/effects.ts ballTail), so what the coach
+ * checks is what the video will show. The user's own pieces are never judged.
+ */
+export function bestPieceAt<T extends { track: number; start: number; end: number; confidence: number; points: readonly unknown[] }>(segments: readonly T[], t: number, windowS: number): T | null {
+  let best: T | null = null;
+  for (const g of segments) {
+    if (g.track >= 100000 || g.start > t + 1e-6 || g.end < t - windowS) continue;
+    if (!best || g.confidence * g.points.length > best.confidence * best.points.length) best = g;
+  }
+  return best;
+}
+
 export function markAbsent(m: ManualBall, t: number): ManualBall {
   return { ...m, absent: [...m.absent.filter((a) => Math.abs(a.t - t) > 1e-3), { t }], points: m.points.filter((q) => Math.abs(q.t - t) > 1e-3) };
 }
@@ -260,7 +298,8 @@ export function manualPieces(m: ManualBall, slow: number, splitAt: readonly numb
  *  - a contact the user marked moves that shot's contact time and place.
  * Nothing changes when the user said nothing. `slow` = how many times slower than real life the clip plays.
  */
-export function withManualBall(a: AnalyticsResult, m: ManualBall, slow: number): AnalyticsResult {
+export function withManualBall(a0: AnalyticsResult, m: ManualBall, slow: number): AnalyticsResult {
+  const a = pruneTracker(a0, m);
   const contacts = m.contacts ?? [];
   const added = m.shots ?? [];
   if (!m.points.length && !m.absent.length && !contacts.length && !added.length && !m.bounces.length && !m.none.length) return a;
@@ -414,6 +453,9 @@ export function sanitizeManual(raw: unknown): ManualBall {
       return { t: c.t, x: c.x, y: c.y, kind: c.kind, hand: (c.hand === 'left' ? 'left' : 'right') as Hand, feet: ok ? { x: f!.x, y: f!.y } as Pt : null, contactHeight: num(c.contactHeight) ? c.contactHeight : null };
     });
   const out: ManualBall = { bounces, none, points: pts, absent: abs };
+  const rej = (Array.isArray((raw as { rejected?: unknown })?.rejected) ? (raw as { rejected: unknown[] }).rejected : []).filter((r): r is RejectedPiece => !!r && num((r as RejectedPiece).track) && num((r as RejectedPiece).start)).map((r) => ({ track: r.track, start: r.start }));
+  if (rej.length) out.rejected = rej;
+  if ((raw as { ignoreTracker?: unknown })?.ignoreTracker === true) out.ignoreTracker = true;
   if (contacts.length) out.contacts = contacts;
   if (addedShots.length) out.shots = addedShots;
   return out;
