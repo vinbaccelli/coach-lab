@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import type { ToolType, DrawingOptions } from '@/lib/drawingTools';
-import { calcAngleDeg, arrowBearingDeg, clampColumnPos, dataColumnHit, arrowHeadGeometry, arrowHeadLength, ARROW_HEAD, swingPathVisibleAt, type ArrowHeadGeometry } from '@/lib/drawingTools';
+import { calcAngleDeg, angleArcGeometry, arrowBearingDeg, clampColumnPos, dataColumnHit, arrowHeadGeometry, arrowHeadLength, ARROW_HEAD, swingPathVisibleAt, type ArrowHeadGeometry } from '@/lib/drawingTools';
 import { drawVideoWatermark } from '@/lib/videoWatermark';
 import { computeSkeletonAngles, formatAngleValue } from '@/lib/skeletonAngles';
 import { emitTourSignal, reportTourState } from '@/lib/tourSignals';
@@ -300,6 +300,8 @@ export interface CanvasHandle {
    * those silently offsets every annotation.
    */
   getVideoBounds: () => { dx: number; dy: number; dw: number; dh: number } | null;
+  /** Zoom, pan and the canvas's size in CSS px: lets an overlay keep its marks on the picture when the view changes. */
+  getView?: () => { zoom: number; panX: number; panY: number; w: number; h: number } | null;
   /** Backward-compat alias for ExportModal */
   getCompositeCanvas: () => HTMLCanvasElement | null;
   captureStream: (fps?: number) => MediaStream | null;
@@ -2086,8 +2088,7 @@ function drawAngleMeas(ctx: CanvasRenderingContext2D, m: AngleMeas): void {
   const { v, p1, p2, deg } = m;
   const color = m.color ?? '#FFD700';
   const lw = m.lw ?? 2;
-  const a1 = Math.atan2(p1.y - v.y, p1.x - v.x);
-  const a2 = Math.atan2(p2.y - v.y, p2.x - v.x);
+  const { a1, a2, anticlockwise, midA, r, labelDist } = angleArcGeometry(v, p1, p2);
   const alpha = strokeOpacity(m);
   ctx.save();
   ctx.strokeStyle = color;
@@ -2095,7 +2096,7 @@ function drawAngleMeas(ctx: CanvasRenderingContext2D, m: AngleMeas): void {
   applyMarkDash(ctx, m.dashed, m.spinning, [3, 10], 20);
   ctx.beginPath();
   ctx.moveTo(v.x, v.y);
-  ctx.arc(v.x, v.y, 30, a1, a2, false);
+  ctx.arc(v.x, v.y, r, a1, a2, anticlockwise);
   ctx.closePath();
   ctx.globalAlpha = alpha * 0.12;
   ctx.fillStyle = color;
@@ -2106,15 +2107,13 @@ function drawAngleMeas(ctx: CanvasRenderingContext2D, m: AngleMeas): void {
   ctx.moveTo(v.x, v.y); ctx.lineTo(p1.x, p1.y);
   ctx.moveTo(v.x, v.y); ctx.lineTo(p2.x, p2.y);
   ctx.stroke();
-  const midA = (a1 + a2) / 2;
-  labelPill(ctx, `${deg}°`, v.x + 46 * Math.cos(midA), v.y + 46 * Math.sin(midA));
+  labelPill(ctx, `${deg}°`, v.x + labelDist * Math.cos(midA), v.y + labelDist * Math.sin(midA));
   ctx.restore();
 }
 
 function drawLiveAnglePrev(ctx: CanvasRenderingContext2D, live: LiveAngle): void {
   const { v, p1, cursor } = live;
-  const a1 = Math.atan2(p1.y - v.y, p1.x - v.x);
-  const a2 = Math.atan2(cursor.y - v.y, cursor.x - v.x);
+  const { a1, a2, anticlockwise, midA, r, labelDist } = angleArcGeometry(v, p1, cursor);
   ctx.save();
   ctx.setLineDash([4, 4]);
   ctx.strokeStyle = 'rgba(255,215,0,0.85)';
@@ -2127,14 +2126,13 @@ function drawLiveAnglePrev(ctx: CanvasRenderingContext2D, live: LiveAngle): void
   ctx.fillStyle = 'rgba(255,165,0,0.18)';
   ctx.beginPath();
   ctx.moveTo(v.x, v.y);
-  ctx.arc(v.x, v.y, 30, a1, a2, false);
+  ctx.arc(v.x, v.y, r, a1, a2, anticlockwise);
   ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = 'rgba(255,215,0,0.6)';
   ctx.stroke();
   const deg = calcAngleDeg(p1, v, cursor);
-  const midA = (a1 + a2) / 2;
-  labelPill(ctx, `${deg}°`, v.x + 46 * Math.cos(midA), v.y + 46 * Math.sin(midA));
+  labelPill(ctx, `${deg}°`, v.x + labelDist * Math.cos(midA), v.y + labelDist * Math.sin(midA));
   ctx.restore();
 }
 
@@ -3858,6 +3856,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         onProcessingStatus?.(null);
       },
       getCanvas: () => canvasRef.current,
+      getView: () => {
+        const c = canvasRef.current;
+        return c ? { zoom: zoomRef.current, panX: panXRef.current, panY: panYRef.current, w: cssW(c), h: cssH(c) } : null;
+      },
       getVideoBounds: () => {
         const canvas = canvasRef.current;
         const video = videoRef.current;
@@ -9923,6 +9925,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         if (isDraggingRef.current && activeStrokeRef.current) {
           updateActiveStrokeAt(ch);
         }
+        // The angle tool: after the first (vertex) click the first arm follows the crosshair, after the second click the angle
+        // is shown live between the two arms as the crosshair moves, before the final click (the mouse path does this in the
+        // 'Angle live preview' below, which this early return used to skip).
+        if (activeToolRef.current === 'angle' && liveAngleRef.current) {
+          if (anglePhaseRef.current === 1) liveAngleRef.current = { ...liveAngleRef.current, p1: ch };
+          else if (anglePhaseRef.current === 2) liveAngleRef.current = { ...liveAngleRef.current, cursor: ch };
+        }
         return;
       }
       const tool = activeToolRef.current;
@@ -10613,6 +10622,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
 
     const cursorFor: Partial<Record<ToolType, string>> = {
       pen: 'crosshair', erase: 'cell', text: 'text', line: 'crosshair',
+      // Every tool that places a point or drags a shape shows the crosshair on a computer (the shapes and arrows had the
+      // default arrow, so the coach could not see exactly where the mark would start).
+      circle: 'crosshair', rect: 'crosshair', triangle: 'crosshair', arrow: 'crosshair', arrowAngle: 'crosshair', bodyCircle: 'crosshair',
       angle: 'crosshair', swingPath: 'crosshair', manualSwing: 'crosshair',
       jointChain: 'crosshair', ballShadow: 'crosshair',
       objectMultiplier: 'crosshair',

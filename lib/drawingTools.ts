@@ -90,6 +90,29 @@ export function calcAngleDeg(
   return Math.round((Math.acos(cosAngle) * 180) / Math.PI);
 }
 
+/** Longest arc radius of a measured angle, in drawing px. */
+export const ANGLE_ARC_MAX_R = 30;
+
+/**
+ * How a measured angle (vertex v, arm ends p1 and p2) is drawn: the arc is the SHORT way round between the arms (the one the
+ * degrees describe), as large as the drawn arms allow (a short arm gets a short arc, never one longer than the arm), and the
+ * degrees label sits just outside the arc on the bisector. The arc used to be drawn clockwise from arm 1 to arm 2 whatever the
+ * side, so a second arm on the other side drew the long way round (a 37 degree angle as a 323 degree wedge), and its radius
+ * was a fixed 30 px however short the arms were.
+ */
+export function angleArcGeometry(
+  v: { x: number; y: number }, p1: { x: number; y: number }, p2: { x: number; y: number },
+): { a1: number; a2: number; anticlockwise: boolean; midA: number; r: number; labelDist: number } {
+  const a1 = Math.atan2(p1.y - v.y, p1.x - v.x);
+  const a2 = Math.atan2(p2.y - v.y, p2.x - v.x);
+  let d = a2 - a1;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  const shortest = Math.min(Math.hypot(p1.x - v.x, p1.y - v.y), Math.hypot(p2.x - v.x, p2.y - v.y));
+  const r = Math.max(6, Math.min(ANGLE_ARC_MAX_R, 0.6 * shortest));
+  return { a1, a2, anticlockwise: d < 0, midA: a1 + d / 2, r, labelDist: r + 16 };
+}
+
 /** Add an arrowhead at the end of a line */
 export function makeArrowHead(
   x1: number,

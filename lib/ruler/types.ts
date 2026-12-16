@@ -36,4 +36,7 @@ export interface RulerMeasurement {
   p2: Point2D;
   /** Distance in meters */
   distanceM: number;
+  /** The same end points in the canvas's drawing space (zoom and pan undone), so the line stays on the picture when the view changes. */
+  l1?: Point2D;
+  l2?: Point2D;
 }

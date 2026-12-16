@@ -4301,6 +4301,9 @@ function Home() {
   const showToolbarRail = isMobile ? showMobileToolStrip : true;
 
   const [precisionDrawEnabled, setPrecisionDrawEnabled] = useState(false);
+  /** How many measurement lines the ruler holds: while there are any it stays mounted (display only) after it is closed. */
+  const [rulerLineCount, setRulerLineCount] = useState(0);
+  const rulerGetView = useCallback(() => canvasRef.current?.getView?.() ?? null, []);
   const [precisionInstructionsOpen, setPrecisionInstructionsOpen] = useState(false);
 
   /**
@@ -8321,8 +8324,14 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   onObjMultiplierRegionSelected={() => setObjMultiplierHasRegion(true)}
                   videoSourceKey={videoSrc}
                 />
-                {activeTool === 'ruler' && (
+                {/* Stays mounted while it has measurement lines, display only once the ruler is closed. Keyed by the clip so a new video starts clean. */}
+                {(activeTool === 'ruler' || rulerLineCount > 0) && (
                   <RulerOverlay
+                    key={videoSrc ?? 'no-video'}
+                    active={activeTool === 'ruler'}
+                    getView={rulerGetView}
+                    onLinesChange={setRulerLineCount}
+                    precisionRequested={precisionDrawEnabled}
                     containerWidth={canvasSize.width}
                     containerHeight={canvasSize.height}
                     onClose={() => setActiveTool('select')}
