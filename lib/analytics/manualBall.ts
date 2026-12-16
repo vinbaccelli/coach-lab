@@ -125,6 +125,41 @@ export function applyAuto(m: ManualBall, pts: ReadonlyArray<{ t: number; x: numb
   const keep = m.points.filter((q) => !(q.auto && q.t >= lo - 1e-6 && q.t <= hi + 1e-6) && !add.some((a) => Math.abs(a.t - q.t) < 1e-3));
   return { ...m, points: [...keep, ...add].sort((a, b) => a.t - b.t) };
 }
+/**
+ * The user's own click (not one the app followed) nearest to time `t`, within `reachS`, or null. Used to delete or move a click
+ * made by mistake: a click is never overwritten by the app's points, so it needs its own way out.
+ */
+export function nearestUserClick(m: ManualBall, t: number, reachS: number): ManualPoint | null {
+  let best: ManualPoint | null = null;
+  for (const q of m.points) if (!q.auto && Math.abs(q.t - t) <= reachS && (!best || Math.abs(q.t - t) < Math.abs(best.t - t))) best = q;
+  return best;
+}
+
+/**
+ * A new click close in time to an older click of the user's moves it (the old one goes), instead of leaving both:
+ * the usual case is the same click made again a few frames off. Clicks farther apart stay separate.
+ */
+export function dropClicksNear(m: ManualBall, t: number, tolS: number): ManualBall {
+  if (!m.points.some((q) => !q.auto && Math.abs(q.t - t) <= tolS && Math.abs(q.t - t) > 1e-3)) return m;
+  return { ...m, points: m.points.filter((q) => q.auto || Math.abs(q.t - t) > tolS || Math.abs(q.t - t) <= 1e-3) };
+}
+
+/**
+ * Delete the user's click nearest to `t` (within `reachS`) together with what the app followed from it: every auto point
+ * between the click's neighbours (the user's other clicks or "not in the frame" marks). Returns the new state, the click that
+ * went, and the neighbouring CLICKS (not the marks) so the caller can follow again from them across the gap; null when there is
+ * no click of the user's that close.
+ */
+export function deleteClick(m: ManualBall, t: number, reachS: number): { manual: ManualBall; removed: ManualPoint; lo: ManualPoint | null; hi: ManualPoint | null } | null {
+  const removed = nearestUserClick(m, t, reachS);
+  if (!removed) return null;
+  const rest: ManualBall = { ...m, points: m.points.filter((q) => q !== removed) };
+  const { lo, hi } = userBounds(rest, removed.t);
+  const manual: ManualBall = { ...rest, points: rest.points.filter((q) => !(q.auto && q.t > lo && q.t < hi)) };
+  const clickAt = (x: number) => (Number.isFinite(x) ? manual.points.find((q) => !q.auto && Math.abs(q.t - x) < 1e-6) ?? null : null);
+  return { manual, removed, lo: clickAt(lo), hi: clickAt(hi) };
+}
+
 export function markAbsent(m: ManualBall, t: number): ManualBall {
   return { ...m, absent: [...m.absent.filter((a) => Math.abs(a.t - t) > 1e-3), { t }], points: m.points.filter((q) => Math.abs(q.t - t) > 1e-3) };
 }

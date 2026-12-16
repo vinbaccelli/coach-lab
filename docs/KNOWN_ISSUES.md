@@ -2739,3 +2739,9 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Proposed fix (NOT done, owner's decision).** Remove or reword the offer (for example, thank reviewers without tying a credit to a rating) and ask for reviews from all customers, whatever the rating.
 
 **Severity.** Medium (reputation/compliance).
+
+## 097 — AI Analytics Fix the ball: Undo was greyed out while following, and a wrong click could not be removed
+**Symptom (reported 2026-12-16).** After a click made while skipping frames, Undo did nothing and clicking the ball again at the right place on other frames did not fix it.
+**Root cause (from the code, reproduced in the browser).** (1) The Undo button was disabled for as long as the app was following (`FixBallControls.tsx`, `disabled={… || !!follower.busy}`); the follow now runs the whole flight (40 s for one wrong click on the Sinner clip, 164 points). (2) A click of the user's is never overwritten by the app's points, and a follow stops at it (`userBounds`), so a wrong click stayed even after a right click at another frame (measured: wrong click at (378, 507) kept while the ball was at (277, 440)). (3) Undo only unwinds in order.
+**Fix.** Undo is always available: it abandons a running follow first (its late points would otherwise come back). New "Delete my click here" removes the user's click nearest to the frame on screen (within a second) and the auto points between its neighbours, then follows again across the gap from those neighbours (`deleteClick`, `nearestUserClick` in lib/analytics/manualBall.ts). A click within 3 frames of an older click of the user's moves it (`dropClicksNear`). Tests: tests/manualDeleteClick.test.ts.
+**Class of mistake.** A control disabled "while busy" on an operation that grew from seconds to minutes; "never overwrite the user" without a way for the user to remove their own mistake.
