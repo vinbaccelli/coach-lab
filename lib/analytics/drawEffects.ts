@@ -77,12 +77,15 @@ export function drawTail(ctx: CanvasRenderingContext2D, tail: readonly TailPoint
 export function drawRing(ctx: CanvasRenderingContext2D, r: PlayerRing, t: number, style: RingStyle, px: number): void {
   ctx.save();
   if (style === 'spotlight') {
-    // A pool of light on the floor.
-    const g = ctx.createRadialGradient(r.cx, r.cy, 0, r.cx, r.cy, r.rx);
-    g.addColorStop(0, 'rgba(255,255,255,0.45)'); g.addColorStop(0.6, 'rgba(255,255,255,0.18)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.translate(r.cx, r.cy); ctx.scale(1, r.ry / r.rx); ctx.translate(-r.cx, -r.cy);
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(r.cx, r.cy, r.rx * 1.15, 0, Math.PI * 2); ctx.fill();
+    // A white circle on the floor under the player (2026-12-16: the earlier soft glow could not be seen on a light court):
+    // a light white fill, a solid white ring with a dark edge so it shows on any court colour, and a thin inner ring.
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 4 * px;
+    ctx.strokeStyle = 'rgba(255,255,255,0.98)'; ctx.lineWidth = 4 * px;
+    ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx, r.ry, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.shadowBlur = 0; ctx.lineWidth = 1.5 * px; ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.beginPath(); ctx.ellipse(r.cx, r.cy, r.rx * 0.62, r.ry * 0.62, 0, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
     return;
   }

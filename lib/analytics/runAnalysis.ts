@@ -73,7 +73,7 @@ const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return
 export async function runAnalysis(
   src: string,
   section: { start?: number | null; end?: number | null },
-  opts: { signal?: AbortSignal; onProgress?: (p: AnalysisProgress) => void } = {},
+  opts: { signal?: AbortSignal; onProgress?: (p: AnalysisProgress) => void; /** The coach tapped the player to follow (video pixels); else the biggest person. */ player?: { x: number; y: number } | null } = {},
 ): Promise<AnalyticsResult> {
   const t0 = performance.now();
   const report = (p: AnalysisProgress) => opts.onProgress?.(p);
@@ -178,9 +178,9 @@ export async function runAnalysis(
             poseRunning = true;
             if (holdStill) { try { v.pause(); } catch { /* keep playing */ } }
             const r = await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, (people) => {
-              // First sighting: the biggest person (nearest the camera) is the player being filmed; if the follow is
+              // First sighting: the person the coach tapped, else the biggest person (nearest the camera); if the follow is
               // lost for a second the biggest person is taken again (lib/analytics/followPlayer.ts).
-              const pick = pickPlayer(player, people, t);
+              const pick = pickPlayer(player, people, t, opts.player ?? null);
               player = pick.state;
               return pick.index;
             }).catch(() => ({ pose: null }));

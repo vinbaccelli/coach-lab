@@ -7671,10 +7671,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           // AI Analytics effects (READ-ONLY, lib/analytics/overlay.ts): drawn in video px through the same
           // rect as the tag below; a throw must never break the render loop.
           const aiDraw = aiAnalyticsOverlayRef.current;
+          // The picture rect for the AI Analytics picker, kept even with nothing drawn yet (2026-12-16: "Player to follow" is
+          // tapped BEFORE the first analysis, when there is no overlay, and the tap was dropped).
+          aiMapRef.current = { dx, dy, sx, sy };
           if (aiDraw) {
             ctx.save();
             try {
-              aiMapRef.current = { dx, dy, sx, sy };
               aiDraw(ctx, video.currentTime, {
                 dx, dy, sx, sy,
                 // The app's own AI Track skeleton look (same function, same skeleton settings), read-only.

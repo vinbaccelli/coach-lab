@@ -967,3 +967,9 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** `racketLike` drops a tracker piece that stays near a wrist. The ball arriving at the racket is near the wrist too, so the real ball was dropped. Measured on sinner12: trail in 188 of 373 frames (was 362 without the filter).
 **Fix.** Pieces in a shot's contact window are never filtered; the measurement is rerun before and after.
 **Class of mistake.** Same as 026: a rule validated on the clutter it targets, never on the genuine look-alike (the ball at contact). Measure a new filter's effect on real clips (coverage at contacts) before pushing.
+
+## 029 — "It tracks so much better" was the user's own saved clicks coming back
+**Symptom.** The user reported much better tracking on the Sinner clip; on the next test it was bad again (KNOWN_ISSUES 099).
+**Verified root cause.** The panel silently restored the user's earlier clicks for the same video file. Nobody had measured the tracker's own hit rate on a fixed clip, so the restored clicks were taken for a better tracker. Measured now: 31–35 % of sampled frames on the ball.
+**Fix.** No silent restore; a sampled hit-rate audit (48 frames, crops judged by eye) before and after any tracker change.
+**Class of mistake.** Judging a detector from how a session feels instead of a fixed measurement, and state that reappears with no visible sign. Any "better" claim about the tracker needs the before/after hit rate on the same clips.

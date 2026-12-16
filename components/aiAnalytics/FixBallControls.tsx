@@ -41,6 +41,8 @@ export interface FixBallControlsProps {
   manual: ManualBall;
   getCurrentTime: () => number;
   onSeek: (t: number) => void;
+  /** Pauses the main video (pressing "Ball is wrong here" while it plays). */
+  onPause?: () => void;
   setPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
   showLabels: boolean;
   /** Undo history. Kept by the panel, so it survives switching Fix the ball / Contact and bounce off and on. */
@@ -53,9 +55,14 @@ const DELETE_REACH_S = 1;
 /** A click this close (in frames) to an older click of yours moves it instead of adding a second one. */
 const MOVE_CLICK_FRAMES = 3;
 
-export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
+export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, onPause, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
   const [kind, setKind] = useState<EventKind>('contact');
-  const [auto, setAuto] = useState(true);
+  // V2: the "follow by itself" checkbox was removed from the screen (2026-12-16, too many controls); the app always follows.
+  const [auto] = useState(true);
+  /** "Ball is wrong here" was pressed: the next tap on the picture is the real ball. Taps do nothing otherwise (no stray clicks
+   *  while stepping through the video). */
+  const [armed, setArmed] = useState(false);
+  const armedRef = useRef(false); armedRef.current = armed;
   const [msg, setMsg] = useState<string | null>(null);
   const follower = useFollowBall(videoSrc, result);
   const frameDt = 1 / Math.max(1, result.fps);
@@ -116,8 +123,8 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       }
       live.current.follower.setNote(null);
       setMsg(total
-        ? `Followed the ball over ${total} frames (${first.toFixed(1)}–${last.toFixed(1)} s). Click again only where it is wrong; your click replaces what the app followed around it.`
-        : 'The app could not follow the ball from there (it may be too slow, too small or hidden). Step a few frames and click it again.');
+        ? `Followed the ball over ${total} frames (${first.toFixed(1)}–${last.toFixed(1)} s). Wherever the ring leaves the ball, press "Ball is wrong here" again.`
+        : 'The app could not follow the ball from there (it may be too small or hidden). Step a few frames on and press "Ball is wrong here" again.');
     });
   }, []);
 
@@ -180,9 +187,12 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       setMsg(null);
       if (mode === 'events') L.follower.setNote(null);
       if (mode === 'ball') {
+        if (!armedRef.current) { setMsg('To correct the ball, press "Ball is wrong here" first, then tap the real ball.'); return; }
+        setArmed(false);
         // A click a few frames from an older click of yours moves it (the same click made again, a frame or two off).
         const onFrame = 1 / Math.max(1, L.result.fps);
         commit(placePoint(dropClicksNear(cur, p.time, MOVE_CLICK_FRAMES * onFrame * Math.max(1, L.slow)), { t: p.time, x: p.x, y: p.y }));
+        setMsg('Thanks. The app follows the ball from your tap. Step on and press "Ball is wrong here" again wherever it goes wrong.');
         if (!L.auto) return;
         // One click is enough. The app follows the ball by itself, and a later click only corrects (see startFollow above).
         startFollow([{ t: p.time, x: p.x, y: p.y }], ['both']);
@@ -214,9 +224,9 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         setMsg('Shot added here. Now mark its bounce (Bounce) if you can see it.');
       }
     };
-    setPicker(onPick, mode === 'ball' ? BALL_CURSOR : EVENT_CURSOR);
+    setPicker(onPick, mode === 'ball' ? (armed ? BALL_CURSOR : undefined) : EVENT_CURSOR);
     return () => setPicker(null);
-  }, [mode, setPicker, commit, startFollow]);
+  }, [mode, armed, setPicker, commit, startFollow]);
 
   const step = (n: number) => { if (!follower.busy) onSeek(getCurrentTime() + n * frameDt); };
   const jump = (dir: 1 | -1) => {
@@ -225,6 +235,8 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
     const next = dir === 1 ? problems.find((q) => q.t > now + frameDt) ?? problems[0] : [...problems].reverse().find((q) => q.t < now - frameDt) ?? problems[problems.length - 1];
     onSeek(next.t);
   };
+  // V2: kept for a later "advanced" view (see the note in the JSX below); not on the screen now.
+  const v2Advanced = { step, jump, confirmGuess, rejectGuess, deleteHere }; void v2Advanced;
   const nearShotKey = () => {
     const now = getCurrentTime(); const k = Math.max(1, slow);
     const shots = shown.shots.filter((s) => s.n);
@@ -244,61 +256,48 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       {showLabels && (
         <div style={note}>
           {mode === 'ball'
-            ? 'Play or step the video, then click the ball on any frame where the green track is wrong or missing. Green = tracker, orange = you.'
+            ? 'Play or step through the video (arrows in the bottom bar). Where the ring is not on the ball, press "Ball is wrong here" and tap the real ball.'
             : kind === 'contact' ? 'Step to the frame where the racket meets the ball and click that spot. Near a detected shot it corrects it; elsewhere it adds a shot.'
               : 'Step to the frame where the ball touches the ground and click that spot.'}
         </div>
       )}
-      <div style={row}>
-        <button style={small} onClick={() => step(-5)} aria-label="Back 5 frames">−5</button>
-        <button style={small} onClick={() => step(-1)} aria-label="Back 1 frame" data-testid="aa-fix-back">−1</button>
-        <button style={small} onClick={() => step(1)} aria-label="Forward 1 frame" data-testid="aa-fix-fwd">+1</button>
-        <button style={small} onClick={() => step(5)} aria-label="Forward 5 frames">+5</button>
-        <button style={small} onClick={() => jump(-1)} aria-label="Previous problem">◀ !</button>
-        <button style={small} onClick={() => jump(1)} aria-label="Next problem" data-testid="aa-fix-next">! ▶</button>
-      </div>
-      {showLabels && (
-        <div style={row}>
-          <span style={note}>{problems.length ? 'Check here:' : 'No gaps or missing bounces found. Step through and check the ring is on the ball.'}</span>
-          {problems.slice(0, 6).map((q, i) => (
-            <button key={i} style={small} onClick={() => onSeek(q.t)} data-testid="aa-fix-check">{q.t.toFixed(1)} s · {q.what}</button>
-          ))}
-          {problems.length > 6 && <span style={note}>+{problems.length - 6} more (◀ ! ! ▶)</span>}
-        </div>
-      )}
       {mode === 'ball' ? (
-        <div style={row}>
-          <label style={{ ...note, display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-            <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} data-testid="aa-fix-auto" /> follow by itself
-          </label>
-          <button style={small} disabled={!!follower.busy} onClick={() => { commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); }} data-testid="aa-fix-absent">Not in the frame</button>
-        </div>
-      ) : null}
-      {mode === 'ball' ? (
-        <div style={row}>
-          <button style={{ ...small, borderColor: '#30d158' }} onClick={confirmGuess} data-testid="aa-fix-yes" title="The green dashed ring on this frame is the ball">✓ That's the ball</button>
-          <button style={small} onClick={rejectGuess} data-testid="aa-fix-no" title="The green dashed ring on this frame is not the ball: hide it">✗ Not the ball</button>
-          <button style={small} onClick={startFromScratch} data-testid="aa-fix-scratch" title="Hide all of the app's guesses and start with your own clicks">Start over</button>
-        </div>
+        <>
+          <div style={row}>
+            <button style={armed ? on : { ...small, fontWeight: 700 }} disabled={!!follower.busy} onClick={() => { onPause?.(); setArmed(!armed); setMsg(armed ? null : 'Now tap the real ball on the picture.'); }} data-testid="aa-fix-wrong">
+              {armed ? 'Tap the ball… (cancel)' : 'Ball is wrong here'}
+            </button>
+            <button style={small} disabled={!!follower.busy} onClick={() => { setArmed(false); commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); setMsg('Marked: no ball in this frame.'); }} data-testid="aa-fix-absent">No ball in this frame</button>
+          </div>
+          <div style={row}>
+            <button style={small} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
+            <button style={small} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then tap the ball (after "Ball is wrong here") and the app follows it again. Undo brings the track back.')) { setArmed(false); startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
+            {follower.busy && <><span style={note}>{follower.busy}</span><button style={small} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></>}
+          </div>
+        </>
       ) : (
-        <div style={row}>
-          <button style={kind === 'contact' ? on : small} onClick={() => setKind('contact')} data-testid="aa-fix-kind-contact">Contact</button>
-          <button style={kind === 'bounce' ? on : small} onClick={() => setKind('bounce')} data-testid="aa-fix-kind-bounce">Bounce</button>
-          <button style={small} onClick={noBounce} data-testid="aa-fix-nobounce">No bounce here</button>
-          <button style={small} onClick={() => {
-            const now = getCurrentTime(); const cur = getAiAnalytics().manual; const k = Math.max(1, slow);
-            const nearAdded = (cur.shots ?? []).find((q) => Math.abs(q.t - now) <= SHOT_REACH_S * k);
-            if (nearAdded) { commit(removeShot(cur, nearAdded.t, slow)); return; }
-            const near = result.shots.filter((s) => s.n).find((s) => Math.abs((manualContactFor(cur, s.t, slow)?.t ?? s.t) - now) <= SHOT_REACH_S * k);
-            if (near) commit(clearContact(clearShot(cur, near.t, shotWindow(near.t, undefined, slow), slow), near.t, slow));
-          }}>Use the tracker here</button>
-        </div>
+        <>
+          <div style={row}>
+            <button style={kind === 'contact' ? on : small} onClick={() => setKind('contact')} data-testid="aa-fix-kind-contact">Contact</button>
+            <button style={kind === 'bounce' ? on : small} onClick={() => setKind('bounce')} data-testid="aa-fix-kind-bounce">Bounce</button>
+            <button style={small} onClick={noBounce} data-testid="aa-fix-nobounce">No bounce here</button>
+            <button style={small} onClick={() => {
+              const now = getCurrentTime(); const cur = getAiAnalytics().manual; const k = Math.max(1, slow);
+              const nearAdded = (cur.shots ?? []).find((q) => Math.abs(q.t - now) <= SHOT_REACH_S * k);
+              if (nearAdded) { commit(removeShot(cur, nearAdded.t, slow)); return; }
+              const near = result.shots.filter((s) => s.n).find((s) => Math.abs((manualContactFor(cur, s.t, slow)?.t ?? s.t) - now) <= SHOT_REACH_S * k);
+              if (near) commit(clearContact(clearShot(cur, near.t, shotWindow(near.t, undefined, slow), slow), near.t, slow));
+            }}>Use the tracker here</button>
+          </div>
+          <div style={row}>
+            <button style={small} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
+          </div>
+        </>
       )}
-      <div style={row}>
-        <button style={small} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
-        {mode === 'ball' && <button style={small} onClick={deleteHere} data-testid="aa-fix-delete" title="Delete your click nearest to this frame and what the app followed from it">Delete my click here</button>}
-        {follower.busy && <><span style={note}>{follower.busy}</span><button style={small} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></>}
-      </div>
+      {/* V2 (removed from the screen 2026-12-16: the user found them confusing; the bottom bar's arrows step frames):
+          −5 / −1 / +1 / +5 frame steps (step), ◀ ! / ! ▶ problem jumps (jump), the "Check here" list (openProblems),
+          the "follow by itself" checkbox, ✓ That's the ball (confirmGuess), ✗ Not the ball (rejectGuess),
+          Delete my click here (deleteHere). The functions are kept below the fold for a later "advanced" view. */}
       {(msg ?? follower.note) && <div role="status" style={{ ...note, color: 'var(--cl-accent)', fontWeight: 600 }} data-testid="aa-fix-note">{msg ?? follower.note}</div>}
     </div>
   );

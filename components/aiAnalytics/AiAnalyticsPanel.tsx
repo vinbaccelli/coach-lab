@@ -33,7 +33,7 @@ import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, man
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import type { ColumnRow } from '@/lib/exportOverlay';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
-import { fingerprintBlob, isEmptyManual, loadWork, saveWork } from '@/lib/analytics/persist';
+import { forgetAllWork } from '@/lib/analytics/persist';
 import { exportEditedVideo } from '@/lib/cropExport';
 import { exportQualityOptions } from '@/lib/exportEstimate';
 import { drawVideoWatermark } from '@/lib/videoWatermark';
@@ -88,38 +88,43 @@ type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
-  // The user's clicks and court marks are kept in the browser under a fingerprint of the video FILE, and put back when the same
-  // file is loaded again (the blob address changes at every load, which used to drop everything).
-  const fingerprint = useRef<string | null>(null);
-  useEffect(() => {
-    fingerprint.current = null;
-    if (!videoSrc) return;
-    let live = true;
-    void (async () => {
-      try {
-        const blob = await (await fetch(videoSrc)).blob();
-        const fp = await fingerprintBlob(blob);
-        if (!live) return;
-        const saved = loadWork(fp);
-        const cur = getAiAnalytics();
-        if (saved && cur.src === videoSrc) {
-          const patch: Partial<typeof cur> = {};
-          if (isEmptyManual(cur.manual) && !isEmptyManual(saved.manual)) patch.manual = saved.manual;
-          if (!cur.court.marks.length && saved.court) patch.court = saved.court;
-          if (Object.keys(patch).length) setAiAnalytics(patch);
-        }
-        fingerprint.current = fp; // saving starts only now, so an empty start never overwrites the saved work
-        saveWork(fp, { manual: getAiAnalytics().manual, court: getAiAnalytics().court });
-      } catch { /* no fingerprint: the work stays in memory only */ }
-    })();
-    return () => { live = false; };
-  }, [videoSrc]);
-  useEffect(() => {
-    const fp = fingerprint.current;
-    if (!fp) return;
-    const id = window.setTimeout(() => saveWork(fp, { manual: st.manual, court: st.court }), 400);
-    return () => window.clearTimeout(id);
-  }, [st.manual, st.court]);
+  // Every video starts clean: no clicks, marks or fixes come back from an earlier session (the user asked for this on 2026-12-16:
+  // fixes from an earlier load came back by themselves and looked like better tracking). Work saved by earlier builds is removed.
+  // V2: saving per video file (lib/analytics/persist.ts) could come back as an explicit "Restore my last fixes?" choice.
+  useEffect(() => { forgetAllWork(); }, []);
+  // V2 (disabled 2026-12-16, see above): restore and save the user's work under a fingerprint of the video file.
+  // // The user's clicks and court marks are kept in the browser under a fingerprint of the video FILE, and put back when the same
+  // // file is loaded again (the blob address changes at every load, which used to drop everything).
+  // const fingerprint = useRef<string | null>(null);
+  // useEffect(() => {
+  //   fingerprint.current = null;
+  //   if (!videoSrc) return;
+  //   let live = true;
+  //   void (async () => {
+  //     try {
+  //       const blob = await (await fetch(videoSrc)).blob();
+  //       const fp = await fingerprintBlob(blob);
+  //       if (!live) return;
+  //       const saved = loadWork(fp);
+  //       const cur = getAiAnalytics();
+  //       if (saved && cur.src === videoSrc) {
+  //         const patch: Partial<typeof cur> = {};
+  //         if (isEmptyManual(cur.manual) && !isEmptyManual(saved.manual)) patch.manual = saved.manual;
+  //         if (!cur.court.marks.length && saved.court) patch.court = saved.court;
+  //         if (Object.keys(patch).length) setAiAnalytics(patch);
+  //       }
+  //       fingerprint.current = fp; // saving starts only now, so an empty start never overwrites the saved work
+  //       saveWork(fp, { manual: getAiAnalytics().manual, court: getAiAnalytics().court });
+  //     } catch { /* no fingerprint: the work stays in memory only */ }
+  //   })();
+  //   return () => { live = false; };
+  // }, [videoSrc]);
+  // useEffect(() => {
+  //   const fp = fingerprint.current;
+  //   if (!fp) return;
+  //   const id = window.setTimeout(() => saveWork(fp, { manual: st.manual, court: st.court }), 400);
+  //   return () => window.clearTimeout(id);
+  // }, [st.manual, st.court]);
   const result = st.src === videoSrc ? st.result : null;
 
   const [phase, setPhase] = useState<Phase>('idle');
@@ -153,6 +158,16 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const stats = useMemo(() => (shown ? rallyInsights(shown, cal, slow, st.manual, netOnly) : null), [shown, cal, slow, st.manual, netOnly]);
   /** The "Fix the ball" toggles: off, or marking the ball, or marking contacts and bounces. */
   const [fixMode, setFixMode] = useState<FixMode | null>(null);
+  // Which player the analysis follows (2026-12-16): by default the biggest person (nearest the camera); the coach can tap the
+  // player who is hitting instead (a clip filmed from behind someone who is not playing). Forgotten with the video.
+  const [playerTap, setPlayerTap] = useState<{ x: number; y: number } | null>(null);
+  const [pickingPlayer, setPickingPlayer] = useState(false);
+  useEffect(() => { setPlayerTap(null); setPickingPlayer(false); }, [videoSrc]);
+  useEffect(() => {
+    if (!pickingPlayer) return;
+    setPicker((p) => { setPlayerTap({ x: p.x, y: p.y }); setPickingPlayer(false); }, 'crosshair');
+    return () => setPicker(null);
+  }, [pickingPlayer, setPicker]);
   // How many confirmed shots have no bounce (neither the tracker nor the user gave one): the user can help there.
   const needHelp = useMemo(() => {
     if (!result) return 0;
@@ -212,12 +227,12 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const analyze = useCallback(async (signal: AbortSignal) => {
     if (!videoSrc) throw new Error('Load a video file first.');
     const r = await runAnalysis(videoSrc, section, {
-      signal,
+      signal, player: playerTap,
       onProgress: (p: AnalysisProgress) => setProgress({ label: `${p.stage === 'Analyzing' ? `Analyzing (${p.rate}× speed)` : p.stage}`, frac: p.frac }),
     });
     setAiAnalytics({ result: r });
     return r;
-  }, [videoSrc, section]);
+  }, [videoSrc, section, playerTap]);
 
   const onAnalyze = async () => {
     if (busy) return;
@@ -314,7 +329,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const toggleEffect = (e: EffectInfo) => {
     const on = st.options[e.key];
     if (!on && !hasNeeds(e)) { setMarkFor({ focus: e.needs === 'net' ? 'net' : 'court', then: e.key }); return; }
-    // Net taps saved with the video (lib/analytics/persist.ts): open them to check, Save switches the effect on.
+    // Net taps already set: open them to check, Save switches the effect on.
     if (!on && e.needs === 'net' && !cal?.P && netOnly) { setMarkFor({ focus: 'net', then: e.key }); return; }
     setOpt(e.key, !on);
   };
@@ -332,8 +347,14 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if (!hasNeeds(e)) return e.needs === 'net' ? 'tap to mark the net' : 'tap to mark the court';
     if (e.key === 'netClearance' && st.options.netClearance && !cal?.P && netOnly) return '≈ approximate (net taps only)';
     if (e.key === 'netClearance' && st.options.netClearance && slow === 1) return 'slow motion? set it below';
-    // The net taps are saved with the video, so this row only switches: say where to change them (it opened nothing before).
-    if (e.key === 'netClearance' && !st.options.netClearance && !cal?.P && netOnly) return 'net taps saved · tap to check them';
+    // Max height needs a hit and the first bounce after it (rally.ts); say what is missing instead of showing nothing.
+    if (e.key === 'maxHeight' && st.options.maxHeight && stats && !stats.shots.some((x) => x.maxHeightM !== null)) {
+      if (!stats.shots.length) return 'no hit found yet · mark a Contact';
+      if (!stats.shots.some((x) => x.landing)) return 'needs the bounce after a hit · mark it (Contact and bounce)';
+      return slow === 1 ? 'slow motion? set it below' : 'flight time out of range: check the bounce';
+    }
+    // The net taps are already set, so this row only switches: say where to change them (it opened nothing before).
+    if (e.key === 'netClearance' && !st.options.netClearance && !cal?.P && netOnly) return 'net taps set · tap to check them';
     return e.hint ?? null;
   };
 
@@ -346,6 +367,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         label={result && sameSection(result) ? 'Analyze again' : 'Analyze'} accent={!result}
         sub={busy ? `${progress.label} ${Math.round(progress.frac * 100)}%` : section.start !== null && section.end !== null ? `${section.start.toFixed(1)}–${section.end.toFixed(1)} s (green handles)` : 'whole video (or set the green handles)'}
         disabled={busy} onPress={() => void onAnalyze()} />
+      <AaRow sl={showLabels} testId="aa-player" icon={<PersonStanding size={18} />} label={pickingPlayer ? 'Tap the player… (cancel)' : 'Player to follow'} active={pickingPlayer}
+        sub={pickingPlayer ? 'tap the player who is hitting, on the picture' : playerTap ? `the one you tapped${result ? ' · press Analyze again' : ''}` : 'nearest the camera · tap to choose'}
+        disabled={busy} onPress={() => { if (pickingPlayer) { setPickingPlayer(false); return; } onPause(); setFixMode(null); setPickingPlayer(true); }} />
       {busy && <AaRow sl={showLabels} testId="aa-cancel" icon={<X size={18} />} label="Cancel" onPress={cancel} />}
       {busy && (
         <div style={{ height: 4, background: 'var(--cl-border-subtle)', borderRadius: 2 }}>
@@ -361,14 +385,14 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       {result && (
         <>
           <AaRow sl={showLabels} testId="aa-fixball" switchRole icon={<MousePointerClick size={18} />} label="Fix the ball" active={fixMode === 'ball'} accent={needHelp > 0 && fixMode !== 'ball'}
-            sub={fixMode === 'ball' ? 'on: click the ball on the picture' : needHelp > 0 ? `${needHelp} spot${needHelp === 1 ? '' : 's'} where the ball was lost` : st.manual.points.length ? 'your clicks are used' : 'the tracker is sure: optional'}
-            disabled={busy} onPress={() => { if (fixMode !== 'ball') onPause(); setFixMode(fixMode === 'ball' ? null : 'ball'); }} />
+            sub={fixMode === 'ball' ? 'on: "Ball is wrong here", then tap the ball' : st.manual.points.length ? 'your corrections are used' : 'ball track wrong somewhere? correct it'}
+            disabled={busy} onPress={() => { if (fixMode !== 'ball') onPause(); setPickingPlayer(false); setFixMode(fixMode === 'ball' ? null : 'ball'); }} />
           <AaRow sl={showLabels} testId="aa-fixevents" switchRole icon={<Crosshair size={18} />} label="Contact and bounce" active={fixMode === 'events'}
             sub={fixMode === 'events' ? 'on: click contact or bounce' : st.manual.bounces.length || st.manual.none.length || st.manual.shots?.length || st.manual.contacts?.length ? 'your marks are used' : 'add or correct a hit or a bounce'}
-            disabled={busy} onPress={() => { if (fixMode !== 'events') onPause(); setFixMode(fixMode === 'events' ? null : 'events'); }} />
+            disabled={busy} onPress={() => { if (fixMode !== 'events') onPause(); setPickingPlayer(false); setFixMode(fixMode === 'events' ? null : 'events'); }} />
           {fixMode && shown && (
             <FixBallControls mode={fixMode} result={result} shown={shown} videoSrc={videoSrc} slow={slow} manual={st.manual}
-              getCurrentTime={getCurrentTime} onSeek={onSeek} setPicker={setPicker} showLabels={showLabels} past={fixPast} setPast={setFixPast} />
+              getCurrentTime={getCurrentTime} onSeek={onSeek} onPause={onPause} setPicker={setPicker} showLabels={showLabels} past={fixPast} setPast={setFixPast} />
           )}
         </>
       )}
