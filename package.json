@@ -12,7 +12,9 @@
     "lint": "next lint",
     "test": "node --conditions=react-server --import tsx --test tests/*.test.ts",
     "test:db": "node --import tsx --test tests-db/*.test.ts",
-    "test:e2e": "node scripts/local-stack/e2e/run-all.mjs"
+    "test:e2e": "node scripts/local-stack/e2e/run-all.mjs",
+    "smoke:build": "NEXT_PUBLIC_SUPABASE_URL=https://smoke.invalid NEXT_PUBLIC_SUPABASE_ANON_KEY=smoke-anon-key npm run build",
+    "smoke": "playwright test -c smoke/playwright.config.ts"
   },
   "dependencies": {
     "@heycatch/sdk": "^0.8.5",
@@ -44,6 +46,7 @@
   },
   "devDependencies": {
     "@next/bundle-analyzer": "^16.2.9",
+    "@playwright/test": "1.63.0",
     "@types/node": "^20.14.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^18.3.1",
