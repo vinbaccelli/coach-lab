@@ -16,11 +16,12 @@ import { createPortal } from 'react-dom';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
   SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
-  removeShot, clearContact, clearShot, shotWindow, applyAuto, userBounds, deleteClick, dropClicksNear, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
+  removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, dropClicksNear, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
 } from '@/lib/analytics/manualBall';
 import { getAiAnalytics, registerAiUndo, setAiAnalytics } from '@/lib/analytics/store';
 import { useFollowBall } from '@/components/aiAnalytics/useFollowBall';
 import { chainFromClick } from '@/lib/analytics/ball/chain';
+import { takeBounds } from '@/lib/analytics/cuts';
 
 export type FixMode = 'ball' | 'events';
 type EventKind = 'contact' | 'bounce';
@@ -65,8 +66,47 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   /** "Ball is wrong here" was pressed: the next tap on the picture is the real ball. Taps do nothing otherwise (no stray clicks
    *  while stepping through the video). */
   const [armed, setArmed] = useState(false);
-  /** Where the Fix bar sits on the picture: at the bottom (default: the far court, where the ball often is, stays free) or the top. */
-  const [barAtTop, setBarAtTop] = useState(false);
+  /** Where the user dragged the Fix bar (viewport px, its top-left corner); null = the default place, bottom centre. */
+  const [barPos, setBarPos] = useState<{ x: number; y: number } | null>(() => {
+    try { const v = JSON.parse(localStorage.getItem('aa-fixbar-pos') ?? 'null'); return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? v : null; } catch { return null; }
+  });
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const barDrag = useRef<{ id: number; dx: number; dy: number } | null>(null);
+  const clampBar = (x: number, y: number) => {
+    const el = barRef.current; const w = el?.offsetWidth ?? 300, h = el?.offsetHeight ?? 100;
+    return { x: Math.max(0, Math.min(window.innerWidth - w, x)), y: Math.max(0, Math.min(window.innerHeight - h, y)) };
+  };
+  // A place kept from a bigger screen or the other orientation is pulled back inside the window.
+  useEffect(() => {
+    const fit = () => setBarPos((p) => (p ? clampBar(p.x, p.y) : p));
+    fit(); window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /** The grip: a finger or the mouse drags the bar anywhere (also with Precision on: the bar is not part of the picture). */
+  const gripDown = (e: React.PointerEvent) => {
+    const r = barRef.current?.getBoundingClientRect(); if (!r) return;
+    e.preventDefault(); e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    barDrag.current = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+  };
+  const gripMove = (e: React.PointerEvent) => {
+    const d = barDrag.current; if (!d || d.id !== e.pointerId) return;
+    e.preventDefault();
+    setBarPos(clampBar(e.clientX - d.dx, e.clientY - d.dy));
+  };
+  const gripUp = (e: React.PointerEvent) => {
+    const d = barDrag.current; if (!d || d.id !== e.pointerId) return;
+    barDrag.current = null;
+    setBarPos((p) => { try { if (p) localStorage.setItem('aa-fixbar-pos', JSON.stringify(p)); } catch { /* not kept */ } return p; });
+  };
+  /** The video time, re-read a few times a second in Contact and bounce, so "Shot #n: Forehand / Backhand" follows the video. */
+  const [nowT, setNowT] = useState(0);
+  useEffect(() => {
+    if (mode !== 'events') return;
+    const id = window.setInterval(() => setNowT((p) => { const t = getCurrentTime(); return Math.abs(t - p) > 1e-3 ? t : p; }), 300);
+    return () => window.clearInterval(id);
+  }, [mode, getCurrentTime]);
   const armedRef = useRef(false); armedRef.current = armed;
   const [msg, setMsg] = useState<string | null>(null);
   const follower = useFollowBall(videoSrc, result);
@@ -105,7 +145,9 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         const R = live.current;
         const tol = 0.5 / Math.max(1, R.result.fps);
         const save = (pts: ReadonlyArray<{ t: number; x: number; y: number }>) => { if (pts.length) setAiAnalytics({ manual: applyAuto(getAiAnalytics().manual, pts, tol) }); };
-        const { lo, hi } = userBounds(getAiAnalytics().manual, click.t);
+        // Never past the user's own neighbouring answers, nor into another take (a cut: lib/analytics/cuts.ts).
+        const ub = userBounds(getAiAnalytics().manual, click.t), take = takeBounds(R.result.cuts, click.t);
+        const lo = Math.max(ub.lo, take.lo), hi = Math.min(ub.hi, take.hi);
         const chained = chainFromClick(pruneTracker(R.result, getAiAnalytics().manual).ball.segments, click, { frameDiagPx: Math.hypot(R.result.w, R.result.h), slow: R.slow })
           .filter((q) => q.t > lo && q.t < hi && (dir === 'both' || (dir === 'forward' ? q.t > click.t : q.t < click.t)));
         save(chained);
@@ -260,11 +302,14 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   // panel and the user never saw them). The panel only says where the bar is.
   const barBtn: React.CSSProperties = { ...small, minHeight: 34, fontSize: 12.5, padding: '5px 8px' };
   const fixBar = mode === 'ball' && typeof document !== 'undefined' ? createPortal(
-    <div data-testid="aa-fix-bar" role="toolbar" aria-label="Fix the ball"
-      style={{ position: 'fixed', zIndex: 2000, left: '50%', transform: 'translateX(-50%)', width: 'min(560px, calc(100vw - 64px))',
-        ...(barAtTop ? { top: 'calc(env(safe-area-inset-top, 0px) + 56px)' } : { bottom: 'calc(env(safe-area-inset-bottom, 0px) + 132px)' }),
+    <div data-testid="aa-fix-bar" role="toolbar" aria-label="Fix the ball" ref={barRef}
+      style={{ position: 'fixed', zIndex: 2000, width: 'min(560px, calc(100vw - 64px))',
+        ...(barPos ? { left: barPos.x, top: barPos.y } : { left: '50%', transform: 'translateX(-50%)', bottom: 'calc(env(safe-area-inset-bottom, 0px) + 132px)' }),
         display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 12, background: 'rgba(16,18,24,0.86)', color: '#fff', boxShadow: '0 4px 18px rgba(0,0,0,0.35)', backdropFilter: 'blur(6px)' }}>
       <div style={{ ...row, gap: 6 }}>
+        <span data-testid="aa-fix-grip" role="button" aria-label="Drag to move this bar" title="Drag to move this bar"
+          onPointerDown={gripDown} onPointerMove={gripMove} onPointerUp={gripUp} onPointerCancel={gripUp}
+          style={{ touchAction: 'none', cursor: 'grab', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, minHeight: 34, borderRadius: 8, background: 'rgba(255,255,255,0.14)', color: '#fff', fontSize: 16, letterSpacing: -2 }}>⋮⋮</span>
         <button style={armed ? { ...on, minHeight: 34, fontSize: 12.5, padding: '5px 8px' } : { ...barBtn, fontWeight: 700, background: '#0a84ff', color: '#fff', border: '1px solid #0a84ff' }} disabled={!!follower.busy}
           onClick={() => { onPause?.(); setArmed(!armed); setMsg(armed ? null : 'Now tap the real ball on the picture.'); }} data-testid="aa-fix-wrong">
           {armed ? 'Tap the ball… (cancel)' : 'Ball is wrong here'}
@@ -272,8 +317,7 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         <button style={barBtn} disabled={!!follower.busy} onClick={() => { setArmed(false); commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); setMsg('Marked: no ball in this frame.'); }} data-testid="aa-fix-absent">No ball here</button>
         <button style={barBtn} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
         <button style={barBtn} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then press "Ball is wrong here" and tap the ball, and the app follows it again. Undo brings the track back.')) { setArmed(false); startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
-        <button style={{ ...barBtn, marginLeft: 'auto' }} onClick={() => setBarAtTop(!barAtTop)} data-testid="aa-fix-move" aria-label={barAtTop ? 'Move this bar to the bottom' : 'Move this bar to the top'}>{barAtTop ? '↓' : '↑'}</button>
-        <button style={barBtn} onClick={() => { setArmed(false); onDone?.(); }} data-testid="aa-fix-done">Done</button>
+        <button style={{ ...barBtn, marginLeft: 'auto' }} onClick={() => { setArmed(false); onDone?.(); }} data-testid="aa-fix-done">Done</button>
       </div>
       {follower.busy && <div style={{ ...row, gap: 6 }}><span style={{ ...note, color: '#fff' }}>{follower.busy}</span><button style={barBtn} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></div>}
       <div role="status" style={{ ...note, color: '#fff', opacity: 0.95 }} data-testid="aa-fix-note">
@@ -314,6 +358,19 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
               if (near) commit(clearContact(clearShot(cur, near.t, shotWindow(near.t, undefined, slow), slow), near.t, slow));
             }}>Use the tracker here</button>
           </div>
+          {(() => {
+            // Forehand / backhand of the shot at this frame: the user says it (the skeleton reading is a guess).
+            const now = nowT; const k = Math.max(1, slow);
+            const sh = shown.shots.filter((x) => x.n).reduce<typeof shown.shots[number] | null>((b, x) => (Math.abs(x.t - now) <= SHOT_REACH_S * 3 * k && (!b || Math.abs(x.t - now) < Math.abs(b.t - now)) ? x : b), null);
+            if (!sh) return <div style={note}>Step to a shot to say if it is a forehand or a backhand.</div>;
+            return (
+              <div style={row}>
+                <span style={note}>Shot #{sh.n}:</span>
+                <button style={sh.kind === 'forehand' ? on : small} onClick={() => commit(setStroke(getAiAnalytics().manual, sh.t, 'forehand', slow))} data-testid="aa-fix-fh">Forehand</button>
+                <button style={sh.kind === 'backhand' ? on : small} onClick={() => commit(setStroke(getAiAnalytics().manual, sh.t, 'backhand', slow))} data-testid="aa-fix-bh">Backhand</button>
+              </div>
+            );
+          })()}
           <div style={row}>
             <button style={small} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
           </div>
