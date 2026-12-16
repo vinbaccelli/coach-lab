@@ -5,7 +5,7 @@
  */
 import type { AiOverlayMap } from '@/lib/analytics/overlay';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
-import { manualContactFor, manualShotAt, type ManualBall } from '@/lib/analytics/manualBall';
+import { bestPieceAt, manualContactFor, manualShotAt, type ManualBall } from '@/lib/analytics/manualBall';
 
 const TRAIL_REAL_S = 0.6;
 
@@ -18,9 +18,15 @@ export function drawFixOverlay(ctx: CanvasRenderingContext2D, now: number, map: 
   ctx.scale(map.sx, map.sy);
   const u = 1 / Math.max(0.05, map.sx); // one screen pixel in video pixels
   const dash = (on: boolean) => ctx.setLineDash(on ? [6 * u, 5 * u] : []);
+  // ONE guess, not every detection: the analysis finds many short pieces (the racket, a shoe, the other player ...), and drawing
+  // all of them left the coach with circles all over the picture. The editor shows the user's own path, and where the user
+  // has not drawn one at this moment, the app's single most trustworthy guess (the same one the generated trail uses).
+  const mineHere = shown.ball.segments.some((g) => g.track >= 100000 && g.start <= now + frame && g.end >= now - TRAIL_REAL_S * k);
+  const guess = mineHere ? null : bestPieceAt(shown.ball.segments, now, TRAIL_REAL_S * k);
   for (const seg of shown.ball.segments) {
     if (seg.end < now - TRAIL_REAL_S * k || seg.start > now) continue;
     const mine = seg.track >= 100000;
+    if (!mine && seg !== guess) continue;
     ctx.strokeStyle = mine ? '#ff9f0a' : '#30d158'; ctx.lineWidth = 2.5 * u; ctx.beginPath();
     let pen = false;
     for (const p of seg.points) {

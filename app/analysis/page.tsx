@@ -15,6 +15,7 @@ import { Camera, Image as ImageIcon, PlayCircle, Plus, Trash2, Upload } from 'lu
 import type { CanvasHandle } from '@/components/Canvas';
 import type { ContextualStyleSnapshot } from '@/components/ContextualStyleBar';
 import { angleDifferenceDeg } from '@/lib/drawingTools';
+import { runAiUndo } from '@/lib/analytics/store';
 import {
   AI_TRACK_USE_LOCK, MAX_TRACK_POSES, TRACK_GAP_SPLIT_SEC, followStep, inSection, lockForPass, matchAtLock,
   passPlan, poseBox, startFollow, type FollowState,
@@ -7067,6 +7068,7 @@ function Home() {
   );
 
   const handleMarkupUndo = useCallback(() => {
+    if (runAiUndo()) return; // AI Analytics' Fix the ball / Contact and bounce are open and have something to undo: that first
     applyMarkupToTargets((c) => c.undo());
   }, [applyMarkupToTargets]);
 

@@ -29,7 +29,7 @@ export async function fingerprintBlob(blob: Blob): Promise<string> {
 }
 
 export function isEmptyManual(m: ManualBall): boolean {
-  return !m.bounces.length && !m.none.length && !m.points.length && !m.absent.length && !m.contacts?.length && !m.shots?.length;
+  return !m.bounces.length && !m.none.length && !m.points.length && !m.absent.length && !m.contacts?.length && !m.shots?.length && !m.rejected?.length && !m.ignoreTracker;
 }
 
 function defaultStore(): KeyValueStore | null {

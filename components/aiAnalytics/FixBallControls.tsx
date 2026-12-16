@@ -15,9 +15,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
   SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
-  removeShot, clearContact, clearShot, shotWindow, applyAuto, userBounds, deleteClick, dropClicksNear, type ManualBall,
+  removeShot, clearContact, clearShot, shotWindow, applyAuto, userBounds, deleteClick, dropClicksNear, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
 } from '@/lib/analytics/manualBall';
-import { getAiAnalytics, setAiAnalytics } from '@/lib/analytics/store';
+import { getAiAnalytics, registerAiUndo, setAiAnalytics } from '@/lib/analytics/store';
 import { useFollowBall } from '@/components/aiAnalytics/useFollowBall';
 import { chainFromClick } from '@/lib/analytics/ball/chain';
 
@@ -70,7 +70,10 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
 
   /** Every change goes through here: saved at once, and Undo can step back. */
   const commit = useCallback((next: ManualBall) => {
-    setPast((p) => [...p.slice(-40), getAiAnalytics().manual]);
+    // The state BEFORE the change is read here, now. It used to be read inside the setPast updater, which React may run later,
+    // after setAiAnalytics below: the "undo" snapshot then already held the change, and one Undo seemed to do nothing.
+    const before = getAiAnalytics().manual;
+    setPast((p) => [...p.slice(-40), before]);
     setAiAnalytics({ manual: next });
   }, [setPast]);
 
@@ -91,7 +94,7 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         const tol = 0.5 / Math.max(1, R.result.fps);
         const save = (pts: ReadonlyArray<{ t: number; x: number; y: number }>) => { if (pts.length) setAiAnalytics({ manual: applyAuto(getAiAnalytics().manual, pts, tol) }); };
         const { lo, hi } = userBounds(getAiAnalytics().manual, click.t);
-        const chained = chainFromClick(R.result.ball.segments, click, { frameDiagPx: Math.hypot(R.result.w, R.result.h), slow: R.slow })
+        const chained = chainFromClick(pruneTracker(R.result, getAiAnalytics().manual).ball.segments, click, { frameDiagPx: Math.hypot(R.result.w, R.result.h), slow: R.slow })
           .filter((q) => q.t > lo && q.t < hi && (dir === 'both' || (dir === 'forward' ? q.t > click.t : q.t < click.t)));
         save(chained);
         const ahead = chained.filter((q) => q.t > click.t), behind = chained.filter((q) => q.t < click.t);
@@ -119,12 +122,16 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   }, []);
 
   /** Undo works at any time: a follow still running is stopped first (its late points would otherwise come back after the undo). */
-  const undo = () => {
-    if (!past.length) return;
+  const undo = (): boolean => {
+    if (!past.length) return false;
     runRef.current++; live.current.follower.stop();
     setAiAnalytics({ manual: past[past.length - 1] }); setPast(past.slice(0, -1));
     setMsg('Undone.');
+    return true;
   };
+  // The toolbar's Undo runs this one first while these controls are open (lib/analytics/store.ts registerAiUndo).
+  const undoRef = useRef(undo); undoRef.current = undo;
+  useEffect(() => { registerAiUndo(() => undoRef.current()); return () => registerAiUndo(null); }, []);
 
   /** Delete the click of the user's nearest to the frame on screen, and what the app followed from it; follow again across the gap from its neighbours. */
   const deleteHere = () => {
@@ -136,6 +143,33 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
     const again = [r.lo, r.hi].filter((q): q is NonNullable<typeof q> => !!q);
     setMsg(`Deleted your click at ${r.removed.t.toFixed(2)} s and what the app followed from it.${again.length && auto ? ' Following the ball again between your other clicks…' : ''}`);
     if (auto && again.length) startFollow(again.map((q) => ({ t: q.t, x: q.x, y: q.y })), again.map((q) => (q === r.lo ? 'forward' : 'backward')));
+  };
+
+  /** "Yes, that's the ball": the app's guess on screen becomes the user's click (and the app follows from it). */
+  const confirmGuess = () => {
+    const k = Math.max(1, slow); const t = getCurrentTime();
+    const g = bestPieceAt(shown.ball.segments, t, 0.6 * k);
+    if (!g) { setMsg('The app has no guess at this frame. Click the ball yourself.'); return; }
+    const pt = g.points.reduce((b, q) => (Math.abs(q.t - t) < Math.abs(b.t - t) ? q : b));
+    const cur = getAiAnalytics().manual;
+    commit(placePoint(dropClicksNear(cur, t, MOVE_CLICK_FRAMES * frameDt * k), { t, x: pt.x, y: pt.y }));
+    setMsg('Confirmed. The app follows the ball from here.');
+    if (auto) startFollow([{ t, x: pt.x, y: pt.y }], ['both']);
+  };
+  /** "Not the ball": that guess is hidden everywhere; the next best one (if any) shows instead. */
+  const rejectGuess = () => {
+    const k = Math.max(1, slow); const t = getCurrentTime();
+    const g = bestPieceAt(shown.ball.segments, t, 0.6 * k);
+    if (!g) { setMsg('The app has no guess at this frame. Nothing to reject.'); return; }
+    runRef.current++; live.current.follower.stop();
+    commit(rejectPiece(getAiAnalytics().manual, g));
+    setMsg('Hidden. If the ball is somewhere else on this frame, click it.');
+  };
+  /** Start from scratch: forget the app's guesses and your clicks for the ball path (contacts and bounces stay); click the ball and it follows. */
+  const startFromScratch = () => {
+    runRef.current++; live.current.follower.stop();
+    commit(startOver(getAiAnalytics().manual));
+    setMsg('Started over: the app\'s guesses are hidden. Click the ball and it follows. Undo brings everything back.');
   };
 
   useEffect(() => {
@@ -222,14 +256,29 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         <button style={small} onClick={() => step(5)} aria-label="Forward 5 frames">+5</button>
         <button style={small} onClick={() => jump(-1)} aria-label="Previous problem">◀ !</button>
         <button style={small} onClick={() => jump(1)} aria-label="Next problem" data-testid="aa-fix-next">! ▶</button>
-        {showLabels && <span style={note}>{problems.length ? `${problems.length} to look at` : 'all set'}</span>}
       </div>
+      {showLabels && (
+        <div style={row}>
+          <span style={note}>{problems.length ? 'Check here:' : 'No gaps or missing bounces found. Step through and check the ring is on the ball.'}</span>
+          {problems.slice(0, 6).map((q, i) => (
+            <button key={i} style={small} onClick={() => onSeek(q.t)} data-testid="aa-fix-check">{q.t.toFixed(1)} s · {q.what}</button>
+          ))}
+          {problems.length > 6 && <span style={note}>+{problems.length - 6} more (◀ ! ! ▶)</span>}
+        </div>
+      )}
       {mode === 'ball' ? (
         <div style={row}>
           <label style={{ ...note, display: 'inline-flex', gap: 4, alignItems: 'center' }}>
             <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} data-testid="aa-fix-auto" /> follow by itself
           </label>
           <button style={small} disabled={!!follower.busy} onClick={() => { commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); }} data-testid="aa-fix-absent">Not in the frame</button>
+        </div>
+      ) : null}
+      {mode === 'ball' ? (
+        <div style={row}>
+          <button style={{ ...small, borderColor: '#30d158' }} onClick={confirmGuess} data-testid="aa-fix-yes" title="The green dashed ring on this frame is the ball">✓ That's the ball</button>
+          <button style={small} onClick={rejectGuess} data-testid="aa-fix-no" title="The green dashed ring on this frame is not the ball: hide it">✗ Not the ball</button>
+          <button style={small} onClick={startFromScratch} data-testid="aa-fix-scratch" title="Hide all of the app's guesses and start with your own clicks">Start over</button>
         </div>
       ) : (
         <div style={row}>
