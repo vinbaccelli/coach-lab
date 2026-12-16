@@ -42,12 +42,12 @@ const mine = (a: any) => a.ball.segments.filter((g: any) => g.track >= 100000);
 test('clicks on two sides of a change of take are two pieces, never one line across the cut', () => {
   let m = placePoint(EMPTY_MANUAL, { t: 8, x: 100, y: 100 });
   m = placePoint(m, { t: 9, x: 120, y: 110 });
-  m = placePoint(m, { t: 11, x: 500, y: 600 });
-  m = placePoint(m, { t: 12, x: 520, y: 610 });
-  assert.equal(mine(withManualBall(result(), m, 1)).length, 1, 'no cut: 2 s apart, one flight (as before)');
-  const two = mine(withManualBall(result([10]), m, 1));
+  m = placePoint(m, { t: 9.8, x: 500, y: 600 });
+  m = placePoint(m, { t: 10.6, x: 520, y: 610 });
+  assert.equal(mine(withManualBall(result(), m, 1)).length, 1, 'no cut: under a second apart, one flight');
+  const two = mine(withManualBall(result([9.4]), m, 1));
   assert.equal(two.length, 2, 'a cut at 10 s splits them');
-  assert.ok(two[0].end <= 10 && two[1].start >= 10);
+  assert.ok(two[0].end <= 9.4 && two[1].start >= 9.4);
 });
 
 test('"No ball here" between two clicks also starts a new piece', () => {

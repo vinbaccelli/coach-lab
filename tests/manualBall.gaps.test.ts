@@ -139,11 +139,12 @@ test('two clicks are connected: one point per frame between them; the tracker po
 
 import { manualPieces } from '@/lib/analytics/manualBall';
 
-test('clicks seconds apart are one flight (slow-motion clips) unless a shot lies between them; a lone click is held half a second', () => {
+test('clicks up to a second apart are one flight unless a shot lies between them; farther apart are two balls; a lone click is held half a second', () => {
   let m = placePoint(EMPTY_MANUAL, { t: 1, x: 10, y: 10 });
-  m = placePoint(m, { t: 5, x: 50, y: 30 }); // 4 s apart, slow factor not set
+  m = placePoint(m, { t: 1.8, x: 50, y: 30 }); // 0.8 s apart
   assert.equal(manualPieces(m, 1).length, 1, 'connected');
-  assert.equal(manualPieces(m, 1, [3]).length, 2, 'a shot at 3 s starts a new flight');
+  assert.equal(manualPieces(m, 1, [1.4]).length, 2, 'a shot at 1.4 s starts a new flight');
+  assert.equal(manualPieces(placePoint(m, { t: 5, x: 60, y: 30 }), 1).length, 2, 'a 3 s gap is another ball, not one line');
   const far = placePoint(m, { t: 20, x: 90, y: 90 });
   assert.equal(manualPieces(far, 1).length, 2, 'a 15 s gap is not one flight');
   const lone = withManualBall(base(), placePoint(EMPTY_MANUAL, { t: 4, x: 33, y: 44 }), 1);
