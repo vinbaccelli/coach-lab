@@ -72,3 +72,17 @@ function prune(store: KeyValueStore): void {
 }
 
 export { EMPTY_MANUAL };
+
+/**
+ * Remove every video's saved work (2026-12-16: each video now starts clean; saved fixes coming back by themselves was confusing).
+ * Never throws. Returns how many entries were removed.
+ */
+export function forgetAllWork(store: KeyValueStore | null = defaultStore()): number {
+  if (!store || !store.key || store.length === undefined) return 0;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i++) { const k = store.key(i); if (k && k.startsWith(PREFIX)) keys.push(k); }
+    keys.forEach((k) => store.removeItem(k));
+    return keys.length;
+  } catch { return 0; }
+}
