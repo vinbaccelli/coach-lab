@@ -18,6 +18,7 @@ export const PRIVATE_PATHS = [
   '/catalog',
   '/dashboard',
   '/decoder',
+  '/lab',
   '/login',
   '/match-report',
   '/players',
