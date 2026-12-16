@@ -13,7 +13,7 @@ test('auto points: saved flagged, never over a click or a "not in the frame", an
   assert.ok(!m.points.some((p) => Math.abs(p.t - 2) < FR / 2 && p.auto), 'no auto point where the user said "not in the frame"');
   assert.ok(m.points.filter((p) => p.auto).length > 60, 'the rest is saved as auto');
   // A correction: a new run over part of the stretch replaces the old auto points there, and leaves the rest.
-  const before = m.points.filter((p) => p.auto && (p.t < 1.2 || p.t > 1.8)).length;
+  const before = m.points.filter((p) => p.auto && (p.t < 1.2 - 1e-6 || p.t > 1.8 + 1e-6)).length;
   m = applyAuto(m, line(1.2, 1.8, 50), FR / 2);
   assert.equal(m.points.filter((p) => p.auto && (p.t < 1.2 - 1e-6 || p.t > 1.8 + 1e-6)).length, before, 'outside the new span nothing changed');
   assert.ok(m.points.filter((p) => p.auto && p.t >= 1.2 && p.t <= 1.8).every((p) => Math.abs(p.x - (100 + 100 * p.t + 50)) < 1e-6), 'inside it the new points replaced the old');
