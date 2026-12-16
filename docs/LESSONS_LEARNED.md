@@ -967,9 +967,3 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** `racketLike` drops a tracker piece that stays near a wrist. The ball arriving at the racket is near the wrist too, so the real ball was dropped. Measured on sinner12: trail in 188 of 373 frames (was 362 without the filter).
 **Fix.** Pieces in a shot's contact window are never filtered; the measurement is rerun before and after.
 **Class of mistake.** Same as 026: a rule validated on the clutter it targets, never on the genuine look-alike (the ball at contact). Measure a new filter's effect on real clips (coverage at contacts) before pushing.
-## First Drive save for a new player (KNOWN_ISSUES 071)
-
-- **Symptom:** a coach's first screenshot save to a new player took so long they closed the tab.
-- **Verified:** the route re-searched AngleMotion → Players → <Name> → Screenshots on every save, one request after another, though it already stored the player's folder id; then it awaited a database write that changed nothing, before the upload.
-- **Fix:** use the stored id after one existence check, search only what can exist, write the id in parallel with the upload, and fall back to the old path on any doubt. Call counts are pinned in tests on a mocked Drive.
-- **Class of mistake:** storing a result and then never reading it back. When a route saves a derived id, the next call should start from it, with a cheap validity check and the slow path as the fallback.
