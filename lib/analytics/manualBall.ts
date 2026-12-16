@@ -143,6 +143,16 @@ export function applyAuto(m: ManualBall, pts: ReadonlyArray<{ t: number; x: numb
   return { ...m, points: [...keep, ...add].sort((a, b) => a.t - b.t) };
 }
 /**
+ * Forget the points the APP followed (auto) between the user's neighbouring answers around `t` (exclusive), so a new click there
+ * is followed afresh and no old wrong point is left between two clicks (2026-12-16: clicking on every frame left the wrong
+ * followed points in place and the line jumped between them). The user's own clicks and "No ball here" marks are never touched.
+ */
+export function clearAutoAround(m: ManualBall, t: number): ManualBall {
+  const { lo, hi } = userBounds(m, t);
+  if (!m.points.some((q) => q.auto && q.t > lo && q.t < hi)) return m;
+  return { ...m, points: m.points.filter((q) => !(q.auto && q.t > lo && q.t < hi)) };
+}
+/**
  * The user's own click (not one the app followed) nearest to time `t`, within `reachS`, or null. Used to delete or move a click
  * made by mistake: a click is never overwritten by the app's points, so it needs its own way out.
  */
@@ -218,9 +228,9 @@ export function clearGap(m: ManualBall, g: TrackGap): ManualBall {
 /** How far (video seconds per slow factor) around a point the user placed or an "not in the frame" the tracker is overruled. */
 const OVERRULE_FRAMES_S = 0.04;
 /** Placed points closer than this (real seconds) are one piece of the user's track. */
-const JOIN_REAL_S = 2.6;
-/** Clicks up to this far apart (video seconds) are connected whatever the slow-motion setting (the app cannot know a clip is slow motion unless told). */
-const JOIN_MIN_VIDEO_S = 6;
+// 2026-12-16: was 2.6 s real (and at least 6 s of video): clicks on one ball and the next ball were joined into one line. The app
+// follows the ball frame by frame now, so a gap of more than a second means the ball was gone: a new piece starts there.
+const JOIN_REAL_S = 1;
 /** A single click with no neighbour is shown for this long (video seconds), so it is seen in the video. */
 const HOLD_VIDEO_S = 0.5;
 
@@ -287,7 +297,7 @@ export function pathAt(pts: readonly XY[], t: number): { x: number; y: number } 
 
 /** The user's track: the placed points in time order, in pieces (a new piece when two points are far apart in time). */
 export function manualPieces(m: ManualBall, slow: number, splitAt: readonly number[] = []): ManualPoint[][] {
-  const joinS = Math.max(JOIN_REAL_S * Math.max(1, slow), JOIN_MIN_VIDEO_S);
+  const joinS = JOIN_REAL_S * Math.max(1, slow);
   const pieces: ManualPoint[][] = [];
   for (const p of [...m.points].sort((x, y) => x.t - y.t)) {
     const last = pieces[pieces.length - 1];

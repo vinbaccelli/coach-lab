@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
   SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
-  removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, dropClicksNear, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
+  removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, clearAutoAround, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
 } from '@/lib/analytics/manualBall';
 import { getAiAnalytics, registerAiUndo, setAiAnalytics } from '@/lib/analytics/store';
 import { useFollowBall } from '@/components/aiAnalytics/useFollowBall';
@@ -56,8 +56,9 @@ export interface FixBallControlsProps {
 
 /** How far (real seconds, times the slow-motion factor) from the frame on screen the Delete button looks for a click of yours. */
 const DELETE_REACH_S = 1;
-/** A click this close (in frames) to an older click of yours moves it instead of adding a second one. */
-const MOVE_CLICK_FRAMES = 3;
+// V2/removed 2026-12-16: a click within 3 frames of an older click used to MOVE it (dropClicksNear in manualBall.ts, kept). Clicking
+// frame after frame then erased each previous click and the correction never stuck. A click now replaces only a click on the same
+// frame; a stray click is prevented by "Ball is wrong here" first, and Undo.
 
 export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, onPause, onDone, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
   const [kind, setKind] = useState<EventKind>('contact');
@@ -206,7 +207,7 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
     if (!g) { setMsg('The app has no guess at this frame. Click the ball yourself.'); return; }
     const pt = g.points.reduce((b, q) => (Math.abs(q.t - t) < Math.abs(b.t - t) ? q : b));
     const cur = getAiAnalytics().manual;
-    commit(placePoint(dropClicksNear(cur, t, MOVE_CLICK_FRAMES * frameDt * k), { t, x: pt.x, y: pt.y }));
+    commit(placePoint(clearAutoAround(cur, t), { t, x: pt.x, y: pt.y }));
     setMsg('Confirmed. The app follows the ball from here.');
     if (auto) startFollow([{ t, x: pt.x, y: pt.y }], ['both']);
   };
@@ -236,9 +237,8 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       if (mode === 'ball') {
         if (!armedRef.current) { setMsg('To correct the ball, press "Ball is wrong here" first, then tap the real ball.'); return; }
         setArmed(false);
-        // A click a few frames from an older click of yours moves it (the same click made again, a frame or two off).
-        const onFrame = 1 / Math.max(1, L.result.fps);
-        commit(placePoint(dropClicksNear(cur, p.time, MOVE_CLICK_FRAMES * onFrame * Math.max(1, L.slow)), { t: p.time, x: p.x, y: p.y }));
+        // The app's own points between your neighbouring answers go first (they are followed afresh from this click); yours stay.
+        commit(placePoint(clearAutoAround(cur, p.time), { t: p.time, x: p.x, y: p.y }));
         setMsg('Thanks. The app follows the ball from your tap. Step on and press "Ball is wrong here" again wherever it goes wrong.');
         if (!L.auto) return;
         // One click is enough. The app follows the ball by itself, and a later click only corrects (see startFollow above).
