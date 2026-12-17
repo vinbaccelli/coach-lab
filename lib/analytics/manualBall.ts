@@ -15,7 +15,8 @@ import { strokeAt, type Hand, type Pt, type StrokeKind } from '@/lib/analytics/s
 /** `auto`: the app followed the ball here after a click (chain, video follow); absent = the user clicked it. A later click replaces the auto points around it, never another click. */
 export interface ManualPoint { t: number; x: number; y: number; auto?: boolean }
 /** The user says the ball is NOT in the frame at this time (so the gap there is answered). */
-export interface AbsentAt { t: number }
+/** "No ball here" at `t`. With `from`, it also clears the ball track after `from` (the last good frame) up to `t`. */
+export interface AbsentAt { t: number; from?: number }
 /** A bounce the user placed: video time and the place in the picture (video pixels). */
 export interface ManualBounce { t: number; x: number; y: number }
 /** The user says this shot's ball has no bounce in the video (left the frame, hit the net...). */
@@ -135,20 +136,12 @@ export function userBounds(m: ManualBall, t: number): { lo: number; hi: number }
  * stretch around it; auto points outside the span stay. Calling it again with a longer run (progress) is fine.
  */
 export function applyAuto(m: ManualBall, pts: ReadonlyArray<{ t: number; x: number; y: number }>, tolS: number): ManualBall {
-  const said = (t: number) => m.points.some((q) => !q.auto && Math.abs(q.t - t) < tolS) || m.absent.some((a) => Math.abs(a.t - t) < tolS);
+  const said = (t: number) => m.points.some((q) => !q.auto && Math.abs(q.t - t) < tolS) || m.absent.some((a) => Math.abs(a.t - t) < tolS || (a.from !== undefined && t > a.from + 1e-6 && t <= a.t + 1e-3));
   const add: ManualPoint[] = pts.filter((p) => !said(p.t)).map((p) => ({ t: p.t, x: p.x, y: p.y, auto: true }));
   if (!add.length) return m;
   const lo = Math.min(...add.map((p) => p.t)), hi = Math.max(...add.map((p) => p.t));
   const keep = m.points.filter((q) => !(q.auto && q.t >= lo - 1e-6 && q.t <= hi + 1e-6) && !add.some((a) => Math.abs(a.t - q.t) < 1e-3));
   return { ...m, points: [...keep, ...add].sort((a, b) => a.t - b.t) };
-}
-/**
- * Auto-follow OFF: a click only removes the app's own points within `tolS` either side of it (a glitch right at the click), never
- * the whole followed stretch, and nothing is followed afterwards. The user's clicks and "No ball here" marks are never touched.
- */
-export function clearAutoNear(m: ManualBall, t: number, tolS: number): ManualBall {
-  if (!m.points.some((q) => q.auto && Math.abs(q.t - t) <= tolS)) return m;
-  return { ...m, points: m.points.filter((q) => !(q.auto && Math.abs(q.t - t) <= tolS)) };
 }
 /** Is a tap inside the video picture (video pixels)? A tap on the black bars or beside the picture is not the ball. */
 export function insidePicture(p: { x: number; y: number }, w: number, h: number): boolean {
@@ -229,8 +222,36 @@ export function bestPieceAt<T extends { track: number; start: number; end: numbe
   return best;
 }
 
-export function markAbsent(m: ManualBall, t: number): ManualBall {
-  return { ...m, absent: [...m.absent.filter((a) => Math.abs(a.t - t) > 1e-3), { t }], points: m.points.filter((q) => Math.abs(q.t - t) > 1e-3) };
+export function markAbsent(m: ManualBall, t: number, from?: number): ManualBall {
+  // With `from` (see noBallFrom): everything between the last good frame and this one goes, the app's followed points and the
+  // tracker's guesses alike (withManualBall overrules the tracker inside the span); nothing connects across it.
+  const inSpan = (q: number) => from !== undefined && q > from + 1e-6 && q <= t + 1e-3;
+  return {
+    ...m,
+    absent: [...m.absent.filter((a) => Math.abs(a.t - t) > 1e-3), from === undefined ? { t } : { t, from }],
+    points: m.points.filter((q) => Math.abs(q.t - t) > 1e-3 && !inSpan(q.t)),
+  };
+}
+
+/**
+ * "No ball here" at `t`: where the wrong ball track STARTS, i.e. the last frame with a ball that is right. The user's last click
+ * before `t` is right by definition; with none, the connected stretch of the app's track (tracker and followed points, gaps up to
+ * a second) ending at `t` is taken, at most 1.5 s back (press again on an earlier frame to clear more). Never before an earlier
+ * "No ball here". undefined = no track near `t`: only this frame is marked.
+ */
+export function noBallFrom(m: ManualBall, trackerTimes: readonly number[], t: number, slow: number): number | undefined {
+  const k = Math.max(1, slow);
+  const joinGap = JOIN_REAL_S * k;
+  const prevAbsent = m.absent.filter((a) => a.t < t - 1e-3).reduce((b, a) => Math.max(b, a.t), -Infinity);
+  const anchor = m.points.filter((q) => !q.auto && q.t < t - 1e-3 && q.t > prevAbsent).reduce((b, q) => Math.max(b, q.t), -Infinity);
+  const times = [...trackerTimes, ...m.points.filter((q) => q.auto).map((q) => q.t)].filter((x) => x <= t + 1e-3).sort((a, b) => a - b);
+  if (!times.length || t - times[times.length - 1] > joinGap) return Number.isFinite(anchor) && t - anchor <= joinGap ? anchor : undefined;
+  let start = times[times.length - 1];
+  for (let i = times.length - 2; i >= 0; i--) { if (start - times[i] > joinGap) break; start = times[i]; }
+  let from = start - 1e-3;
+  if (Number.isFinite(anchor)) from = Math.max(from, anchor);
+  else from = Math.max(from, t - 1.5 * k);
+  return Math.max(from, prevAbsent);
 }
 /** Forget what the user said inside a gap. */
 export function clearGap(m: ManualBall, g: TrackGap): ManualBall {
@@ -365,7 +386,7 @@ export function withManualBall(a0: AnalyticsResult, m: ManualBall, slow: number)
   const frame = 1 / Math.max(1, a.fps);
   // How far a tracker point may be from the user's connecting path and still be kept (it agrees with the user).
   const agree = 0.04 * Math.hypot(a.w, a.h);
-  const absentSpans: Array<[number, number]> = m.absent.map((x) => [x.t - pad, x.t + pad]);
+  const absentSpans: Array<[number, number]> = m.absent.map((x) => [x.from !== undefined ? x.from + 1e-6 : x.t - pad, x.t + pad]);
   const clickTimes = m.points.map((p) => p.t);
   /** Is this tracker point overruled? Next to a click or a "not in the frame"; or between two of the user's clicks and off their path. */
   const overruled = (p: { t: number; x: number; y: number }) => {
@@ -399,7 +420,9 @@ export function withManualBall(a0: AnalyticsResult, m: ManualBall, slow: number)
       const next = pc[j + 1];
       if (!next) {
         // The last click of a piece: a lone click is held for half a second so the video shows it.
-        if (pc.length === 1) for (let q = 1; q * frame <= HOLD_VIDEO_S; q++) pts.push({ t: p.t + q * frame, x: p.x, y: p.y, score: 0, interpolated: true });
+        // Never into a "No ball here" (its cleared span starts at `from`): nothing is drawn there.
+        const stopAt = m.absent.filter((x) => x.t > p.t + 1e-6).reduce((b, x) => Math.min(b, x.from !== undefined ? Math.max(x.from, p.t) : x.t - 1e-6), Infinity);
+        if (pc.length === 1) for (let q = 1; q * frame <= HOLD_VIDEO_S && p.t + q * frame <= stopAt; q++) pts.push({ t: p.t + q * frame, x: p.x, y: p.y, score: 0, interpolated: true });
         return;
       }
       const steps = Math.min(240, Math.floor((next.t - p.t) / frame - 0.5));
@@ -482,7 +505,7 @@ export function sanitizeManual(raw: unknown): ManualBall {
   const bounces = (Array.isArray(o.bounces) ? o.bounces : []).filter((b): b is ManualBounce => !!b && num((b as ManualBounce).t) && num((b as ManualBounce).x) && num((b as ManualBounce).y)).map((b) => ({ t: b.t, x: b.x, y: b.y }));
   const none = (Array.isArray(o.none) ? o.none : []).filter((n): n is NoBounce => !!n && num((n as NoBounce).shotT)).map((n) => ({ shotT: n.shotT, none: true as const }));
   const pts = (Array.isArray((raw as { points?: unknown })?.points) ? (raw as { points: unknown[] }).points : []).filter((b): b is ManualPoint => !!b && num((b as ManualPoint).t) && num((b as ManualPoint).x) && num((b as ManualPoint).y)).map((b) => (b.auto === true ? { t: b.t, x: b.x, y: b.y, auto: true } : { t: b.t, x: b.x, y: b.y }));
-  const abs = (Array.isArray((raw as { absent?: unknown })?.absent) ? (raw as { absent: unknown[] }).absent : []).filter((b): b is AbsentAt => !!b && num((b as AbsentAt).t)).map((b) => ({ t: b.t }));
+  const abs = (Array.isArray((raw as { absent?: unknown })?.absent) ? (raw as { absent: unknown[] }).absent : []).filter((b): b is AbsentAt => !!b && num((b as AbsentAt).t)).map((b) => (Number.isFinite((b as AbsentAt).from) ? { t: b.t, from: (b as AbsentAt).from } : { t: b.t }));
   const contacts = (Array.isArray((raw as { contacts?: unknown })?.contacts) ? (raw as { contacts: unknown[] }).contacts : []).filter((c): c is ManualContact => !!c && num((c as ManualContact).shotT) && num((c as ManualContact).t) && num((c as ManualContact).x) && num((c as ManualContact).y)).map((c) => ({ shotT: c.shotT, t: c.t, x: c.x, y: c.y }));
   const kinds: StrokeKind[] = ['forehand', 'backhand', 'overhead', 'unknown'];
   const addedShots = (Array.isArray((raw as { shots?: unknown })?.shots) ? (raw as { shots: unknown[] }).shots : []).filter((c): c is ManualShot => !!c && num((c as ManualShot).t) && num((c as ManualShot).x) && num((c as ManualShot).y) && kinds.includes((c as ManualShot).kind))
