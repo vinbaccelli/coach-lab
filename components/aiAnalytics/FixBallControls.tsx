@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
   SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
-  removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, clearAutoAround, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
+  removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, clearAutoAround, clearAutoNear, insidePicture, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
 } from '@/lib/analytics/manualBall';
 import { getAiAnalytics, registerAiUndo, setAiAnalytics } from '@/lib/analytics/store';
 import { useFollowBall } from '@/components/aiAnalytics/useFollowBall';
@@ -62,8 +62,9 @@ const DELETE_REACH_S = 1;
 
 export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, onPause, onDone, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
   const [kind, setKind] = useState<EventKind>('contact');
-  // V2: the "follow by itself" checkbox was removed from the screen (2026-12-16, too many controls); the app always follows.
-  const [auto] = useState(true);
+  // Auto-follow (back on the Fix bar 2026-12-17): ON = a tap is followed by the app; OFF = a tap places only your point, so the
+  // app can never rebuild a glitch next to it (the follow is deterministic: the same click gave the same wrong points again).
+  const [auto, setAuto] = useState(true);
   /** "Ball is wrong here" was pressed: the next tap on the picture is the real ball. Taps do nothing otherwise (no stray clicks
    *  while stepping through the video). */
   const [armed, setArmed] = useState(false);
@@ -233,14 +234,17 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       const cur = getAiAnalytics().manual;
       const k = Math.max(1, L.slow);
       setMsg(null);
+      // A tap outside the picture (the black bars, the side of the screen) is not the ball: it used to be taken as a click at the
+      // picture's edge (2026-12-16: a stray point at the far left made the ball jump there and could not be corrected).
+      if (!insidePicture(p, L.result.w, L.result.h)) { setMsg('That tap is outside the picture. Tap the ball itself.'); return; }
       if (mode === 'events') L.follower.setNote(null);
       if (mode === 'ball') {
         if (!armedRef.current) { setMsg('To correct the ball, press "Ball is wrong here" first, then tap the real ball.'); return; }
-        setArmed(false);
+        if (L.auto) setArmed(false); // Auto-follow OFF stays armed: tap, step a frame, tap again (nothing is followed)
         // The app's own points between your neighbouring answers go first (they are followed afresh from this click); yours stay.
-        commit(placePoint(clearAutoAround(cur, p.time), { t: p.time, x: p.x, y: p.y }));
+        commit(placePoint(L.auto ? clearAutoAround(cur, p.time) : clearAutoNear(cur, p.time, 4 / Math.max(1, L.result.fps) * Math.max(1, L.slow)), { t: p.time, x: p.x, y: p.y }));
+        if (!L.auto) { setMsg('Placed. Step to the next frame and tap the ball again, or press the blue button to stop.'); return; }
         setMsg('Thanks. The app follows the ball from your tap. Step on and press "Ball is wrong here" again wherever it goes wrong.');
-        if (!L.auto) return;
         // One click is enough. The app follows the ball by itself, and a later click only corrects (see startFollow above).
         startFollow([{ t: p.time, x: p.x, y: p.y }], ['both']);
         return;
@@ -317,6 +321,7 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         <button style={barBtn} disabled={!!follower.busy} onClick={() => { setArmed(false); commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); setMsg('Marked: no ball in this frame.'); }} data-testid="aa-fix-absent">No ball here</button>
         <button style={barBtn} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
         <button style={barBtn} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then press "Ball is wrong here" and tap the ball, and the app follows it again. Undo brings the track back.')) { setArmed(false); startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
+        <button style={auto ? barBtn : { ...barBtn, background: '#ff9f0a', color: '#000', border: '1px solid #ff9f0a' }} onClick={() => { runRef.current++; live.current.follower.stop(); setAuto(!auto); setMsg(auto ? 'Auto-follow OFF: a tap places only your point.' : 'Auto-follow ON: the app follows the ball from your tap.'); }} data-testid="aa-fix-auto" aria-pressed={auto} title="ON: the app follows the ball from your tap. OFF: a tap places only your point.">Auto-follow {auto ? 'ON' : 'OFF'}</button>
         <button style={{ ...barBtn, marginLeft: 'auto' }} onClick={() => { setArmed(false); onDone?.(); }} data-testid="aa-fix-done">Done</button>
       </div>
       {follower.busy && <div style={{ ...row, gap: 6 }}><span style={{ ...note, color: '#fff' }}>{follower.busy}</span><button style={barBtn} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></div>}
