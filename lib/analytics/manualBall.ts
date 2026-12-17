@@ -143,6 +143,18 @@ export function applyAuto(m: ManualBall, pts: ReadonlyArray<{ t: number; x: numb
   return { ...m, points: [...keep, ...add].sort((a, b) => a.t - b.t) };
 }
 /**
+ * Auto-follow OFF: a click only removes the app's own points within `tolS` either side of it (a glitch right at the click), never
+ * the whole followed stretch, and nothing is followed afterwards. The user's clicks and "No ball here" marks are never touched.
+ */
+export function clearAutoNear(m: ManualBall, t: number, tolS: number): ManualBall {
+  if (!m.points.some((q) => q.auto && Math.abs(q.t - t) <= tolS)) return m;
+  return { ...m, points: m.points.filter((q) => !(q.auto && Math.abs(q.t - t) <= tolS)) };
+}
+/** Is a tap inside the video picture (video pixels)? A tap on the black bars or beside the picture is not the ball. */
+export function insidePicture(p: { x: number; y: number }, w: number, h: number): boolean {
+  return Number.isFinite(p.x) && Number.isFinite(p.y) && p.x >= 0 && p.y >= 0 && p.x <= w && p.y <= h;
+}
+/**
  * Forget the points the APP followed (auto) between the user's neighbouring answers around `t` (exclusive), so a new click there
  * is followed afresh and no old wrong point is left between two clicks (2026-12-16: clicking on every frame left the wrong
  * followed points in place and the line jumped between them). The user's own clicks and "No ball here" marks are never touched.
