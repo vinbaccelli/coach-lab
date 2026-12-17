@@ -204,16 +204,16 @@ function piece(t0: number, n: number, x0: number, y0: number, dx: number, dy: nu
   return { track: 0, start: points[0].t, end: points[n - 1].t, points, fitX: [0], fitY: [0], rmsPx: 1, confidence } as unknown as BallSegment;
 }
 
-test('effects: in slow motion the ball tail is chained from the short pieces and reaches back past the 1.2 s window', () => {
-  // A ball drifting 0.5 px per frame, cut into 0.5 s pieces: 1.2 s of it is only 18 px, far below the minimum tail length,
-  // so the tail keeps chaining earlier pieces until they run out.
+test('effects: in slow motion the ball tail is chained from the short pieces but reaches back only 1 s', () => {
+  // A ball drifting 0.5 px per frame, cut into 0.5 s pieces. The tail chains the earlier pieces, but only 1 s back (the user
+  // wants the line 1 s behind the ball only, so long rallies do not draw lines back and forth).
   const pieces = [0, 1, 2, 3, 4].map((k) => piece(k * 0.5, 15, 100 + k * 7.5, 600, 0.5, 0));
   const tail = ballTail(pieces, 2.4, 720);
   assert.ok(tail.every((p, i) => i === 0 || p.t > tail[i - 1].t), 'points in time order');
   assert.ok(tail[tail.length - 1].t <= 2.4);
-  assert.ok(2.4 - tail[0].t >= TAIL_MIN_SEC, 'at least the minimum time');
-  assert.ok(tail[0].t < 0.1, `reaches back to the first piece: starts at ${tail[0].t}`);
-  assert.ok(tail.length > 60, 'all the pieces chained');
+  assert.ok(2.4 - tail[0].t <= TAIL_MIN_SEC + 1e-9, `never longer than 1 s: starts at ${tail[0].t}`);
+  assert.ok(2.4 - tail[0].t >= 0.7, 'chained across the short pieces, not just the last one');
+  assert.ok(tail.length > 20);
 });
 
 test('effects: at normal speed the tail is just the recent flight; nothing when the ball is not tracked', () => {

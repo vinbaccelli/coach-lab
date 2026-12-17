@@ -23,6 +23,7 @@ import { NO_PLAYER, pickPlayer, type PlayerPick } from '@/lib/analytics/followPl
 import { detectionLag, DUPLICATE_FRAME_DIFF, evenFrameTimes, MAX_DETECTION_LAG, meanFrameDiff } from '@/lib/analytics/ball/frameSampling';
 import { BackgroundBallFinder, detectMovingBalls, mergeCandidates } from '@/lib/analytics/ball/motionDetect';
 import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
+import { ColorBallFinder } from '@/lib/analytics/ball/colorBlob';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
 import { detectLockedPose, TRACK_QUALITY } from '@/lib/mediapipePose';
@@ -95,6 +96,8 @@ export async function runAnalysis(
     const slowFinder = new BackgroundBallFinder(cw, ch);
     // The bright-ball finder: a small WHITE ball in slow motion, which the two motion finders cannot see (KNOWN_ISSUES 093).
     const brightFinder = new BrightBallFinder(cw, ch);
+    // The colour finder: a yellow-green ball by its colour, for a small ball the motion finders miss (KNOWN_ISSUES 105).
+    const colorFinder = new ColorBallFinder(cw, ch);
     // Where the video changes to another take (a cut or a cross-fade): nothing the user marks is joined across one.
     const cutFinder = new CutDetector();
     const ctx = c.getContext('2d', { willReadFrequently: true });
@@ -166,11 +169,12 @@ export async function runAnalysis(
           const lag = detectionLag(fpsNow);
           const slow = slowFinder.step(rgba);
           const bright = brightFinder.step(rgba).candidates.slice(0, BRIGHT_PER_FRAME).map((c) => ({ ...c, score: c.score * BRIGHT_WEIGHT }));
+          const colour = colorFinder.step(rgba).candidates.map((q) => ({ ...q, score: q.score * 1.1 }));
           if (prev.length >= 2 * lag) {
             const r = detectMovingBalls(rgba, prev[prev.length - lag], prev[prev.length - 2 * lag], cw, ch);
             if (r.cameraMoved) cameraMoves++;
             const moving = r.cameraMoved ? r.candidates : mergeCandidates(r.candidates, slow.candidates, 4);
-            const found = mergeCandidates(moving, bright, 4, 14);
+            const found = mergeCandidates(mergeCandidates(moving, colour, 4, 14), bright, 4, 16);
             cands = found.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
           }
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();

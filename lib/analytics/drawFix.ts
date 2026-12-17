@@ -22,7 +22,7 @@ export function drawFixOverlay(ctx: CanvasRenderingContext2D, now: number, map: 
   // all of them left the coach with circles all over the picture. The editor shows the user's own path, and where the user
   // has not drawn one at this moment, the app's single most trustworthy guess (the same one the generated trail uses).
   const mineHere = shown.ball.segments.some((g) => g.track >= 100000 && g.start <= now + frame && g.end >= now - TRAIL_REAL_S * k);
-  const guess = mineHere ? null : bestPieceAt(shown.ball.segments, now, TRAIL_REAL_S * k);
+  const guess = mineHere ? null : bestPieceAt(shown.ball.segments, now, TRAIL_REAL_S * k, shown.w);
   for (const seg of shown.ball.segments) {
     if (seg.end < now - TRAIL_REAL_S * k || seg.start > now) continue;
     const mine = seg.track >= 100000;
