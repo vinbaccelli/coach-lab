@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
   SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
-  removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, clearAutoAround, clearAutoNear, insidePicture, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
+  removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, clearAutoAround, insidePicture, noBallFrom, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
 } from '@/lib/analytics/manualBall';
 import { getAiAnalytics, registerAiUndo, setAiAnalytics } from '@/lib/analytics/store';
 import { useFollowBall } from '@/components/aiAnalytics/useFollowBall';
@@ -62,9 +62,9 @@ const DELETE_REACH_S = 1;
 
 export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, onPause, onDone, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
   const [kind, setKind] = useState<EventKind>('contact');
-  // Auto-follow (back on the Fix bar 2026-12-17): ON = a tap is followed by the app; OFF = a tap places only your point, so the
-  // app can never rebuild a glitch next to it (the follow is deterministic: the same click gave the same wrong points again).
-  const [auto, setAuto] = useState(true);
+  // The app always follows the ball from a tap. (An ON/OFF switch for this, 2026-12-17, was removed the same day: "No ball here" now
+  // clears the wrong track properly, which is what the switch was a workaround for.)
+  const auto = true;
   /** "Ball is wrong here" was pressed: the next tap on the picture is the real ball. Taps do nothing otherwise (no stray clicks
    *  while stepping through the video). */
   const [armed, setArmed] = useState(false);
@@ -109,7 +109,6 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
     const id = window.setInterval(() => setNowT((p) => { const t = getCurrentTime(); return Math.abs(t - p) > 1e-3 ? t : p; }), 300);
     return () => window.clearInterval(id);
   }, [mode, getCurrentTime]);
-  const armedRef = useRef(false); armedRef.current = armed;
   const [msg, setMsg] = useState<string | null>(null);
   const follower = useFollowBall(videoSrc, result);
   const frameDt = 1 / Math.max(1, result.fps);
@@ -152,16 +151,19 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         const lo = Math.max(ub.lo, take.lo), hi = Math.min(ub.hi, take.hi);
         const chained = chainFromClick(pruneTracker(R.result, getAiAnalytics().manual).ball.segments, click, { frameDiagPx: Math.hypot(R.result.w, R.result.h), slow: R.slow })
           .filter((q) => q.t > lo && q.t < hi && (dir === 'both' || (dir === 'forward' ? q.t > click.t : q.t < click.t)));
+        if (token !== runRef.current) return; // "No ball here", Undo or a newer tap came in meanwhile
         save(chained);
         const ahead = chained.filter((q) => q.t > click.t), behind = chained.filter((q) => q.t < click.t);
         let fwd: Array<{ t: number; x: number; y: number }> = [], back: Array<{ t: number; x: number; y: number }> = [];
         if (dir !== 'backward') {
+          if (token !== runRef.current) return;
           fwd = await R.follower.run(ahead.length ? ahead[ahead.length - 1] : click, 1, R.slow, (f) => { if (token === runRef.current) save(f); }, hi);
           if (token !== runRef.current) return;
           save(fwd);
           if (R.follower.stopped()) { setMsg('Stopped. Your clicks and what the app followed so far are kept.'); return; }
         }
         if (dir !== 'forward') {
+          if (token !== runRef.current) return;
           back = await R.follower.run(behind.length ? behind[0] : click, -1, R.slow, (f) => { if (token === runRef.current) save(f); }, lo);
           if (token !== runRef.current) return;
           save(back);
@@ -228,6 +230,21 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
     setMsg('Started over: the app\'s guesses are hidden. Click the ball and it follows. Undo brings everything back.');
   };
 
+  /**
+   * "No ball here": the ball track ends at the last good frame and nothing is drawn from there up to this frame. Works at any
+   * time (also while the app is following: the follow is stopped). A new track starts only where the app finds a ball again or
+   * you tap one (lib/analytics/manualBall.ts noBallFrom / markAbsent).
+   */
+  const noBallHere = () => {
+    runRef.current++; live.current.follower.stop();
+    const t = getCurrentTime();
+    const cur = getAiAnalytics().manual;
+    const trackerTimes = live.current.shown.ball.segments.filter((g) => g.track < 100000).flatMap((g) => g.points.map((q) => q.t));
+    const from = noBallFrom(cur, trackerTimes, t, live.current.slow);
+    commit(markAbsent(cur, t, from));
+    setMsg(from === undefined ? 'No ball in this frame.' : `No ball here: the track from ${from.toFixed(2)} s to ${t.toFixed(2)} s is cleared. The ball is tracked again where the app finds it, or where you tap it.`);
+  };
+
   useEffect(() => {
     const onPick = (p: { x: number; y: number; time: number }) => {
       const L = live.current;
@@ -239,12 +256,10 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       if (!insidePicture(p, L.result.w, L.result.h)) { setMsg('That tap is outside the picture. Tap the ball itself.'); return; }
       if (mode === 'events') L.follower.setNote(null);
       if (mode === 'ball') {
-        if (!armedRef.current) { setMsg('To correct the ball, press "Ball is wrong here" first, then tap the real ball.'); return; }
-        if (L.auto) setArmed(false); // Auto-follow OFF stays armed: tap, step a frame, tap again (nothing is followed)
-        // The app's own points between your neighbouring answers go first (they are followed afresh from this click); yours stay.
-        commit(placePoint(L.auto ? clearAutoAround(cur, p.time) : clearAutoNear(cur, p.time, 4 / Math.max(1, L.result.fps) * Math.max(1, L.slow)), { t: p.time, x: p.x, y: p.y }));
-        if (!L.auto) { setMsg('Placed. Step to the next frame and tap the ball again, or press the blue button to stop.'); return; }
-        setMsg('Thanks. The app follows the ball from your tap. Step on and press "Ball is wrong here" again wherever it goes wrong.');
+        // A tap on the picture IS the ball (no "arm" button: it blocked the next tap while the app was following). Drags pan, pinches
+        // zoom (Canvas), so only a real tap gets here. The app's own points between your neighbouring answers go first.
+        commit(placePoint(clearAutoAround(cur, p.time), { t: p.time, x: p.x, y: p.y }));
+        setMsg('Thanks. The app follows the ball from your tap. Wrong somewhere? Tap the ball again there, or press "No ball here" where there is none.');
         // One click is enough. The app follows the ball by itself, and a later click only corrects (see startFollow above).
         startFollow([{ t: p.time, x: p.x, y: p.y }], ['both']);
         return;
@@ -275,9 +290,9 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         setMsg('Shot added here. Now mark its bounce (Bounce) if you can see it.');
       }
     };
-    setPicker(onPick, mode === 'ball' ? (armed ? BALL_CURSOR : undefined) : EVENT_CURSOR);
+    setPicker(onPick, mode === 'ball' ? BALL_CURSOR : EVENT_CURSOR);
     return () => setPicker(null);
-  }, [mode, armed, setPicker, commit, startFollow]);
+  }, [mode, setPicker, commit, startFollow]);
 
   const step = (n: number) => { if (!follower.busy) onSeek(getCurrentTime() + n * frameDt); };
   const jump = (dir: 1 | -1) => {
@@ -314,19 +329,14 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         <span data-testid="aa-fix-grip" role="button" aria-label="Drag to move this bar" title="Drag to move this bar"
           onPointerDown={gripDown} onPointerMove={gripMove} onPointerUp={gripUp} onPointerCancel={gripUp}
           style={{ touchAction: 'none', cursor: 'grab', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, minHeight: 34, borderRadius: 8, background: 'rgba(255,255,255,0.14)', color: '#fff', fontSize: 16, letterSpacing: -2 }}>⋮⋮</span>
-        <button style={armed ? { ...on, minHeight: 34, fontSize: 12.5, padding: '5px 8px' } : { ...barBtn, fontWeight: 700, background: '#0a84ff', color: '#fff', border: '1px solid #0a84ff' }} disabled={!!follower.busy}
-          onClick={() => { onPause?.(); setArmed(!armed); setMsg(armed ? null : 'Now tap the real ball on the picture.'); }} data-testid="aa-fix-wrong">
-          {armed ? 'Tap the ball… (cancel)' : 'Ball is wrong here'}
-        </button>
-        <button style={barBtn} disabled={!!follower.busy} onClick={() => { setArmed(false); commit(markAbsent(getAiAnalytics().manual, getCurrentTime())); setMsg('Marked: no ball in this frame.'); }} data-testid="aa-fix-absent">No ball here</button>
+        <button style={{ ...barBtn, fontWeight: 700, background: '#ff453a', color: '#fff', border: '1px solid #ff453a' }} onClick={noBallHere} data-testid="aa-fix-absent" title="There is no ball in this frame: clears the wrong track back to the last good frame and stops it here">No ball here</button>
         <button style={barBtn} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
-        <button style={barBtn} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then press "Ball is wrong here" and tap the ball, and the app follows it again. Undo brings the track back.')) { setArmed(false); startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
-        <button style={auto ? barBtn : { ...barBtn, background: '#ff9f0a', color: '#000', border: '1px solid #ff9f0a' }} onClick={() => { runRef.current++; live.current.follower.stop(); setAuto(!auto); setMsg(auto ? 'Auto-follow OFF: a tap places only your point.' : 'Auto-follow ON: the app follows the ball from your tap.'); }} data-testid="aa-fix-auto" aria-pressed={auto} title="ON: the app follows the ball from your tap. OFF: a tap places only your point.">Auto-follow {auto ? 'ON' : 'OFF'}</button>
-        <button style={{ ...barBtn, marginLeft: 'auto' }} onClick={() => { setArmed(false); onDone?.(); }} data-testid="aa-fix-done">Done</button>
+        <button style={barBtn} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then tap the ball and the app follows it again. Undo brings the track back.')) { startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
+        <button style={{ ...barBtn, marginLeft: 'auto' }} onClick={() => { onDone?.(); }} data-testid="aa-fix-done">Done</button>
       </div>
       {follower.busy && <div style={{ ...row, gap: 6 }}><span style={{ ...note, color: '#fff' }}>{follower.busy}</span><button style={barBtn} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></div>}
       <div role="status" style={{ ...note, color: '#fff', opacity: 0.95 }} data-testid="aa-fix-note">
-        {msg ?? follower.note ?? 'Ring not on the ball? Press "Ball is wrong here", then tap the ball.'}
+        {msg ?? follower.note ?? 'Tap the ball on any frame. No ball there? Press "No ball here".'}
       </div>
     </div>,
     document.body,

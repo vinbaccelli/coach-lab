@@ -44,16 +44,3 @@ test('a tap outside the picture is not a ball click', () => {
   assert.equal(insidePicture({ x: 0, y: 1280 }, 720, 1280), true, 'the edge itself is inside');
   for (const p of [{ x: -3, y: 100 }, { x: 100, y: -1 }, { x: 721, y: 5 }, { x: 5, y: 1281 }, { x: NaN, y: 5 }]) assert.equal(insidePicture(p, 720, 1280), false);
 });
-
-import { clearAutoNear } from '@/lib/analytics/manualBall';
-test('Auto-follow OFF: a click clears only the app\'s points right beside it; the rest of the followed track and your marks stay', () => {
-  let m = placePoint(EMPTY_MANUAL, { t: 1, x: 1, y: 1 });
-  m = placePoint(m, { t: 9, x: 9, y: 9 });
-  m = markAbsent(m, 10);
-  m = applyAuto(m, Array.from({ length: 7 }, (_, i) => ({ t: 2 + i, x: 2 + i, y: 2 + i })), 1e-3);
-  const out = clearAutoNear(m, 5, 1.2);
-  assert.deepEqual(out.points.filter((q) => q.auto).map((q) => q.t), [2, 3, 7, 8], 'only 4, 5 and 6 (within 1.2 s of 5) went');
-  assert.equal(out.points.filter((q) => !q.auto).length, 2);
-  assert.equal(out.absent.length, 1);
-  assert.equal(clearAutoNear(out, 5, 1.2), out, 'nothing near: the same object');
-});
