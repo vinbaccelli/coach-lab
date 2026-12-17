@@ -3,16 +3,18 @@
  * lib/analytics/overlay.ts draws it. Each visible effect is one checkbox in the panel (see EFFECTS in overlay.ts), so
  * effects can be added one at a time.
  */
+import { trackerBallPieces } from '@/lib/analytics/ball/ballPieces';
 import type { BallSegment } from '@/lib/analytics/ball/track';
 
 export interface TailPoint { x: number; y: number; t: number }
 
+// 2026-12-17: the user wants the ball's line to be 1 s behind the ball only (it was up to 6 s: too many lines back and forth in a long rally).
 /** The tail shows at least this much time ... */
-export const TAIL_MIN_SEC = 1.2;
+export const TAIL_MIN_SEC = 1;
 /** ... and at least this much distance (share of the video width): in slow motion 1.2 s is only a few pixels. */
 export const TAIL_MIN_WIDTH_SHARE = 0.14;
 /** ... but never more than this much time. */
-export const TAIL_MAX_SEC = 6;
+export const TAIL_MAX_SEC = 1;
 
 const len = (p: TailPoint[]) => p.reduce((s, q, i) => (i ? s + Math.hypot(q.x - p[i - 1].x, q.y - p[i - 1].y) : 0), 0);
 
@@ -26,7 +28,9 @@ export function ballTail(segments: readonly BallSegment[], t: number, videoW: nu
   if (!here.length) return [];
   // What the user clicked (lib/analytics/manualBall.ts: track >= 100000) wins over any tracker piece that overlaps it.
   const pool = here.some((s) => s.track >= 100000) ? here.filter((s) => s.track >= 100000) : here;
-  const cur = pool.reduce((b, s) => (s.confidence * s.points.length > b.confidence * b.points.length ? s : b));
+  // Among the tracker's pieces: the one the ball-chain picked (ballPieces.ts), else the most trustworthy.
+  const chosen = pool.some((s) => s.track >= 100000) ? null : trackerBallPieces(segments, videoW).filter((s) => pool.includes(s)).reduce<BallSegment | null>((b, s) => (!b || s.end > b.end ? s : b), null);
+  const cur = chosen ?? pool.reduce((b, s) => (s.confidence * s.points.length > b.confidence * b.points.length ? s : b));
   const used = new Set<BallSegment>([cur]);
   let tail: TailPoint[] = cur.points.filter((p) => p.t <= t).map((p) => ({ x: p.x, y: p.y, t: p.t }));
   if (!tail.length) return [];

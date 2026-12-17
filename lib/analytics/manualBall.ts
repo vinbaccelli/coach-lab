@@ -8,6 +8,7 @@
  */
 
 import type { BallSegment } from '@/lib/analytics/ball/track';
+import { trackerBallPieces } from '@/lib/analytics/ball/ballPieces';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import { strokeAt, type Hand, type Pt, type StrokeKind } from '@/lib/analytics/shots';
 
@@ -213,7 +214,16 @@ export function pruneTracker(a: AnalyticsResult, m: ManualBall): AnalyticsResult
  * `windowS` before `t`, or null. Same rule the generated trail uses (lib/analytics/effects.ts ballTail), so what the coach
  * checks is what the video will show. The user's own pieces are never judged.
  */
-export function bestPieceAt<T extends { track: number; start: number; end: number; confidence: number; points: readonly unknown[] }>(segments: readonly T[], t: number, windowS: number): T | null {
+export function bestPieceAt<T extends BallSegment>(segments: readonly T[], t: number, windowS: number, videoW?: number): T | null {
+  // With the picture width: the piece the ball-chain picked (lib/analytics/ball/ballPieces.ts), the latest one alive near t.
+  if (videoW) {
+    let pick: T | null = null;
+    for (const g of trackerBallPieces(segments, videoW)) {
+      if (g.start > t + 1e-6 || g.end < t - windowS) continue;
+      if (!pick || g.end > pick.end) pick = g;
+    }
+    if (pick) return pick;
+  }
   let best: T | null = null;
   for (const g of segments) {
     if (g.track >= 100000 || g.start > t + 1e-6 || g.end < t - windowS) continue;

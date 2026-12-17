@@ -206,7 +206,7 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   /** "Yes, that's the ball": the app's guess on screen becomes the user's click (and the app follows from it). */
   const confirmGuess = () => {
     const k = Math.max(1, slow); const t = getCurrentTime();
-    const g = bestPieceAt(shown.ball.segments, t, 0.6 * k);
+    const g = bestPieceAt(shown.ball.segments, t, 0.6 * k, shown.w);
     if (!g) { setMsg('The app has no guess at this frame. Click the ball yourself.'); return; }
     const pt = g.points.reduce((b, q) => (Math.abs(q.t - t) < Math.abs(b.t - t) ? q : b));
     const cur = getAiAnalytics().manual;
@@ -217,7 +217,7 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   /** "Not the ball": that guess is hidden everywhere; the next best one (if any) shows instead. */
   const rejectGuess = () => {
     const k = Math.max(1, slow); const t = getCurrentTime();
-    const g = bestPieceAt(shown.ball.segments, t, 0.6 * k);
+    const g = bestPieceAt(shown.ball.segments, t, 0.6 * k, shown.w);
     if (!g) { setMsg('The app has no guess at this frame. Nothing to reject.'); return; }
     runRef.current++; live.current.follower.stop();
     commit(rejectPiece(getAiAnalytics().manual, g));
