@@ -960,3 +960,16 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** Four places handled `needsConnect` by calling `refresh()` and expecting the UI to flip to "Connect"; but the status endpoint answers "is there a stored row", which a revocation does not change, so it kept returning "connected". A fifth place (the background queue) had no recovery at all and threw the file away.
 **Fix.** The place that learns the truth (the failed upload) records it (`lib/youtube/grantState.ts`), and the shared state every button reads takes it into account.
 **Class of mistake.** A "refresh and the UI will fix itself" recovery whose refresh source cannot see the failure; and a background job that fails with an error text for something only a user click can fix (a popup needs a user gesture), instead of keeping its input and waiting. Also: a popup flow that must be tested with the app's real cross-origin headers; with them, a popup can read as closed the moment it opens.
+
+## 028 — A filter tested only on what it should remove, never on the real ball it must keep
+
+**Symptom.** After the racket filter (`98d53149`) the AI Analytics trail stopped before every contact and flashed on and off (KNOWN_ISSUES 094).
+**Verified root cause.** `racketLike` drops a tracker piece that stays near a wrist. The ball arriving at the racket is near the wrist too, so the real ball was dropped. Measured on sinner12: trail in 188 of 373 frames (was 362 without the filter).
+**Fix.** Pieces in a shot's contact window are never filtered; the measurement is rerun before and after.
+**Class of mistake.** Same as 026: a rule validated on the clutter it targets, never on the genuine look-alike (the ball at contact). Measure a new filter's effect on real clips (coverage at contacts) before pushing.
+
+## 029 — "It tracks so much better" was the user's own saved clicks coming back
+**Symptom.** The user reported much better tracking on the Sinner clip; on the next test it was bad again (KNOWN_ISSUES 099).
+**Verified root cause.** The panel silently restored the user's earlier clicks for the same video file. Nobody had measured the tracker's own hit rate on a fixed clip, so the restored clicks were taken for a better tracker. Measured now: 31–35 % of sampled frames on the ball.
+**Fix.** No silent restore; a sampled hit-rate audit (48 frames, crops judged by eye) before and after any tracker change.
+**Class of mistake.** Judging a detector from how a session feels instead of a fixed measurement, and state that reappears with no visible sign. Any "better" claim about the tracker needs the before/after hit rate on the same clips.

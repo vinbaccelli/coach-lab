@@ -63,6 +63,20 @@ export interface EditExportOptions {
    */
   onRenderProgress?: (fraction: number) => void;
   /**
+   * Opt-in (AI Analytics): the first frames of a just-loaded video element can paint BLACK although readyState says there is a
+   * frame (about a second of black with only the overlay on a phone, one frame on desktop). Play until the first real frame is
+   * presented, go back to the in-point, then start recording.
+   */
+  warmUpFirstFrame?: boolean;
+  /**
+   * Opt-in (AI Analytics, 2026-12-16): paint each frame from requestVideoFrameCallback and give the overlay THAT frame's own
+   * presentation time (`metadata.mediaTime`), not `video.currentTime`. On an iPhone the media clock read in an animation frame
+   * and the frame drawImage paints can be apart, which shifted the ball trail and the skeleton against the picture in the
+   * generated video (KNOWN_ISSUES 101). The analysis times come from the same frame timestamps. Ignored with `holds` or
+   * where the browser has no requestVideoFrameCallback (then the animation-frame paint is used as before).
+   */
+  frameClock?: boolean;
+  /**
    * Draws on top of each video frame, right after it is drawn: `mediaTime` is
    * the source video's time, `ow`×`oh` the output size (Metrics export:
    * skeleton + drawings). `hold` is the index into `holds` while one is shown,
@@ -134,7 +148,7 @@ export async function exportEditedVideo(
   {
     region = null, trim = null, onProgress,
     maxHeight = null, videoBitsPerSecond, signal, pauseWhenHidden = false, onRenderProgress, drawOverlay, holds, onDiag,
-    playbackRate: wantedRate = 1, includeAudio = true,
+    playbackRate: wantedRate = 1, includeAudio = true, warmUpFirstFrame = false, frameClock = false,
   }: EditExportOptions = {},
 ): Promise<EditExportResult> {
   if (typeof MediaRecorder === 'undefined') {
@@ -424,15 +438,30 @@ export async function exportEditedVideo(
       const mediaT = hold ? holdList[hold.k].at : resume ? Math.max(resume.from, video.currentTime) : video.currentTime;
       onRenderProgress(outputProgress((mediaT - inPoint) / rate, (holdDoneMs + holdElapsedMs()) / 1000, progressSpan / rate, totalHoldMs / 1000));
     };
-    const paint = (holdIndex: number | null) => {
+    const paint = (holdIndex: number | null, at: number = video.currentTime) => {
       // Always the video's CURRENT frame: a slow frame is dropped, never caught up.
       if (video.readyState >= 2) {
         ctx.drawImage(video, cx, cy, cw, ch, 0, 0, ow, oh);
         framesPainted++;
         // The video is passed along for a live frame (not a hold's copy): the Metrics export detects the skeleton on it.
-        runOverlay(drawOverlay, ctx, video.currentTime, ow, oh, holdIndex, video);
+        runOverlay(drawOverlay, ctx, at, ow, oh, holdIndex, video);
       }
     };
+    // frameClock: each presented frame is painted in its own requestVideoFrameCallback with its own time (see the option).
+    type RvfcVideo = HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number;
+      cancelVideoFrameCallback?: (id: number) => void;
+    };
+    const rv = video as RvfcVideo;
+    const frameClockOn = frameClock && !holdList.length && typeof rv.requestVideoFrameCallback === 'function';
+    let rvfcId = 0;
+    let rvfcStopped = false;
+    const onVideoFrame = (_now: number, meta: { mediaTime: number }) => {
+      if (rvfcStopped) return;
+      if (!pausedAt && Number.isFinite(meta.mediaTime) && meta.mediaTime <= outPoint + 1e-3) paint(null, meta.mediaTime);
+      rvfcId = rv.requestVideoFrameCallback!(onVideoFrame);
+    };
+    if (frameClockOn) { rvfcId = rv.requestVideoFrameCallback!(onVideoFrame); onDiag?.('frame clock: overlay at each frame\'s own time'); }
     /** A hold's frame: the copy, at the hold's own time (the paused video's clock is not trusted). */
     const paintHold = (h: { at: number; index: number }) => {
       if (!holdFrame || !holdFrameOk) { paint(h.index); return; }
@@ -504,7 +533,7 @@ export async function exportEditedVideo(
         raf = requestAnimationFrame(draw);
         return;
       }
-      paint(null);
+      if (!frameClockOn) paint(null);
       reportProgress();
       // Out-point is checked on the paint loop (not `timeupdate`, which fires
       // only ~4x/second and would overshoot the cut by up to a quarter second).
@@ -517,6 +546,26 @@ export async function exportEditedVideo(
 
     onProgress?.(trim ? 'Rendering edit…' : 'Rendering crop…');
     onDiag?.(`render start: in=${inPoint.toFixed(3)} out=${Number.isFinite(outPoint) ? outPoint.toFixed(3) : 'end'} holds=${holdList.length} ${ow}x${oh} rate=${rate}${rate !== wantedRate ? ` (asked ${wantedRate})` : ''}`);
+    if (warmUpFirstFrame && !hold) {
+      try {
+        await playRated();
+        await new Promise<void>((res) => {
+          let d = false; const fin = () => { if (!d) { d = true; res(); } };
+          const vv = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
+          if (typeof vv.requestVideoFrameCallback === 'function') vv.requestVideoFrameCallback(() => fin());
+          window.setTimeout(fin, 2500);
+        });
+        video.pause();
+        if (Math.abs(video.currentTime - inPoint) > 1e-3) {
+          await new Promise<void>((res) => {
+            let d = false; const fin = () => { if (!d) { d = true; res(); } };
+            video.onseeked = fin; window.setTimeout(fin, 3000);
+            try { video.currentTime = inPoint; } catch { fin(); }
+          });
+          video.onseeked = null;
+        }
+      } catch { /* record anyway */ }
+    }
     const startedAt = Date.now();
     recorder.start(250);
     draw();
@@ -575,6 +624,8 @@ export async function exportEditedVideo(
     if (pausedAt) { pausedMs += Date.now() - pausedAt; pausedAt = 0; }
 
     cancelAnimationFrame(raf);
+    rvfcStopped = true;
+    if (frameClockOn) { try { rv.cancelVideoFrameCallback?.(rvfcId); } catch { /* noop */ } }
     const lastHold = hold as { timer: ReturnType<typeof setTimeout> | null; onSeeked: (() => void) | null } | null;
     if (lastHold?.timer) clearTimeout(lastHold.timer);
     if (lastHold?.onSeeked) video.removeEventListener('seeked', lastHold.onSeeked);

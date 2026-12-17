@@ -15,6 +15,7 @@ import { Camera, Image as ImageIcon, PlayCircle, Plus, Trash2, Upload } from 'lu
 import type { CanvasHandle } from '@/components/Canvas';
 import type { ContextualStyleSnapshot } from '@/components/ContextualStyleBar';
 import { angleDifferenceDeg } from '@/lib/drawingTools';
+import { runAiUndo } from '@/lib/analytics/store';
 import {
   AI_TRACK_USE_LOCK, MAX_TRACK_POSES, TRACK_GAP_SPLIT_SEC, followStep, inSection, lockForPass, matchAtLock,
   passPlan, poseBox, startFollow, type FollowState,
@@ -93,6 +94,8 @@ import { isLegacySkeleton } from '@/lib/skeletonRefine';
 import { tagPresentedOn } from '@/lib/skeletonSwitches';
 import { poseDbg } from '@/lib/tempDebugPose'; // TEMP-DEBUG-POSE
 import { percentFromStatus } from '@/lib/modelPrefetch';
+import SelectedItemDeleteBar from '@/components/metrics/SelectedItemDeleteBar';
+import { deleteBlockedReason, OVERLAY_LABEL, removeById, restoreAt, rowForOverlay, type ColumnRow } from '@/lib/metrics/deleteSelected';
 import { makeMediaAsset, type MediaAsset } from '@/lib/media/mediaAsset';
 import {
   allFramesReady,
@@ -1445,6 +1448,9 @@ function Home() {
     void v.play().catch(() => {});
   }, []);
   const pauseMainVideo = useCallback(() => { videoRef.current?.pause(); }, []);
+  const setAiAnalyticsPicker = useCallback((pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => {
+    canvasRef.current?.setAiAnalyticsPicker?.(pick, cursor);
+  }, []);
   const setAiAnalyticsOverlay = useCallback((draw: import('@/lib/analytics/overlay').AiOverlayDraw | null) => {
     canvasRef.current?.setAiAnalyticsOverlay?.(draw);
   }, []);
@@ -1483,6 +1489,91 @@ function Home() {
   const [generateVideoUrl, setGenerateVideoUrl] = useState<string | null>(null);
   const [generateVideoBlob, setGenerateVideoBlob] = useState<Blob | null>(null);
   const [generateRecording, setGenerateRecording] = useState(false);
+
+  // ── Delete the SELECTED snapshot or AI angle, with a short Undo ───────────────────────────────
+  // Select the way the coach already does (the green ball; a data-column row or an AI line), then
+  // tap Delete. Only that item goes; everything else stays. Undo restores it for a few seconds.
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  const [hiddenByOwner, setHiddenByOwner] = useState<Record<string, string[]>>({});
+  const [lastDeleted, setLastDeleted] = useState<
+    | { kind: 'snapshot'; label: string; snap: Snapshot; index: number; wasActive: boolean }
+    | { kind: 'angle'; label: string; row: ColumnRow; index: number; overlayId: string; owner: string }
+    | null
+  >(null);
+  const lastDeletedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showDeleted = useCallback((d: NonNullable<typeof lastDeleted>) => {
+    if (lastDeletedTimerRef.current) clearTimeout(lastDeletedTimerRef.current);
+    setLastDeleted(d);
+    lastDeletedTimerRef.current = setTimeout(() => setLastDeleted(null), 6000);
+  }, []);
+  useEffect(() => () => { if (lastDeletedTimerRef.current) clearTimeout(lastDeletedTimerRef.current); }, []);
+  const ownerKey = biomechSelectedPhaseId ?? 'live';
+  const hiddenOverlayIds = useMemo(() => new Set(hiddenByOwner[ownerKey] ?? []), [hiddenByOwner, ownerKey]);
+  const deleteBlocked = deleteBlockedReason({
+    exportOpen: metricsExportOpen, generateOpen: generateWorkspaceOpen, replaying: replayActive, recording: generateRecording,
+  });
+  const selectedAngleRow = selectedOverlayId && !hiddenOverlayIds.has(selectedOverlayId)
+    ? rowForOverlay(measurementColumn, selectedOverlayId) : null;
+
+  const deleteSelected = useCallback(() => {
+    if (deleteBlocked) return;
+    // A selected AI angle wins over the snapshot it lives in: it is the more specific selection.
+    if (selectedOverlayId && selectedAngleRow) {
+      const { row, index } = selectedAngleRow;
+      const overlayId = selectedOverlayId;
+      setMeasurementColumn(prev => removeById(prev, row.id));
+      setHiddenByOwner(prev => ({ ...prev, [ownerKey]: [...(prev[ownerKey] ?? []), overlayId] }));
+      setSelectedOverlayId(null);
+      showDeleted({ kind: 'angle', label: row.label, row, index, overlayId, owner: ownerKey });
+      return;
+    }
+    if (activeSnapshot) {
+      const index = snapshots.findIndex(s => s.id === activeSnapshot.id);
+      // The active snapshot's newest drawings, column and pose live on the canvas, not yet in the
+      // stored object (saveActiveSnapshot writes them on a switch). Capture them now, so Undo brings
+      // back what the coach saw and not an older copy. The same reads as saveActiveSnapshot.
+      const box = strokesBoxOf(canvasRef.current);
+      const skeleton = canvasRef.current?.getSkeletonKeypoints?.() ?? undefined;
+      const snap: Snapshot = {
+        ...activeSnapshot,
+        column: persistableRows(measurementColumnRef.current), // main's rule: no skeleton-angle rows, no null values
+        overlaysOn: showMeasurementOverlaysStateRef.current,
+        overlayAdjustments: canvasRef.current?.getOverlayAdjustments?.() ?? {},
+        drawingsJson: canvasRef.current?.exportStrokes?.() ?? '',
+        ...(skeleton ? { skeleton } : {}),
+        ...(box ? { drawingsBox: box } : {}),
+      };
+      showDeleted({ kind: 'snapshot', label: activeSnapshot.label, snap, index, wasActive: biomechSelectedPhaseIdRef.current === activeSnapshot.id });
+      deleteSnapshot(activeSnapshot.id);
+      setSelectedOverlayId(null);
+    }
+  }, [deleteBlocked, selectedOverlayId, selectedAngleRow, ownerKey, activeSnapshot, snapshots, deleteSnapshot, showDeleted]);
+
+  const undoDelete = useCallback(() => {
+    const d = lastDeleted;
+    if (!d) return;
+    if (lastDeletedTimerRef.current) clearTimeout(lastDeletedTimerRef.current);
+    setLastDeleted(null);
+    if (d.kind === 'snapshot') {
+      const snap = d.snap;
+      setSnapshots(prev => restoreAt(prev, snap, d.index));
+      // It was the selected snapshot: select it again with everything it had (as selectSnapshot does),
+      // unless the coach has since selected another one.
+      if (d.wasActive && !biomechSelectedPhaseIdRef.current) {
+        setBiomechSelectedPhaseId(snap.id);
+        setMeasurementColumn(scrubRetiredLabels(snap.column));
+        setShowMeasurementOverlays(snap.overlaysOn);
+        canvasRef.current?.importStrokes?.(snap.drawingsJson || '[]');
+        canvasRef.current?.setOverlayAdjustments?.(snap.overlayAdjustments ?? {});
+        canvasRef.current?.setSkeletonKeypoints?.(snap.skeleton ?? null, 'snapshot');
+        if (videoRef.current) { videoRef.current.currentTime = snap.timeSec; videoRef.current.pause(); }
+      }
+    } else {
+      setHiddenByOwner(prev => ({ ...prev, [d.owner]: (prev[d.owner] ?? []).filter(x => x !== d.overlayId) }));
+      setMeasurementColumn(prev => restoreAt(prev, d.row, d.index));
+    }
+  }, [lastDeleted]);
+
   /**
    * Why the export outcome needs its OWN state instead of the status banner.
    *
@@ -3997,8 +4088,17 @@ function Home() {
   // The bridge handles worker creation, timeout, and fallback internally.
 
   // Auto-show data column when skeleton is enabled
+  // The column is also a switch of its own (Data Column row in the Metrics menu, and the × on the column):
+  // whatever the skeleton did to open it, turning the skeleton OFF closes only a column the skeleton opened,
+  // never one the coach opened on purpose, and the coach can always close it while the skeleton stays on.
+  const columnOpenedBySkeletonRef = useRef(false);
   useEffect(() => {
-    if (skeletonEnabled) setDataColumnActive(true);
+    if (skeletonEnabled) {
+      setDataColumnActive((on) => { if (!on) columnOpenedBySkeletonRef.current = true; return true; });
+    } else if (columnOpenedBySkeletonRef.current) {
+      columnOpenedBySkeletonRef.current = false;
+      setDataColumnActive(false);
+    }
   }, [skeletonEnabled]);
 
   // Foot line is PINNED off on every skeleton-enable — see the state comment
@@ -4298,6 +4398,9 @@ function Home() {
   const showToolbarRail = isMobile ? showMobileToolStrip : true;
 
   const [precisionDrawEnabled, setPrecisionDrawEnabled] = useState(false);
+  /** How many measurement lines the ruler holds: while there are any it stays mounted (display only) after it is closed. */
+  const [rulerLineCount, setRulerLineCount] = useState(0);
+  const rulerGetView = useCallback(() => canvasRef.current?.getView?.() ?? null, []);
   const [precisionInstructionsOpen, setPrecisionInstructionsOpen] = useState(false);
 
   /**
@@ -4337,6 +4440,14 @@ function Home() {
     if (!precisionAvailable && precisionDrawEnabled) setPrecisionDrawEnabled(false);
   }, [precisionAvailable, precisionDrawEnabled]);
 
+  /** The always-available Precision button (under the Hand button): turns precision on or off without changing the tool. */
+  const handlePrecisionButton = useCallback(() => {
+    setPrecisionDrawEnabled((prev) => {
+      const next = !prev;
+      if (next && typeof window !== 'undefined' && !hasSeenPrecisionInstructions()) queueMicrotask(() => setPrecisionInstructionsOpen(true));
+      return next;
+    });
+  }, []);
   const handlePrecisionDrawToggle = useCallback(() => {
     setPrecisionDrawEnabled((prev) => {
       const next = !prev;
@@ -6957,6 +7068,7 @@ function Home() {
   );
 
   const handleMarkupUndo = useCallback(() => {
+    if (runAiUndo()) return; // AI Analytics' Fix the ball / Contact and bounce are open and have something to undo: that first
     applyMarkupToTargets((c) => c.undo());
   }, [applyMarkupToTargets]);
 
@@ -7262,6 +7374,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         onPause={pauseMainVideo}
         getFrame={getMainVideoFrame}
         setOverlay={setAiAnalyticsOverlay}
+        setPicker={setAiAnalyticsPicker}
+        showLabels={panelShowLabels}
+        onCollapsePanel={() => setToolbarLabelsExpanded(false)}
         section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
         drawExportOverlay={(ctx, t, w, h, o) => canvasRef.current?.drawExportOverlay?.(ctx, t, w, h, o)
           ?? { box: { dx: 0, dy: 0, dw: 0, dh: 0 }, videoW: 0, videoH: 0, drawingCount: 0, strokes: [], angles: [] }}
@@ -7402,7 +7517,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     onSkeletonLockToggle:            () => { setSkeletonLocked(false); setSkeletonWaitingForClick(true); canvasRef.current?.setSkeletonWaitingForClick(true); setProcessingStatus('Click on the player to refocus skeleton'); },
     // Data Column is a LIVE display toggle only. It never creates a snapshot —
     // snapshots come only from Create Snapshot / AI Detect (spec §4).
-    onDataColumnToggle:              () => { setDataColumnActive(v => !v); },
+    onDataColumnToggle:              () => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(v => !v); },
     onUndoMeasurement:               () => {
       setMeasurementColumn(prev => {
         const last = prev[prev.length - 1];
@@ -8185,6 +8300,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   onMeasurementColumnDrag={setMeasurementColumnPos}
                   onMeasurementColumnRect={setMeasurementColumnRect}
                   columnDeleteMode={columnDeleteMode}
+                  hiddenOverlayIds={hiddenOverlayIds}
+                  onActiveOverlayChange={setSelectedOverlayId}
                   onMeasurementItemDelete={(id) => {
                     setMeasurementColumn(prev => {
                       const next = prev.filter(m => m.id !== id);
@@ -8303,12 +8420,19 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   panModeEnabled={panModeEnabled}
                   handPanActive={handPanActive}
                   onHandPanToggle={toggleHandPan}
+                  onPrecisionToggle={precisionAvailable ? handlePrecisionButton : undefined}
                   onPanModeToggle={() => setPanModeEnabled((p) => !p)}
                   onObjMultiplierRegionSelected={() => setObjMultiplierHasRegion(true)}
                   videoSourceKey={videoSrc}
                 />
-                {activeTool === 'ruler' && (
+                {/* Stays mounted while it has measurement lines, display only once the ruler is closed. Keyed by the clip so a new video starts clean. */}
+                {(activeTool === 'ruler' || rulerLineCount > 0) && (
                   <RulerOverlay
+                    key={videoSrc ?? 'no-video'}
+                    active={activeTool === 'ruler'}
+                    getView={rulerGetView}
+                    onLinesChange={setRulerLineCount}
+                    precisionRequested={precisionDrawEnabled}
                     containerWidth={canvasSize.width}
                     containerHeight={canvasSize.height}
                     onClose={() => setActiveTool('select')}
@@ -8324,6 +8448,14 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                     }}
                   />
                 )}
+                {/* One clear Delete for the selected snapshot or AI angle, and the Undo toast after it. */}
+                <SelectedItemDeleteBar
+                  selectedLabel={selectedAngleRow ? (OVERLAY_LABEL[selectedOverlayId ?? ''] ?? selectedAngleRow.row.label) : (activeSnapshot ? activeSnapshot.label : null)}
+                  blockedReason={deleteBlocked}
+                  onDelete={deleteSelected}
+                  deletedLabel={lastDeleted ? lastDeleted.label : null}
+                  onUndo={undoDelete}
+                />
                 {/* Data column HTML overlay buttons — anchored to the live
                     canvas-drawn column rect so they track drag + resize exactly. */}
                 {dataColumnVisible && measurementColumnRect && (
@@ -8348,16 +8480,21 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                         const unit = valStr && !isNaN(val) ? (prompt('Unit (°, px, m):') ?? '') : '';
                         setMeasurementColumn(prev => [...prev, { id: `n-${Date.now()}`, label: label.trim(), value: isNaN(val) ? 0 : val, unit, type: 'note' }]);
                       }} style={{
-                        width: 24, height: 24, borderRadius: 6, border: 'none',
+                        width: 24, height: 24, minWidth: isMobile ? 44 : undefined, minHeight: isMobile ? 44 : undefined, borderRadius: 6, border: 'none',
                         background: lastMeasurement ? '#007AFF' : 'rgba(255,255,255,0.2)', color: '#fff',
                         fontSize: 16, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
                       }}>+</button>
                       <button type="button" onClick={() => setColumnDeleteMode(d => !d)} style={{
-                        width: 24, height: 24, borderRadius: 6, border: 'none',
+                        width: 24, height: 24, minWidth: isMobile ? 44 : undefined, minHeight: isMobile ? 44 : undefined, borderRadius: 6, border: 'none',
                         background: columnDeleteMode ? 'rgba(255,59,48,0.5)' : 'rgba(255,59,48,0.3)',
                         color: '#FF3B30',
                         fontSize: 16, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
                       }}>−</button>
+                      <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); }} style={{
+                        width: 24, height: 24, borderRadius: 6, border: 'none',
+                        background: 'rgba(255,255,255,0.2)', color: '#fff',
+                        fontSize: 14, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
+                      }}>×</button>
                     </div>
                     {columnDeleteMode && (
                       <div style={{ marginTop: 4, fontSize: 10, color: '#FF9F9F', pointerEvents: 'none', whiteSpace: 'nowrap' }}>
@@ -9091,6 +9228,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                       panModeEnabled={panModeEnabled}
                   handPanActive={handPanActive}
                   onHandPanToggle={toggleHandPan}
+                  onPrecisionToggle={precisionAvailable ? handlePrecisionButton : undefined}
                       onPanModeToggle={() => setPanModeEnabled((p) => !p)}
                       videoSourceKey={videoSrcB}
                     />

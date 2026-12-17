@@ -90,6 +90,29 @@ export function calcAngleDeg(
   return Math.round((Math.acos(cosAngle) * 180) / Math.PI);
 }
 
+/** Longest arc radius of a measured angle, in drawing px. */
+export const ANGLE_ARC_MAX_R = 30;
+
+/**
+ * How a measured angle (vertex v, arm ends p1 and p2) is drawn: the arc is the SHORT way round between the arms (the one the
+ * degrees describe), as large as the drawn arms allow (a short arm gets a short arc, never one longer than the arm), and the
+ * degrees label sits just outside the arc on the bisector. The arc used to be drawn clockwise from arm 1 to arm 2 whatever the
+ * side, so a second arm on the other side drew the long way round (a 37 degree angle as a 323 degree wedge), and its radius
+ * was a fixed 30 px however short the arms were.
+ */
+export function angleArcGeometry(
+  v: { x: number; y: number }, p1: { x: number; y: number }, p2: { x: number; y: number },
+): { a1: number; a2: number; anticlockwise: boolean; midA: number; r: number; labelDist: number } {
+  const a1 = Math.atan2(p1.y - v.y, p1.x - v.x);
+  const a2 = Math.atan2(p2.y - v.y, p2.x - v.x);
+  let d = a2 - a1;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  const shortest = Math.min(Math.hypot(p1.x - v.x, p1.y - v.y), Math.hypot(p2.x - v.x, p2.y - v.y));
+  const r = Math.max(6, Math.min(ANGLE_ARC_MAX_R, 0.6 * shortest));
+  return { a1, a2, anticlockwise: d < 0, midA: a1 + d / 2, r, labelDist: r + 16 };
+}
+
 /** Add an arrowhead at the end of a line */
 export function makeArrowHead(
   x1: number,
@@ -148,6 +171,23 @@ export async function deserializeCanvas(
  * When bounds are unavailable we return the clean video frame rather than a
  * knowingly misaligned composite.
  */
+/**
+ * Which part of the overlay canvas to copy onto the output frame, and where. `bounds` is the video's rectangle in the
+ * overlay canvas's pixels (it can start before the canvas or end after it when zoomed in); the output frame is outW x outH.
+ * Returns the source rect clipped to the canvas and the destination rect that matches it, or null when nothing is visible.
+ */
+export function overlayLiftRects(
+  bounds: { dx: number; dy: number; dw: number; dh: number },
+  canvasW: number, canvasH: number, outW: number, outH: number,
+): { sx: number; sy: number; sw: number; sh: number; dx: number; dy: number; dw: number; dh: number } | null {
+  if (!(bounds.dw > 0 && bounds.dh > 0 && canvasW > 0 && canvasH > 0 && outW > 0 && outH > 0)) return null;
+  const x0 = Math.max(0, bounds.dx), y0 = Math.max(0, bounds.dy);
+  const x1 = Math.min(canvasW, bounds.dx + bounds.dw), y1 = Math.min(canvasH, bounds.dy + bounds.dh);
+  if (!(x1 > x0 && y1 > y0)) return null;
+  const kx = outW / bounds.dw, ky = outH / bounds.dh;
+  return { sx: x0, sy: y0, sw: x1 - x0, sh: y1 - y0, dx: (x0 - bounds.dx) * kx, dy: (y0 - bounds.dy) * ky, dw: (x1 - x0) * kx, dh: (y1 - y0) * ky };
+}
+
 export function captureFrame(
   videoEl: HTMLVideoElement,
   overlayCanvas: HTMLCanvasElement,
@@ -165,14 +205,12 @@ export function captureFrame(
   ctx.drawImage(videoEl, 0, 0, w, h);
 
   // Lift ONLY the region of the overlay that sits over the video, and map it
-  // onto the full output frame.
-  if (videoBounds && videoBounds.dw > 0 && videoBounds.dh > 0) {
-    ctx.drawImage(
-      overlayCanvas,
-      videoBounds.dx, videoBounds.dy, videoBounds.dw, videoBounds.dh,
-      0, 0, w, h,
-    );
-  }
+  // onto the full output frame. When the video is zoomed in, its rectangle extends past the edge of the overlay canvas;
+  // the part inside the canvas and its matching part of the frame are computed here (overlayLiftRects) instead of
+  // leaving it to drawImage's out-of-range handling, which differs between browsers (drawings landed shifted after a
+  // zoom or a drag on a phone).
+  const lift = videoBounds ? overlayLiftRects(videoBounds, overlayCanvas.width, overlayCanvas.height, w, h) : null;
+  if (lift) ctx.drawImage(overlayCanvas, lift.sx, lift.sy, lift.sw, lift.sh, lift.dx, lift.dy, lift.dw, lift.dh);
 
   return tmp.toDataURL('image/png');
 }

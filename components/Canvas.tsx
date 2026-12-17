@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import type { ToolType, DrawingOptions } from '@/lib/drawingTools';
-import { calcAngleDeg, arrowBearingDeg, clampColumnPos, dataColumnHit, arrowHeadGeometry, arrowHeadLength, ARROW_HEAD, swingPathVisibleAt, type ArrowHeadGeometry } from '@/lib/drawingTools';
+import { calcAngleDeg, angleArcGeometry, arrowBearingDeg, clampColumnPos, dataColumnHit, arrowHeadGeometry, arrowHeadLength, ARROW_HEAD, swingPathVisibleAt, type ArrowHeadGeometry } from '@/lib/drawingTools';
 import { drawVideoWatermark } from '@/lib/videoWatermark';
 import { computeSkeletonAngles, formatAngleValue } from '@/lib/skeletonAngles';
 import { emitTourSignal, reportTourState } from '@/lib/tourSignals';
@@ -38,9 +38,10 @@ import { continuePose } from '@/lib/liveDisplay';
 import { AheadBuffer, LookAheadVideo, leadSeconds, lookAheadDisabled, sampleHiddenNow, coverageDegraded, type AheadKp } from '@/lib/lookAheadPose';
 import { modeLabel, lookAheadDecodeOnly, lookAheadLeadOverride, liveEngineSwitch } from '@/lib/skeletonSwitches';
 import { poseBox, splitAtGaps, type LockTarget } from '@/lib/aiTrackLock';
+import { liveGateStep, type LiveGateState } from '@/lib/liveLockGate';
 import { eraseUnderRing } from '@/lib/eraser';
 import { liveColumnRows, overlayTransform, type ColumnRow, type VideoBox } from '@/lib/exportOverlay';
-import { HelpCircle, Hand } from 'lucide-react';
+import { HelpCircle, Hand, Crosshair } from 'lucide-react';
 import { renderStroMotionComposite, exportStroMotionVideo, pickStroVideoMime, canvasSupportsVideoExport, temporalGhostOpacity, hashCanvasContent, recordExportParity, setStroMotionPreviewHash, type StroMotionResult, type StroMotionSubjectBox } from '@/lib/stroMotion';
 import { recordStage } from '@/lib/restartBreadcrumb';
 import { buildMedianBackgroundPlate } from '@/lib/stroMotionDraft/backgroundPlate';
@@ -105,7 +106,8 @@ const AUTO_FOCUS_MARGIN = 0.25;
  * desktop. Deliberately NOT clamped: near the very top edge the crosshair may
  * still leave the canvas, which is accepted behaviour.
  */
-const PRECISION_CURSOR_OFFSET_RATIO = 0.12;
+/** 0.12 left too little space between the finger and the crosshair on a phone (user report 2026-12-14); 0.2 is about 140 px on a 700 px canvas. */
+const PRECISION_CURSOR_OFFSET_RATIO = 0.2;
 /**
  * Tools under which the OUTLINE ERASER may act, and therefore under which its
  * cursor must be tracked and drawn.
@@ -299,6 +301,8 @@ export interface CanvasHandle {
    * those silently offsets every annotation.
    */
   getVideoBounds: () => { dx: number; dy: number; dw: number; dh: number } | null;
+  /** Zoom, pan and the canvas's size in CSS px: lets an overlay keep its marks on the picture when the view changes. */
+  getView?: () => { zoom: number; panX: number; panY: number; w: number; h: number } | null;
   /** Backward-compat alias for ExportModal */
   getCompositeCanvas: () => HTMLCanvasElement | null;
   captureStream: (fps?: number) => MediaStream | null;
@@ -360,6 +364,12 @@ export interface CanvasHandle {
   /** AI Analytics effects (components/aiAnalytics): a READ-ONLY draw function the render loop calls with the
    *  video's on-screen rect; null draws nothing. Never writes a pose or any mode state. */
   setAiAnalyticsOverlay: (draw: AiOverlayDraw | null) => void;
+  /**
+   * AI Analytics "Fix the ball": while a picker is set, a tap or click on the picture is NOT handed to the drawing tools;
+   * it is reported (video pixels + the video's time) to the picker instead. Pinch zoom and the toolbar still work. `cursor`
+   * is the CSS cursor over the picture while it is set. Pass null to hand the canvas back to the tools.
+   */
+  setAiAnalyticsPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
   getBakedTrackInfo: () => { samples: number; start: number; end: number } | null;
   getBakedPoseAt: (t: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
   isRangeBaked: (start: number, end: number) => boolean;
@@ -508,6 +518,10 @@ export interface CanvasProps {
   /** When true, a column row-click deletes that row (delete-mode). */
   columnDeleteMode?: boolean;
   onMeasurementItemDelete?: (id: string) => void;
+  /** AI overlay lines (shoulder, hip, head, lfoot, rfoot, racket) the coach deleted: not drawn and not grabbable. */
+  hiddenOverlayIds?: ReadonlySet<string>;
+  /** Which AI overlay line is selected (a column-row tap or a tap on the line); null when none. */
+  onActiveOverlayChange?: (id: string | null) => void;
   /** Dragging an AI measurement overlay line recomputes its angle; the dependent
    *  column value updates automatically (BUG 1). */
   onOverlayAngleEdit?: (overlayId: string, deg: number) => void;
@@ -651,6 +665,8 @@ export interface CanvasProps {
   /** The hand toggle in the zoom controls: while on, a one-finger / mouse drag moves the video with ANY tool. */
   handPanActive?: boolean;
   onHandPanToggle?: () => void;
+  /** Phone: the Precision toggle (crosshair above the finger, a second finger's tap places the point), always at hand under the Hand button. */
+  onPrecisionToggle?: () => void;
   /** Callback to toggle pan mode from the on-canvas UI */
   onPanModeToggle?: () => void;
   /** When true, render guided-tour ? at top of zoom cluster (analysis mobile/desktop). */
@@ -2077,8 +2093,7 @@ function drawAngleMeas(ctx: CanvasRenderingContext2D, m: AngleMeas): void {
   const { v, p1, p2, deg } = m;
   const color = m.color ?? '#FFD700';
   const lw = m.lw ?? 2;
-  const a1 = Math.atan2(p1.y - v.y, p1.x - v.x);
-  const a2 = Math.atan2(p2.y - v.y, p2.x - v.x);
+  const { a1, a2, anticlockwise, midA, r, labelDist } = angleArcGeometry(v, p1, p2);
   const alpha = strokeOpacity(m);
   ctx.save();
   ctx.strokeStyle = color;
@@ -2086,7 +2101,7 @@ function drawAngleMeas(ctx: CanvasRenderingContext2D, m: AngleMeas): void {
   applyMarkDash(ctx, m.dashed, m.spinning, [3, 10], 20);
   ctx.beginPath();
   ctx.moveTo(v.x, v.y);
-  ctx.arc(v.x, v.y, 30, a1, a2, false);
+  ctx.arc(v.x, v.y, r, a1, a2, anticlockwise);
   ctx.closePath();
   ctx.globalAlpha = alpha * 0.12;
   ctx.fillStyle = color;
@@ -2097,15 +2112,13 @@ function drawAngleMeas(ctx: CanvasRenderingContext2D, m: AngleMeas): void {
   ctx.moveTo(v.x, v.y); ctx.lineTo(p1.x, p1.y);
   ctx.moveTo(v.x, v.y); ctx.lineTo(p2.x, p2.y);
   ctx.stroke();
-  const midA = (a1 + a2) / 2;
-  labelPill(ctx, `${deg}°`, v.x + 46 * Math.cos(midA), v.y + 46 * Math.sin(midA));
+  labelPill(ctx, `${deg}°`, v.x + labelDist * Math.cos(midA), v.y + labelDist * Math.sin(midA));
   ctx.restore();
 }
 
 function drawLiveAnglePrev(ctx: CanvasRenderingContext2D, live: LiveAngle): void {
   const { v, p1, cursor } = live;
-  const a1 = Math.atan2(p1.y - v.y, p1.x - v.x);
-  const a2 = Math.atan2(cursor.y - v.y, cursor.x - v.x);
+  const { a1, a2, anticlockwise, midA, r, labelDist } = angleArcGeometry(v, p1, cursor);
   ctx.save();
   ctx.setLineDash([4, 4]);
   ctx.strokeStyle = 'rgba(255,215,0,0.85)';
@@ -2118,14 +2131,13 @@ function drawLiveAnglePrev(ctx: CanvasRenderingContext2D, live: LiveAngle): void
   ctx.fillStyle = 'rgba(255,165,0,0.18)';
   ctx.beginPath();
   ctx.moveTo(v.x, v.y);
-  ctx.arc(v.x, v.y, 30, a1, a2, false);
+  ctx.arc(v.x, v.y, r, a1, a2, anticlockwise);
   ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = 'rgba(255,215,0,0.6)';
   ctx.stroke();
   const deg = calcAngleDeg(p1, v, cursor);
-  const midA = (a1 + a2) / 2;
-  labelPill(ctx, `${deg}°`, v.x + 46 * Math.cos(midA), v.y + 46 * Math.sin(midA));
+  labelPill(ctx, `${deg}°`, v.x + labelDist * Math.cos(midA), v.y + labelDist * Math.sin(midA));
   ctx.restore();
 }
 
@@ -2400,6 +2412,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       onMeasurementItemEdit,
       columnDeleteMode,
       onMeasurementItemDelete,
+      hiddenOverlayIds,
+      onActiveOverlayChange,
       onOverlayAngleEdit,
       onMeasurementAdd,
       onMeasurementRemoveLast,
@@ -2458,6 +2472,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       panModeEnabled = false,
       handPanActive = false,
       onHandPanToggle,
+      onPrecisionToggle,
       onPanModeToggle,
       onObjMultiplierRegionSelected,
       showTourHelpInZoomCluster = false,
@@ -2655,6 +2670,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // The AI-overlay line the coach is currently editing (highlighted; it is the
     // priority drag target). Set by column-click or clicking near a line.
     const activeOverlayIdRef = useRef<string | null>(null);
+    const hiddenOverlayIdsRef = useRef<ReadonlySet<string> | undefined>(hiddenOverlayIds);
+    hiddenOverlayIdsRef.current = hiddenOverlayIds;
+    const onActiveOverlayChangeRef = useRef(onActiveOverlayChange);
+    onActiveOverlayChangeRef.current = onActiveOverlayChange;
+    /** Select (or clear) an AI overlay line and tell the page, which shows the Delete control for it. */
+    const setActiveOverlay = (id: string | null) => {
+      activeOverlayIdRef.current = id;
+      onActiveOverlayChangeRef.current?.(id);
+    };
     const onMeasurementAddRef = useRef(onMeasurementAdd);
     useEffect(() => { onMeasurementAddRef.current = onMeasurementAdd; }, [onMeasurementAdd]);
     const onMeasurementRemoveLastRef = useRef(onMeasurementRemoveLast);
@@ -3031,9 +3055,18 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
      */
     const lockTargetRef = useRef<LockTarget | null>(null);
     const lockCapturePendingRef = useRef(0);
+    /** Live skeleton, locked player: the last accepted live pose (lib/liveLockGate.ts). Null until the first one after locking. */
+    const liveGateRef = useRef<{ s: LiveGateState | null; seekStamp: number; wasLocked: boolean }>({ s: null, seekStamp: 0, wasLocked: false });
     /** Read-only overlay drawn while a locked AI Track pass runs. */
     const aiTrackFollowRef = useRef<{ box: { x0: number; y0: number; x1: number; y1: number }; label: string } | null>(null);
     const aiAnalyticsOverlayRef = useRef<AiOverlayDraw | null>(null);
+    const aiPickerRef = useRef<((p: { x: number; y: number; time: number }) => void) | null>(null);
+    const aiPickCursorRef = useRef<string | null>(null);
+    /** Where the video sits in the canvas (the same map the overlay is drawn with), from the last frame. */
+    const aiMapRef = useRef<{ dx: number; dy: number; sx: number; sy: number } | null>(null);
+    const aiPickDownRef = useRef<{ id: number; x: number; y: number } | null>(null);
+    /** The locked track whose "Following locked player" tag is showing, and since when (hidden after 3 s). */
+    const lockedTagSeenRef = useRef<{ track: object; since: number } | null>(null);
     /** Fill the pending lock's box/keypoints from a live pose (never writes the display). */
     const noteLivePoseForLock = (kps: Array<{ x: number; y: number; score: number; name: string }> | null) => {
       if (lockCapturePendingRef.current <= 0 || !kps) return;
@@ -3841,6 +3874,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         onProcessingStatus?.(null);
       },
       getCanvas: () => canvasRef.current,
+      getView: () => {
+        const c = canvasRef.current;
+        return c ? { zoom: zoomRef.current, panX: panXRef.current, panY: panYRef.current, w: cssW(c), h: cssH(c) } : null;
+      },
       getVideoBounds: () => {
         const canvas = canvasRef.current;
         const video = videoRef.current;
@@ -4126,6 +4163,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       },
       setAiAnalyticsOverlay: (draw) => {
         aiAnalyticsOverlayRef.current = draw;
+        renderDirtyRef.current = true;
+      },
+      setAiAnalyticsPicker: (pick, cursor) => {
+        aiPickerRef.current = pick;
+        aiPickCursorRef.current = pick ? (cursor ?? 'crosshair') : null;
+        aiPickDownRef.current = null;
+        if (canvasRef.current) canvasRef.current.style.cursor = aiPickCursorRef.current ?? '';
         renderDirtyRef.current = true;
       },
       clearBakedTrack: () => {
@@ -4915,6 +4959,17 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           // Capability gate: clear the live pose when the live skeleton is active.
           if (liveSkeletonActive()) latestKeypointsRef.current = null;
           return;
+        }
+        // LOCKED PLAYER (live path): a pose that is not the player we have been following is not drawn.
+        if (keypoints && !bakingRef.current && skeletonLockedRef.current && liveSkeletonActive()) {
+          const g = liveGateRef.current;
+          if (!g.wasLocked) { g.s = null; g.wasLocked = true; } // (a seek keeps the memory: the gate judges the first body after it by the player's usual size)
+          const gv = videoRef.current;
+          const step = liveGateStep(g.s, keypoints, meta?.videoTime ?? gv?.currentTime ?? 0);
+          g.s = step.state;
+          if (!step.accept) { latestKeypointsRef.current = null; renderDirtyRef.current = true; return; }
+        } else if (!skeletonLockedRef.current) {
+          liveGateRef.current.wasLocked = false;
         }
         if (keypoints) {
           // Cache stays warm regardless of mode (time-indexed history) — EXCEPT
@@ -6180,6 +6235,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       // the previous clip means nothing on this one (KNOWN_ISSUES 030).
       pendingFocusRef.current = null;
       lockTargetRef.current = null;
+      liveGateRef.current.s = null; // the live lock gate's memory of the player belongs to the previous clip too
       lockCapturePendingRef.current = 0;
       aiTrackFollowRef.current = null;
 
@@ -6988,6 +7044,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             id: string,
             x1: number, y1: number, x2: number, y2: number,
           ) => {
+            if (hiddenOverlayIdsRef.current?.has(id)) return; // a deleted AI angle
             const adj = overlayAdjustmentsRef.current[id];
             const ax = (x1 + (adj?.dx1 ?? 0)) * msx;
             const ay = (y1 + (adj?.dy1 ?? 0)) * msy;
@@ -7645,6 +7702,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           // AI Analytics effects (READ-ONLY, lib/analytics/overlay.ts): drawn in video px through the same
           // rect as the tag below; a throw must never break the render loop.
           const aiDraw = aiAnalyticsOverlayRef.current;
+          // The picture rect for the AI Analytics picker, kept even with nothing drawn yet (2026-12-16: "Player to follow" is
+          // tapped BEFORE the first analysis, when there is no overlay, and the tap was dropped).
+          aiMapRef.current = { dx, dy, sx, sy };
           if (aiDraw) {
             ctx.save();
             try {
@@ -7677,8 +7737,14 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           ) {
             const track = findBakedTrack(video.currentTime);
             if (track?.locked) {
+              // Shown for 3 s when a locked track comes into view, then hidden (bug list 4a: it covered the video for minutes).
+              const seen = lockedTagSeenRef.current;
+              const now = performance.now();
+              if (!seen || seen.track !== track) lockedTagSeenRef.current = { track, since: now };
               const tb = poseBox(lookupBakedPose(video.currentTime));
-              if (tb) drawTag(tb, 'Following locked player', false);
+              if (tb && now - (lockedTagSeenRef.current?.since ?? now) < 3000) drawTag(tb, 'Following locked player', false);
+            } else {
+              lockedTagSeenRef.current = null;
             }
           }
         }
@@ -8657,7 +8723,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const last = lastClickPosRef.current;
           const timeSinceLast = now - lastClickTimeRef.current;
           const distSinceLast = last ? Math.hypot(pos.x - last.x, pos.y - last.y) : Infinity;
-          const isDoubleClick = timeSinceLast < 400 || distSinceLast < 8;
+          // A double click is quick AND in the same place (as the joint chain below), measured in screen pixels:
+          // with OR, two fast clicks anywhere or a turning point near the last click ended the path (zoom made 8 px huge).
+          const isDoubleClick = timeSinceLast < 400 && distSinceLast * zoomRef.current < 8;
 
           if (isDoubleClick && manualSwingActiveRef.current) {
             finishManualSwingPath();
@@ -8919,7 +8987,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             : null;
           if (oid && showMeasurementOverlaysRef.current) {
             // Toggle: clicking the already-active line clears the selection.
-            activeOverlayIdRef.current = activeOverlayIdRef.current === oid ? null : oid;
+            setActiveOverlay(activeOverlayIdRef.current === oid ? null : oid);
             renderDirtyRef.current = true;
             return true;
           }
@@ -8941,6 +9009,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     const columnRowPressRef = useRef(columnRowPress);
     columnRowPressRef.current = columnRowPress;
 
+
+    /** Hands a point (logical canvas coordinates) to the AI Analytics picker as video pixels + the video's time. */
+    const deliverAiPick = (lp: Pt) => {
+      const pick = aiPickerRef.current, map = aiMapRef.current, video = videoRef.current;
+      if (!pick || !map || !video) return;
+      pick({ x: (lp.x - map.dx) / map.sx, y: (lp.y - map.dy) / map.sy, time: video.currentTime });
+    };
 
     const onPointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
       const canvasEl = e.target as HTMLCanvasElement;
@@ -9045,6 +9120,16 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
+      // ── AI Analytics "Fix the ball" picker: a single tap on the picture is reported to it, not to the tools ──
+      // Taken on lift (onPointerUp) so a second finger (pinch) or a drag never counts as a pick.
+      // With the toolbar's Precision on (a phone), the touch goes to the precision crosshair below instead (anchor finger moves it,
+      // a second finger's tap places the point).
+      if (aiPickerRef.current && !(precisionTouchDrawRef.current && e.pointerType === 'touch') && (e.pointerType !== 'mouse' || e.button === 0)) {
+        aiPickDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        e.preventDefault();
+        return;
+      }
+
       // ── Data column header drag / corner resize ──────────────────────────
       // Checked BEFORE the precision anchor (rule 3), which used to claim every
       // single-finger touch: with precision on the column could not be moved.
@@ -9093,13 +9178,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       // A Motion Layer "Select Area" rubber-band is a modal gesture of its own: while it is armed the drag draws the
       // box, so a latched precision-draw mode must not take the finger as an anchor (it ended the drag with "Selection
       // cancelled" and no box; reproduced in the phone-emulated browser).
+      // (The AI Analytics picker, `aiPickerRef`, takes precision whatever tool is active: it owns the picture while it is set.)
       const precisionTouchEligible =
         precisionTouchDrawRef.current &&
         !isSelectingStroRegionRef.current &&
         e.pointerType === 'touch' &&
-        toolEarly !== 'zoom' &&
-        toolEarly !== 'objectMultiplier' &&
-        toolEarly !== 'select';
+        (!!aiPickerRef.current || (toolEarly !== 'zoom' && toolEarly !== 'objectMultiplier' && toolEarly !== 'select'));
 
       if (precisionTouchEligible && precisionAnchorPointerIdRef.current === null) {
         precisionAnchorPointerIdRef.current = e.pointerId;
@@ -9293,6 +9377,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           }
         }
 
+        // Deleted AI angles can no longer be grabbed or selected.
+        if (hiddenOverlayIdsRef.current?.size) {
+          for (let i = overlayEndpoints.length - 1; i >= 0; i--) {
+            if (hiddenOverlayIdsRef.current.has(overlayEndpoints[i].id)) overlayEndpoints.splice(i, 1);
+          }
+        }
         // Pick the GLOBALLY nearest endpoint across all overlays (not the first
         // match) so clicking never grabs a different, farther line. If a line is
         // active (column-selected), only that line's endpoints are targetable.
@@ -9317,7 +9407,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           if (ep) {
             const endpoint = bestHit!.endpoint;
             const eid = ep.id;
-            activeOverlayIdRef.current = eid;
+            setActiveOverlay(eid);
             const baseX = endpoint === 'start' ? ep.x1 : ep.x2;
             const baseY = endpoint === 'start' ? ep.y1 : ep.y2;
             isDraggingRef.current = true;
@@ -9350,7 +9440,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
               // re-clicked its column row. Clearing here keeps the deliberate
               // row-select→edit flow (row sets it, this drag clears it) while
               // restoring free grabbing afterwards.
-              activeOverlayIdRef.current = null;
+              setActiveOverlay(null);
               // Recompute the angle from the dragged line so the dependent
               // column value follows what the coach drew (video-pixel coords).
               const a = overlayAdjustmentsRef.current[eid] ?? { dx1: 0, dy1: 0, dx2: 0, dy2: 0 };
@@ -9389,7 +9479,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
               if (dSeg < bestLineDist) { bestLineDist = dSeg; bestLineId = ep.id; }
             }
             if (bestLineId) {
-              activeOverlayIdRef.current = bestLineId;
+              setActiveOverlay(bestLineId);
               renderDirtyRef.current = true;
               e.preventDefault();
               return;
@@ -9874,6 +9964,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         if (isDraggingRef.current && activeStrokeRef.current) {
           updateActiveStrokeAt(ch);
         }
+        // The angle tool: after the first (vertex) click the first arm follows the crosshair, after the second click the angle
+        // is shown live between the two arms as the crosshair moves, before the final click (the mouse path does this in the
+        // 'Angle live preview' below, which this early return used to skip).
+        if (activeToolRef.current === 'angle' && liveAngleRef.current) {
+          if (anglePhaseRef.current === 1) liveAngleRef.current = { ...liveAngleRef.current, p1: ch };
+          else if (anglePhaseRef.current === 2) liveAngleRef.current = { ...liveAngleRef.current, cursor: ch };
+        }
         return;
       }
       const tool = activeToolRef.current;
@@ -9902,6 +9999,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           }
         }
         return;
+      }
+
+      // ── AI Analytics picker: a drag of 12 px or more is a pan, not a pick (the pick is taken on lift, see onPointerUp) ──
+      {
+        const pd = aiPickDownRef.current;
+        if (pd && pd.id === e.pointerId && !isPanningRef.current && Math.hypot(e.clientX - pd.x, e.clientY - pd.y) >= 12) {
+          isPanningRef.current = true;
+          panStartRef.current = { x: pd.x, y: pd.y, px: panXRef.current, py: panYRef.current };
+        }
       }
 
       // ── Pan drag ────────────────────────────────────────────────────────
@@ -10088,6 +10194,18 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       const remainingTouch = [...activePointersRef.current.values()].filter(
         (p) => p.pointerType === 'touch',
       ).length;
+
+      // ── AI Analytics "Fix the ball" picker: the tap ends here (see onPointerDown) ──
+      if (aiPickDownRef.current && aiPickDownRef.current.id === e.pointerId) {
+        const down = aiPickDownRef.current;
+        aiPickDownRef.current = null;
+        if (e.type === 'pointerup' && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12 && remainingTouch === 0) {
+          deliverAiPick(clientToLogical(e.clientX, e.clientY));
+        }
+        // The drag that moved the video (onPointerMove) ends with the finger.
+        if (isPanningRef.current) { isPanningRef.current = false; panStartRef.current = null; }
+        return;
+      }
 
       // ── End measurement column resize ──────────────────────────────────
       if (mcResizingRef.current) {
@@ -10348,6 +10466,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // re-entry into onPointerDown/onPointerUp — one coordinate source, one
     // dispatch path.
     const precisionCommitAt = (ch: Pt) => {
+      // AI Analytics "Fix the ball": the crosshair's point goes to the picker, not to a drawing tool.
+      if (aiPickerRef.current) {
+        precisionCrosshairTargetRef.current = ch;
+        precisionCrosshairDisplayRef.current = { ...ch };
+        precisionRippleRef.current = { x: ch.x, y: ch.y, t0: performance.now() };
+        renderDirtyRef.current = true;
+        deliverAiPick(ch);
+        return;
+      }
       const tool = activeToolRef.current;
       if (
         tool === 'zoom' ||
@@ -10534,6 +10661,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
 
     const cursorFor: Partial<Record<ToolType, string>> = {
       pen: 'crosshair', erase: 'cell', text: 'text', line: 'crosshair',
+      // Every tool that places a point or drags a shape shows the crosshair on a computer (the shapes and arrows had the
+      // default arrow, so the coach could not see exactly where the mark would start).
+      circle: 'crosshair', rect: 'crosshair', triangle: 'crosshair', arrow: 'crosshair', arrowAngle: 'crosshair', bodyCircle: 'crosshair',
       angle: 'crosshair', swingPath: 'crosshair', manualSwing: 'crosshair',
       jointChain: 'crosshair', ballShadow: 'crosshair',
       objectMultiplier: 'crosshair',
@@ -10778,7 +10908,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             userSelect: 'none',
             WebkitTapHighlightColor: 'transparent',
             cursor:
-              activeTool === 'objectMultiplier'
+              aiPickCursorRef.current
+                ? aiPickCursorRef.current
+                : activeTool === 'objectMultiplier'
                 ? 'default'
                 : ((activeTool === 'pan' && panModeEnabled) || handPanActive)
                   ? (isPanningRef.current ? 'grabbing' : 'grab')
@@ -11118,6 +11250,23 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
               }}
             >
               <Hand size={18} strokeWidth={2.25} aria-hidden />
+            </button>
+          ) : null}
+          {onPrecisionToggle ? (
+            <button
+              type="button"
+              data-testid="precision-button"
+              aria-label="Precision"
+              aria-pressed={precisionTouchDraw}
+              title={precisionTouchDraw ? 'Precision on: slide one finger to move the crosshair above it, tap with a second finger to place the point. Tap to turn off.' : 'Precision: a crosshair above your finger for exact points'}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={onPrecisionToggle}
+              style={{
+                ...zoomControlBtnStyle,
+                background: precisionTouchDraw ? 'var(--cl-accent, #007AFF)' : zoomControlBtnStyle.background,
+              }}
+            >
+              <Crosshair size={18} strokeWidth={2.25} aria-hidden />
             </button>
           ) : null}
         </div>

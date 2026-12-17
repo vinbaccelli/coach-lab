@@ -2544,6 +2544,26 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 
 **Severity.** Medium.
 
+## 089 — AI Analytics: speeds wrong on slow-motion clips (N× too fast side-on, N× too slow from behind, arcs refused)
+**Symptom.** On a clip played N times slower than real life, the side-view speed read about N× too fast (or was refused as "not curving downward"), and the contact-to-bounce speed read N× too slow. The slow-motion factor box existed but no speed used it.
+
+**Root cause (from the code, confirmed by a new unit test).** `lib/analytics/speed.ts` measured the ball's fall and speed per VIDEO second. In video time the fall is slow² weaker and the speed slow× lower, so `speed × (g / fall)` is slow× too high, and the "arc must curve down by > 50 px/s²" gate rejected every slow-motion flight. `hitToBounceSpeed` divided by video seconds.
+
+**Fix.** Both take the slow-motion factor (default 1, so normal clips are unchanged); the arc gate is read per real second²; the tier uses the camera's frame rate (video fps × factor). Test: `tests/rallyInsights.test.ts` ("speed: a slow-motion clip …"): fails before, passes after.
+
+**Class of mistake.** A physical quantity computed in the wrong time base. Any new measurement must say which clock it uses.
+
+**Severity.** Medium (wrong numbers shown to coaches on slow-motion clips). Fault: mine (the factor box was added without wiring it into the speeds).
+
+## 090 — AI Analytics: the skeleton is drawn past the bottom of the picture when the player's legs leave the frame
+**Symptom.** On a close clip where the player's feet are below the frame edge, the AI Analytics skeleton's legs are drawn over the timeline area. Seen 2026-12-11 in a browser run on the fh clip.
+
+**Root cause (from the code).** `lib/analytics/overlay.ts` hands the skeleton to the app's AI Track skeleton drawer (`map.skeleton`, Canvas `drawSkeletonOverlay`), which draws in the canvas's own space before the overlay's clip to the video rectangle. The AI Analytics effects themselves are now clipped to the picture (same date); the skeleton drawer was not changed because pose display is a protected area.
+
+**Proposed fix.** Clip the canvas to the video rectangle around the `map.skeleton` call in the overlay (AI Analytics only, no change to AI Track's own drawing). Needs approval (pose display). **Severity.** Low (cosmetic).
+
+**Update 2026-12-13.** Fixed inside AI Analytics only: the overlay clips the skeleton drawer's output to the picture (`lib/analytics/overlay.ts`). AI Track's own drawing is untouched. Awaiting a phone check.
+
 ## 091 — Player timeline: a fundamentals-check save said "Blueprint updated" and showed only a count, not the checks or comments
 **Symptom.** After marking fundamentals checks and writing comments, the timeline showed only "Blueprint updated: Forehand: 3 checks marked or changed". Reported 2026-12-12.
 
@@ -2554,3 +2574,230 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Note.** Each tap on the sheet saves at once (there is no Save button), so each answer or comment edit is its own timeline entry.
 
 **Class of mistake.** A summary that reduced information to a count when the data to show it was already there. **Severity.** Medium. Fault: earlier design (mine).
+
+## 092 — AI Analytics: the user's clicks were lost when the same video was loaded again
+**Symptom.** After "Fix the ball" clicks and a generated video, loading the same file again (a reload, or opening it a second time) started from scratch: the user's path, contact, bounce and net marks were gone and the next video looked like a regression (reported 2026-12-14).
+
+**Root cause (from the code).** `bindAiAnalyticsVideo(src)` in `lib/analytics/store.ts` treats a different blob address as a different video and clears everything; the blob address of a loaded file is new at every load, and the state was kept in memory only.
+
+**Fix.** The user's work (clicks, bounces, contacts, added shots) and the court and net marks are saved in the browser under a fingerprint of the video file (`lib/analytics/persist.ts`: size + hash of the first and last 64 KB) and put back when the same file is loaded again. The analysis itself is not saved. **Severity.** High (lost user work). Fault: earlier design. **Class of mistake.** Keying saved work on an address that changes, instead of on the file.
+
+## 093 — AI Analytics: a small WHITE ball in a slow-motion clip is not found by the ball finders (open)
+**Symptom.** On the 960 fps Sinner clip (shown at 60 fps) the ball is clearly visible to a person but the analysis finds "0 shots · 24 ball flights" in its first 15 s, and the track covers only about half of the flight (reported 2026-12-14).
+
+**Root cause (measured, one verified frame).** At t = 5.5 s the ball is at (243, 374) in the 640-wide analysis frame: pure white (255, 255, 255), about 6 px across, on a dark net. (a) `ballColourScore` (`lib/analytics/ball/motionDetect.ts`) scores yellow-green and gives 0 for a white ball. (b) The two motion finders found no candidate within 14 px of it in the 7 frames around that time, at frame gaps of 3, 8 and 16 frames (`detectMovingBalls` and `BackgroundBallFinder`): in slow motion the ball moves about 1.5 px per frame. (c) A plain "compact bright blob with a dark surround" detector finds about 60 blobs per frame there (sky, signs, lines), so it needs static-clutter suppression (a blob that stays within 3 px for more than 1 s is clutter; the ball moves about 90 px in that time).
+
+**Fix (2026-12-14, approved).** A bright-ball finder (`lib/analytics/ball/brightBlob.ts`) adds candidates to the same tracker, up to 8 per frame, weight 1.2 (`lib/analytics/runAnalysis.ts`): bright blobs of ball size, roughly round or a lit crescent, with a clearly darker surround; a blob that stays in place for 10 frames is dropped as clutter. Measured on the Sinner clip: the verified ball path (167 frames, 4.23-7.49 s) was covered 0% by today's finders and 94% with the new one (longest piece 3.25 s; weight 0.7 gave 0%, 1.0 gave 81%, so the weight matters); the 12-22 s part went from "0 shots, 0 bounces" to "1 shot, 1 bounce"; analysis time 148 s both; the fh clip keeps its 3 shots and 4 bounces (37 -> 41 ball pieces) at 156 -> 157 s. Not solved: the number of ball pieces grows (63 -> 178 on the 12-22 s part): more of them are false pieces, which the user's clicks and the tracker's fit still have to sort out. Thresholds were tuned on this one clip. **Severity.** High for slow-motion footage. Fault: earlier design (the finders were tuned on yellow balls at normal speed). **Class of mistake.** Assuming the ball's colour and its speed.
+
+## 094 — Bug list 2026-12-14 (phone test): trail cut at contact, memory kill at the end of Generate, and smaller items
+**A5 / A4: the AI Analytics trail stopped before contact and flashed on and off.** Root cause (measured): the racket filter added in `98d53149` (`lib/analytics/effects.ts` `racketLike`) also removed the real ball arriving at the racket, which is near the wrist too. On sinner12 the trail was drawn in 188 of 373 frames with 14 jumps; on fh 3 of 4 shots lost the trail before contact and shot 2 lost all of it. **Fix:** pieces overlapping a shot's contact window (0.5 s before to 0.3 s after, × slow motion) are never filtered (`drawableSegments`). After: sinner12 362 of 373 frames, 4 jumps; all fh shots keep the trail; 12 of 41 fh pieces far from contacts are still dropped. Fault: mine (regression). Severity: high.
+
+**A1: the phone killed the page at the end of Generate** ("killed by the phone … usually its memory", `lib/restartBreadcrumb.ts`). Generate recorded at 1080p and then held the result video. **Fix:** on a phone (coarse pointer) Generate records at 720p. Not measured on a phone here; to be confirmed by the user. Severity: high.
+
+**A6: Net clearance did not open the marking screen.** The net taps are saved with the video (092), so the row only switched the effect on. **Fix:** with saved net taps (and no full court), tapping Net clearance opens the marking screen with the taps to check; both rows say the net taps are saved.
+
+**A3: Undo was lost.** The undo history lived in `FixBallControls`, which unmounts when Fix the ball / Contact and bounce are off. **Fix:** the history is kept by the panel (reset when the video changes).
+
+**A2: the video could not be dragged in Fix the ball / Contact and bounce.** The picker took every touch (`components/Canvas.tsx` onPointerDown). **Fix:** a drag of 12 px or more pans the video; a tap still picks.
+
+**S1: the manual swing path ended by itself.** A "double click" was quick OR near (8 logical px, large on screen when zoomed). **Fix:** quick AND near, measured in screen px (as the joint chain).
+
+**1a: "Application error: a client-side exception" after an export.** The cause is still unknown: the error happened outside the analysis error page and Next.js hides the message. **Fix (diagnostic):** `app/global-error.tsx` shows the message and stack, and the analysis error page shows the message in production too. Open until the message is seen.
+
+**1c / 2b / 3b / 4a:** the size estimate says a phone can make the file up to 2× larger; the Motion Layer mismatch says which clip lengths differ in words; the raw "Photo URL" field is commented out (V2); the "Following locked player" tag hides 3 s after a locked track comes into view.
+
+**Still open:** 2a (restore banner clipped on the left, needs a phone width), 2c (frames counter), 3a (profile loading time, to be measured), 4b (skeleton option labels), 4c.
+
+## 095 — AI Analytics: Fix the ball followed the ball for only 14-17 frames per click, and could not see a white ball
+**Symptom.** After a click on the ball the app followed it for a short stretch and stopped (14 and 17 frames measured); the user had to click again and again. Reported 2026-12-14 ("if I tell the app where the ball is it should do most of it by itself").
+**Root cause (from the code).** The follow read the video frame by frame with the colour-only finder (`lib/analytics/ball/motionDetect.ts:149` drops anything not yellow-green, so a white ball was invisible), visited at most 90 frames (`components/aiAnalytics/useFollowBall.ts:15`), gave up after 0.25 s without a find (`:17`), and ignored the tracker's own pieces around the click.
+**Fix (2026-12-14/15, approved).** F1 `lib/analytics/ball/chain.ts`: the click chains the tracker's pieces, instant, no video read. F2 the video follow uses the same three finders as the analysis (white ball included). F3 a hit or a bounce: when nothing is on the straight line, the area around the last position is searched. F4 the ball may be hidden for 0.5 s real time and is picked up again. F5 it runs until the ball is lost, Stop, or the user's next click (was 90 frames), forward and backward. F6 the app's points are `auto`; a later click replaces the auto points around it, never another click, and a new click stops a running follow.
+**Class of mistake.** Recomputing from the video what the analysis had already found.
+
+## 096 — Angle tool drew the long way round; measuring tool lines vanished and its panel could not be folded; shapes had no crosshair on a computer
+**Symptom (reported 2026-12-15).** A small angle printed "much bigger lines" than drawn. After the ruler was closed its lines were gone. The ruler panel covered a third of the picture while measuring. The toolbar Precision button did nothing in the ruler. Several tools showed the default arrow on a computer.
+**Root cause (from the code, reproduced in the browser).** (1) `drawAngleMeas` / `drawLiveAnglePrev` (components/Canvas.tsx) always drew the arc clockwise from arm 1 to arm 2 with `ctx.arc(..., false)`: a second arm on the other side drew the long way round (a 37 degree angle as a 323 degree wedge), the label sat at the mean of the two `atan2` values (the wrong side), and the arc radius (30 px) and label distance (46 px) were fixed whatever the arm length. (2) The ruler's measurements lived only in RulerOverlay's local state, and the page renders it only while the ruler is the active tool, so closing it unmounted it. (3) The ruler had its own precision switch, separate from the toolbar button. (4) `cursorFor` had no entry for circle, rect, triangle, arrow, arrowAngle, bodyCircle.
+**Fix.** (1) `angleArcGeometry` in lib/drawingTools.ts: the short arc, radius at most 0.6 of the shortest arm (capped at 30), label just outside (tests/angleArc.test.ts). (2) The overlay stays mounted, display only, while it has lines; each line is also stored in the canvas's drawing space and drawn through the canvas's current zoom and pan (`getView` on the Canvas handle), so it follows the picture. (3) A fold arrow in the panel header; (4) the toolbar Precision button drives the ruler's two-finger precision on a touch device; (5) the crosshair cursor for every drawing tool.
+**Angle live preview with the precision crosshair (reported 2026-12-15: "after the second click it should display the angle where I am hovering before the final click").** Root cause: on a phone with Precision on, moving the anchor finger returned early in `onPointerMove` (components/Canvas.tsx, "Precision anchor move") after updating only drag-based shapes, so the angle's live preview (`liveAngleRef`) never followed the crosshair. Reproduced on an iPhone 13 profile with real multi-touch: stuck at "0°" with one arm. Fix: that branch now also updates the angle's first arm (after the vertex) and its live cursor (after the second click) from the crosshair; after the fix the same gesture shows 42° and the second arm following. The mouse path was already correct.
+
+**Not done.** The ruler's saved lines are not part of "Clear all" or Undo yet (they clear from the ruler panel); the saved lines do not follow the video's frame (they are measurements, not marks tied to a time). Precision on the ruler was not exercised on a touch device.
+**Class of mistake.** State owned by a conditionally rendered component; an arc direction taken from raw angles instead of the signed difference.
+## 086 — Skeleton: on a two-player clip the detector hopped to the other person for 2-4 frames and the frames were kept
+
+**Symptom.** Measured on a real two-player serve clip (heavy model, 1280x720): at t=3.6, 3.633 and 3.8 s the shoulders jump ~330 px to another person. The hopped frames agree with each other, so every per-joint check treated them as valid neighbours.
+
+**Fix.** `validateTrack` step -1: a frame whose whole torso is more than 0.8 body heights from the median torso position within +-0.4 s is dropped (all joints invalid, like a missed detection). Tests: the real-pose fixture (fails before, passes after) plus a constant-speed sprint (kept) and a steady clip with 3 hopped frames (dropped). The swing half of old PR #242 landed earlier as #261.
+
+**Limits.** The 0.8 threshold comes from one real clip plus synthetic cases; a second real two-player clip has not been run. Not tested on a phone. A player who genuinely teleports (a camera cut inside the window) would lose those frames. Locking the track to one tracked identity (the other half of the idea) is not done.
+
+**Severity.** Medium (a skeleton briefly on the wrong player), fixed pending device test.
+## 087 — Live skeleton jumped to the coach at the net when the locked player walked out of the picture
+
+**Symptom.** User clip (12 s forehand drill, 1080p): after tapping "Yes" on "Is the skeleton over the player?", the skeleton followed the player, then moved to the small person at the net as soon as the player left the frame; the data column then showed that person's angles.
+
+**Root cause (reproduced in headless Chromium on the clip, VP9 copy).** The live engine returns ONE person per frame (the most salient). The lock only existed for the AI Track pass (`lib/aiTrackLock.ts`); the live path had none, so when the player left, the person still visible was returned and drawn. Screenshot at ~11.7 s before the fix: skeleton on the coach.
+
+**Fix.** `lib/liveLockGate.ts`: with a lock on, a live pose is drawn only if it continues the last accepted one (same size within 1.45x, inside the growing search area; the same rule as the AI Track follower). Otherwise it is not drawn. Weak poses (too few joints to outline a body) and the first pose after locking pass untouched; after 4 s without an accepted pose the gate starts over; a seek or re-lock resets it. Wired in `components/Canvas.tsx` onResult. `tests/liveLockGate.test.ts`. After the fix, the same run shows the skeleton on the player and none on the coach.
+
+**Follow-up (user test of the first version).** The first version forgot the player on any seek, so a jump to the end of the clip (player out of the picture) made it adopt the first body it saw, the coach. The gate now keeps a slow average of the player's body height and, when it starts over (a seek, or 4 s without a match), only takes a body within 0.35x to 3x of that height. A seek no longer resets it; a new video does. Checked in headless Chromium by seeking to 12.3 s, 11.4 s and 0.2 s after locking: skeleton on the player each time, never on the coach.
+
+**Limits.** Only while a player is locked (the "Yes" or a click). The gate hides the skeleton rather than showing a guess. A player who returns at a very different size within 4 s is not re-accepted until the gate resets. The headless run lags (software GL), so a stale overlay can show for a moment; not measured on a phone. AI Track (baked) was not changed and not re-measured here.
+
+**Severity.** Medium, fixed pending device test.
+## 079 — YouTube upload: a daily-quota error was shown as "reconnect YouTube"
+
+**Found:** 2026-11-01. Numbered 079 because 076–078 are used by PRs #118–#120.
+
+**Symptom.** `app/api/youtube/upload-session/route.ts` treated every 401/403 from YouTube as a dead grant ("YouTube authorization was rejected — reconnect YouTube and try again", `needsConnect: true`). When AngleMotion's daily YouTube API quota is spent YouTube also answers 403, so coaches were sent to reconnect, which cannot fix it. The browser upload step (`lib/export/youtubeResumableUpload.ts`) showed the raw body for any 4xx.
+
+**Fix.** `isYouTubeQuotaError` reads `error.errors[].reason` of the response body. `quotaExceeded` and `dailyLimitExceeded` give the message "YouTube's daily upload limit for AngleMotion has been reached. Try again tomorrow, or download the video and upload it to YouTube yourself." (HTTP 429, `needsConnect: false`, `quotaExceeded: true`) in both places. Every other 401/403 keeps the reconnect prompt. Deliberately not treated as the daily quota: `rateLimitExceeded`/`userRateLimitExceeded` (short bursts) and `uploadLimitExceeded` (the channel's own cap).
+
+**Not verified.** The reason names come from Google's documented error reasons, not from a live response (the docs host is not reachable from the build environment and the quota cannot be exhausted on purpose). If YouTube sends the quota error with a different `reason`, it still shows the old reconnect prompt. Check the server log line `[youtube/upload-session] init failed 403: …` the first time it happens in production.
+
+**Severity.** Low (wrong message), but it sends coaches in a loop.
+
+## 080 — Standalone Google Docs were editable by anyone with the link
+
+**Found:** 2026-11-01.
+
+**Symptom.** `app/api/google/create-document/route.ts` created a Google Doc in the coach's account and then gave it `role: writer, type: anyone` (errors ignored). Anyone who got the URL could read and edit the match report, which can name players.
+
+**Fix.** The sharing step and the unused Drive client are removed; the doc stays private to the coach's own Google account. Its only caller is the match decoder's "Export to Google Doc" button (`components/decoder/AiMatchDecoderClient.tsx`), which opens the returned URL in the coach's browser; no server code reads these docs. The player docs (`lib/google/playerDocs.ts`) and `/api/google/report` never made a public grant and are unchanged. `upload-image` still makes report images public-read on purpose (Docs fetches them by URL) and is untouched.
+
+**Not changed: docs that already exist.** Every standalone doc created before this change is still shared "anyone with the link can edit". This commit does not touch them. To close them, the coach (or Vin, for test accounts) has to set each one to Restricted in Google Drive, or delete it.
+
+**Not verified.** That the doc opens for the owner in a real browser: it opens when the browser is signed into the same Google account the app used; with a different account Google asks for access, which is the intended behaviour. Not run against the real Google API.
+
+**Severity.** Medium (privacy of match reports).
+
+## 081 — Sign-in dropped the query string; `safeRedirectPath` let `/.//host` through
+
+**Found:** 2026-11-01.
+
+**Symptom 1.** A logged-out visit to `/analysis?vdebug=1` came back from sign-in as `/analysis`. `middleware.ts` put only `pathname` into `/login?redirect=`. (The login page, `LoginClient` and `/auth/callback` already carried a full path with its query, as the pricing flow shows.) Fix: the middleware now stores `pathname + search` and clears the stray query from the `/login` URL.
+
+**Symptom 2 (open redirect, found while testing symptom 1).** `safeRedirectPath` (`lib/billing/checkoutIntent.ts`) rejected `//host`, `/\host` and absolute URLs, but returned the *normalised* path. The URL parser removes dot segments, so `/.//evil.com`, `/a/..//evil.com` and `/..//evil.com` came out as `//evil.com`, and `/auth/callback` did `new URL('//evil.com', origin)`, which is `https://evil.com/`. Anyone who could get a coach to open `/login?redirect=/.//evil.com` could send them to another site right after Google sign-in. Fix: a normalised path that starts with `//` is rejected. Nothing else in the function changed.
+
+**Checked.** At runtime against a dev server with dummy Supabase settings (logged-out path, no network): `/analysis?vdebug=1` → `/login?redirect=%2Fanalysis%3Fvdebug%3D1`; `/players?tab=a&b=2` keeps both parameters; `/auth/callback?redirect=` with `/.//evil.com`, `//evil.com` and `https://evil.com` all land on `/`, and `/analysis?vdebug=1` lands on `/analysis?vdebug=1`.
+
+**Not verified.** The complete Google sign-in round trip (needs real Google and Supabase). Whether Supabase's redirect-URL allow-list accepts the callback URL with an encoded query: the pricing flow already uses the same shape (`?redirect=%2Fpricing%3Fplan%3Dpro…`), so it should.
+
+**Severity.** Symptom 1 low. Symptom 2 medium (phishing-grade open redirect after sign-in).
+## 078 — Stripe webhook: failures not reported to Sentry; unknown price fallbacks were silent
+
+**Found:** 2026-11-01 (safety review of the webhook against `docs/PRICING_PLANS_PROPOSAL.md` B3). Numbered 078 because 076 and 077 are used by PRs #118 and #119.
+
+**Already correct on main (verified, unchanged).** Every database write in `app/api/stripe/webhook/route.ts` checks `{ error }` and throws `RetryableError`, and the catch answers 500 so Stripe retries. Status is copied from the subscription re-read from Stripe (`subscriptionFields`, `status: sub.status`). There is no Pro default: a live subscription on an unmapped price throws, so nothing is written and the coach keeps the stored plan. An event id is recorded in `stripe_webhook_events` only after the work succeeds, so a delivery seen twice is acknowledged as `duplicate`. Two concurrent deliveries of the same event can both run, but every write is an upsert keyed by user, invoice or session, so the result is the same.
+
+**Fixed.**
+- The three 500 answers (no service client, live/test key mismatch, sync failure) were logged to the console and to `billing_event_errors`, but never reached Sentry. They are now reported with `Sentry.captureMessage`, tagged with the event type, the Stripe event id, livemode and the stage. The message is scrubbed of user ids (UUIDs), Stripe customer ids, emails and Postgres `Key (…)=(…)` values (`lib/billing/webhookReport.ts`). Reporting is best effort and bounded at 2 s, and it never changes the answer.
+- When the price is not in the plan table and the checkout metadata names a valid plan, that plan is still used, but it is now logged. The same goes for an ended subscription on an unknown price, where the status is written and the stored plan is left alone.
+
+**Price → plan mapping.** `lib/stripe.ts` `tierForPriceId` and `PRICE_ENV` are unchanged. The six launch prices map to the same plan and seats as before (pinned in `tests/webhookSync.test.ts`).
+
+**Not covered.** A route-level test with real HTTP and a database (the route was exercised locally with a locally signed fake event: 500 + report path, 200 for an ignored type, 400 unsigned). Sentry delivery itself, which needs the production EU DSN.
+
+**Severity.** Medium (billing observability).
+## 085 — Unknown URLs return the login page with HTTP 200 (soft 404)
+
+**Found:** 2026-11-18, SEO audit of the live site (found while working on something else).
+
+**Symptom.** `GET /nonexistent-page-xyz` on anglemotion.com answers `200` with the sign-in page (after a redirect to `/login?redirect=%2Fnonexistent-page-xyz`). A crawler is told every possible URL exists.
+
+**Verified root cause.** `middleware.ts` lets only the public-path list through (lines 14–39) and redirects every other path to `/login` for a signed-out visitor (lines 65–69). A path that matches no route is "not public", so it never reaches Next's 404.
+
+**Fault assessment.** Design side effect, not a bug in one change. Impact on search is limited since 2026-11-19: `/login` is `noindex` (`app/login/page.tsx`), so these URLs are not indexed, but they still waste crawl budget and return the wrong status.
+
+**Proposed fix (NOT done, needs approval).** Return a real 404 for paths that are not a known app route. That means an allow-list of protected prefixes in the middleware, and a mistake there would make a protected route PUBLIC (fail open). Needs a security review and a test that every `app/*` directory is classified. `tests/seoSite.test.ts` already checks that each gated top-level route is in `lib/seo/robots.ts`, which is a start.
+
+**Severity.** Low to medium (SEO hygiene; no data exposure).
+
+## 086 — anglemotion.com and www.anglemotion.com serve identical pages (no redirect between them)
+
+**Found:** 2026-11-18, SEO audit of the live site.
+
+**Symptom.** Both hosts return `200` with the same 70,261-byte home page. Search engines can treat them as duplicate sites.
+
+**Verified root cause.** Both domains are attached to the same Vercel project without a redirect; the code cannot fix this (a `www` redirect belongs in Vercel → Domains).
+
+**Mitigation in code (2026-11-19).** Every page now declares a canonical URL on `https://www.anglemotion.com` (`lib/seo/site.ts`, `app/layout.tsx`).
+
+**Proposed fix (NOT done, a production setting for the owner).** Vercel → Project → Settings → Domains: set `anglemotion.com` to redirect (308) to `www.anglemotion.com`. If the apex should be canonical instead, change `SITE_URL` in `lib/seo/site.ts` and redirect the other way.
+
+**Severity.** Medium (SEO), mitigated by canonicals.
+
+## 087 — The coach profile offers a €10 credit for 5-star reviews
+
+**Found:** 2026-11-18, SEO audit (the offer is in `lib/coach/curated/vinbaccelli.ts`, block `review-bonus`, and in the profile menu).
+
+**Symptom.** The public profile says: "Leave a 5-star review on Trustpilot and Google, send me a screenshot, and I will credit €10 toward any service."
+
+**Verified root cause.** Business copy, not code. Trustpilot's legal pages state that incentivised reviews are not allowed, including discounts or credits, and that businesses must not choose to invite only people likely to be positive (https://legal.trustpilot.com/for-reviewers/guidelines-for-reviewers). Google's policy was NOT checked.
+
+**Fault assessment.** A content decision for the owner. It puts the Trustpilot profile, and the "All reviews on Trustpilot are 5 stars" line on the landing page (`components/LandingPage.tsx`), at risk of review removal or a flag.
+
+**Proposed fix (NOT done, owner's decision).** Remove or reword the offer (for example, thank reviewers without tying a credit to a rating) and ask for reviews from all customers, whatever the rating.
+
+**Severity.** Medium (reputation/compliance).
+
+## 097 — AI Analytics Fix the ball: Undo was greyed out while following, and a wrong click could not be removed
+**Symptom (reported 2026-12-16).** After a click made while skipping frames, Undo did nothing and clicking the ball again at the right place on other frames did not fix it.
+**Root cause (from the code, reproduced in the browser).** (1) The Undo button was disabled for as long as the app was following (`FixBallControls.tsx`, `disabled={… || !!follower.busy}`); the follow now runs the whole flight (40 s for one wrong click on the Sinner clip, 164 points). (2) A click of the user's is never overwritten by the app's points, and a follow stops at it (`userBounds`), so a wrong click stayed even after a right click at another frame (measured: wrong click at (378, 507) kept while the ball was at (277, 440)). (3) Undo only unwinds in order.
+**Fix.** Undo is always available: it abandons a running follow first (its late points would otherwise come back). New "Delete my click here" removes the user's click nearest to the frame on screen (within a second) and the auto points between its neighbours, then follows again across the gap from those neighbours (`deleteClick`, `nearestUserClick` in lib/analytics/manualBall.ts). A click within 3 frames of an older click of the user's moves it (`dropClicksNear`). Tests: tests/manualDeleteClick.test.ts.
+**Class of mistake.** A control disabled "while busy" on an operation that grew from seconds to minutes; "never overwrite the user" without a way for the user to remove their own mistake.
+
+## 098 — AI Analytics Fix the ball: circles and lines all over the picture, Undo that did not undo, no way to say "yes/no" to a guess
+**Symptom (reported 2026-12-16, combined build).** Many random circles and lines while fixing the ball; the app said "two spots" without showing where; Undo did not undo; the lines it made could not be removed.
+**Root cause (from the code, reproduced in the browser).** (1) `lib/analytics/drawFix.ts` drew EVERY tracker piece alive at the moment, each with a line and a ring: 12 at one frame of the Sinner clip (146 pieces in the analysis): the racket, a shoe, the other player, the net. They are the analysis's own guesses, so no click-Undo could remove them, and there was no way to say a guess is wrong. (2) The "N to look at" count gave no places. (3) `commit` read the undo snapshot inside the `setPast` updater, which React may run after the new state is saved, so the snapshot sometimes already held the change: one Undo then looked like it did nothing (measured: after one Undo the click stayed and only the followed path went). (4) The toolbar's big Undo only knows drawings (`handleMarkupUndo`), not AI Analytics' own history.
+**Fix.** The editor shows the user's own path and, where there is none, ONE guess: the most trustworthy piece (`bestPieceAt`, the same rule as the generated trail). New buttons: ✓ That's the ball (the guess becomes the user's click and the app follows), ✗ Not the ball (`rejectPiece`: hidden everywhere), Start over (`startOver`: the app's guesses are ignored, only the user's path counts; contacts and bounces stay). All are Undo steps. The undo snapshot is read before the change. The toolbar Undo runs AI Analytics' Undo first while its controls are open (`registerAiUndo` / `runAiUndo` in lib/analytics/store.ts). "Check here:" lists the places (time and why) as buttons. Tests: tests/manualReject.test.ts. Measured in the browser: one guess on screen instead of 12; Not the ball, Start over and the toolbar Undo behave as above; one Undo removes a click and what it followed.
+**Not done.** "Check here" still counts a gap only where NO piece exists (junk pieces can hide a real miss); a timeline marker for each spot; Redo for these steps.
+**Class of mistake.** Showing every candidate instead of a decision; reading state inside a deferred updater; two Undo buttons with different memories.
+
+## 099 — AI Analytics: old fixes came back by themselves, Fix screen too complicated, Spotlight invisible, no max height, ball track mostly wrong on the Sinner slow-motion clip
+**Symptom (reported 2026-12-16 with a screen recording, phone).** Opening the same video again brought back the fixes of an earlier session (they looked like better tracking); the ring went up onto the far player and could not be corrected; the −5/−1/+1/+5, ◀ ! / ! ▶, "Check here", ✓/✗, Start over and Delete buttons were confusing and there was no "the ball is wrong here" button; Spotlight drew no visible circle; no max height.
+**Root causes (from the code and measured).**
+1. `AiAnalyticsPanel` restored the user's clicks saved in localStorage under a fingerprint of the video file (`lib/analytics/persist.ts`), with nothing on screen saying so.
+2. Every tap on the picture in Fix the ball was a ball click, so taps while stepping through frames placed wrong clicks; the follow from a click on the far player's racket kept following the racket.
+3. Spotlight was a soft white glow at 45 % opacity fading to 0 (`drawEffects.ts`): invisible on a light court.
+4. Max height needs a detected hit and the first bounce after it (`rally.ts`). On the 58.5 s Sinner clip (960 fps slow motion played at 60 fps) the analysis of 2026-12-14 found **1 hit** although Sinner hits several times: the swing detector reads the slow swing as too slow (its own slow-motion guess is capped at 10×, the clip is ~16×), and the flight time is read 16× too long unless Slow motion is set.
+5. The ball tracker itself: sampled every 1.2 s over the Sinner clip (48 frames, saved analysis of 2026-12-14, judged by eye on 200 px crops around the app's best guess): **on the ball in 15–17 of 48 frames (31–35 %)**. Wrong guesses sit on Sinner's white socks and shoes, his wristband and hand, the racket strings and his cap: bright things on the filmed player.
+**Fixes (2026-12-16).** (1) Nothing is restored; old saved work is removed (`forgetAllWork`; the save/restore code is commented out with a V2 note). (2) Fix the ball has four buttons: **Ball is wrong here** (then tap the real ball; the app follows from there up to your next fix), **No ball in this frame**, **Undo**, **Clear track** (asks first). Taps without pressing the button only show a hint. Frame steps are the bottom bar's arrows. The old buttons are commented out (V2). (3) Spotlight is a white ring with a dark edge and a light fill. (4) Max height row says what is missing (no hit, no bounce, slow motion not set). (5) New row **Player to follow**: tap the player who is hitting (default: nearest the camera); after a loss the follow only takes someone near where the player was (`pickPlayer` seed, tests/aiPlayerTap.test.ts). Found while checking it in the browser: a tap on the picture before the first analysis was dropped, because `Canvas` set the picker's picture rect only while an AI overlay was drawn; it is now set whenever a video is shown.
+**Checked (2026-12-16, Chromium, sinner15).** Old saved work removed; player tap taken before Analyze; Fix screen shows only the four buttons; a tap without the button places nothing; Ball is wrong here + one tap followed 340 frames; toolbar Undo, No ball in this frame, Clear track (with its question) and Undo behave; the white Spotlight ring is visible. tsc 0 errors, `npm test` 1026 pass / 0 fail. Not checked on a phone.
+**Not fixed (next).** The tracker's 31–35 % on this clip; hits missed in strong slow motion; slow motion is not detected by itself. Proposed: drop pieces that stay on the filmed player's body (socks, shoes, wristband, cap) outside a contact window, auto-detect slow motion, and longer term a trained ball model (licensing: our own data).
+**Class of mistake.** A convenience (restore saved work) with no visible sign, that made an improvement look real; claiming better tracking without a measured hit rate on a fixed clip.
+
+## 100 — AI Analytics on the phone: the Fix buttons could not be reached, "Fix the ball" looked on while off, purple circle, trail on socks and racket
+**Symptom (reported 2026-12-16 with a screen recording, iPhone).** "I could not even click with fix the ball"; the circle under the player was purple; the ring sat on the racket, the shoes and the far player.
+**Root causes (from the recording and the code).** (1) The four Fix buttons were rendered under the "Contact and bounce" row, below the visible part of the phone's side panel; the user never saw them. (2) `AaRow` filled a switch row blue as a hint (`accent`, "the ball was lost somewhere"), the same look as ON, so "Fix the ball" looked on while off. (3) Only Spotlight had been made white; the default style was the purple Halo. (4) Measured on the Sinner clip (48 sampled frames, the app's best guess judged by eye): with no filter 13/48 on the ball; the trail's racket filter (`racketLike`, KNOWN_ISSUES 094) 5/48: its reach (1.6 torso lengths) covers half the picture when the player is near the camera, so it dropped real ball pieces.
+**Fixes.** (1) Fix the ball puts its buttons on a bar over the picture (Ball is wrong here, No ball here, Undo, Clear track, ↑/↓ to move the bar, Done) and folds the side panel on a phone (`onCollapsePanel`). (2) A switch row is filled only when ON; every switch row shows an ON/OFF tag; a hint is an orange dot. (3) Every player circle style is white; Spotlight is the default. (4) New `lib/analytics/bodyFilter.ts`: a tracker piece that stays at the same joint (sock/ankle, wristband/wrist, knee…) with a steady offset is part of the player and left out, except around a contact. Used for the trail (instead of the racket filter, which is no longer called; kept with its tests) and for the Fix view's guess and the one-click follow. Measured: **20/48** on the ball (was 13/48 with no filter, 5/48 on the old trail); on the fh clip (24 samples) it changed nothing. Tests: tests/bodyFilter.test.ts.
+**Checked (2026-12-16, Chromium).** iPhone 13 profile, panel expanded and folded: Fix row white with OFF; Fix the ball folds the panel and shows the bar at the bottom (the ball at 5.2 s not covered); a tap without the button places nothing; Ball is wrong here + tap followed 340 frames; Undo on the bar; Done removes the bar; circle white (Spotlight). Desktop: the same, bar over the picture. tsc 0 errors, `npm test` all pass. Not checked on a real phone.
+**Not fixed.** 20/48 is still far from good: the remaining wrong guesses sit on the racket strings, the cap, the advertising sign, the net post and the shoes at the bottom edge. Hits in strong slow motion are still missed (the Sinner clip: 1 hit found): the slow-motion pass needs the ball to change direction at the racket, which the weak track rarely shows; no quick fix found. Pre-existing, seen while testing: folding the side panel logs a React development warning about mixing `overflow` and `overflowX/overflowY` in one style (development only).
+
+## 101 — AI Analytics: the generated video's ball trail and skeleton were out of step with the picture; a backhand counted as a forehand; the next stroke was joined to the last one; the Fix bar could not be moved
+**Symptom (reported 2026-12-16, iPhone, generated video attached).** In the generated video the trail and the skeleton sat beside the ball and the body; the stats said two forehands for a forehand and a backhand; fixing the next stroke connected it to the past stroke; the Fix bar could end up where the user needs to tap.
+**Root causes.** (1) `lib/cropExport.ts` paints on requestAnimationFrame and gave the overlay `video.currentTime`, while drawImage paints whichever frame the browser presents; on an iPhone the two are apart. The analysis's times are the frames' own timestamps (requestVideoFrameCallback), so the overlay was shifted (seen in the user's file; not reproducible in desktop Chromium). (2) The second stroke was a shot the user added; `addShot` reads the stroke from the skeleton and takes forehand when it cannot tell. (3) The user's clicks are joined into one flight up to 6 s of video apart (`JOIN_MIN_VIDEO_S`), and the analysis did not record where the video changes take: the Sinner clip has a cross-fade at 30 s that changes each frame by at most 1.8 of 255. (4) The bar had only a top/bottom toggle.
+**Fixes.** (1) New opt-in `frameClock` in `exportEditedVideo`: each frame is painted in requestVideoFrameCallback and the overlay gets that frame's own `mediaTime`; used by AI Analytics Generate only (the Metrics export is unchanged). (2) Contact and bounce: "Shot #n: Forehand / Backhand" for the shot at the frame on screen (`setStroke`, `ManualBall.strokes`, wins over the skeleton). (3) `lib/analytics/cuts.ts`: a change of take is found by comparing each analysed picture with the one 0.5 s earlier (coarse grey blocks; above 8 of 255 and 4× the take's median); stored as `AnalyticsResult.cuts`. The user's clicks are split at a cut and at "No ball here", and the follow and the one-click chain stop at a cut. Measured: the Sinner clip gives one cut at 30.03 s (the cross-fade), sinner12, sinner15, fh and night none; about 1 ms per analysed frame. (4) The Fix bar has a grip (⋮⋮): drag it anywhere with a finger or the mouse, also with Precision on; its place is kept in this browser.
+**Checked (2026-12-16, Chromium).** Generate on sinner15: 15.0 s as selected, skeleton on the body, ball mark on the ball. iPhone 13 profile: grip drag moved the bar (10, −300) and, with Precision on, (0, 150); the place was kept; Contact and bounce shows the Forehand/Backhand row. tsc 0 errors, `npm test` all pass. Not checked on a real iPhone: the generated-video drift only happens there.
+**Data column with Precision (user report).** Not reproduced: on the iPhone 13 profile with Precision on, a finger drag moved the column (−40, 60). Exact steps needed. Seen while testing: on a phone the column's default place is under the trash and +B buttons at the top right.
+**Not changed (needs a decision).** Joining clicks up to 6 s of video apart is pinned by tests/manualBall.gaps.test.ts ("clicks seconds apart are one flight…"); shortening it, so a ball that disappears for a while always starts a new piece, needs the architect's approval of that test change (Rule 8).
+
+## 102 — AI Analytics: clicking on every frame did not fix a glitch; the track jumped sideways and back; balls joined across a gap
+**Symptom (reported 2026-12-16, generated video).** The ball went to the side and back many times, with gaps where it turned off; one glitch stayed although the user clicked on every frame; one ball's line was joined to the next ball.
+**Root causes (reproduced with the functions the Fix bar calls: clicking 61 frames in one second kept 1 click and left 12 of 16 drawn points more than 20 px off the ball).** (1) KNOWN_ISSUES 097's rule "a click within 3 frames of an older click moves it" deleted each previous click when the user clicked frame after frame. (2) The app's own followed points between two of the user's clicks were only replaced when a new follow reached them; with clicks on almost every frame there is no room to follow, so old wrong points stayed and the line jumped between them. (3) The user's clicks (and followed points) up to 6 s of video apart were one line (`JOIN_MIN_VIDEO_S`), so one ball joined the next.
+**Fixes (2026-12-16).** (1) The rule is removed from the Fix bar (`dropClicksNear` kept, V2); a click replaces only a click on the same frame. (2) `clearAutoAround`: a click first removes the app's own points between the user's neighbouring answers, then the app follows afresh from the click; the user's clicks and "No ball here" marks are never touched. (3) A piece of the user's track ends where the points are more than 1 s (real time × slow motion) apart, at a shot, at a change of take (KNOWN_ISSUES 101) and at "No ball here"; a new piece starts only where the app finds the ball again or the user taps it. I proposed 0.5 s; 1 s keeps `tests/manualBall.gaps.test.ts` "two clicks are connected" (clicks 1 s apart) unchanged, so only the test the user approved had to change. Tests: tests/aiClickEveryFrame.test.ts.
+**Checked (2026-12-16, Chromium, sinner15).** One click followed 339 points; a wrong click 80 px beside the ball at 6.0 s, then correct clicks on 4 consecutive frames: all 5 clicks kept, and every point between 5.9 and 6.6 s within 1.5 px of the hand-verified ball path (0 off by more than 12 px). tsc 0 errors. Not checked on a phone.
+**Not fixed.** The tracker still starts on wrong things (KNOWN_ISSUES 099, 100): the ball track you did not click is only as good as the finder.
+
+## 103 — AI Analytics: a glitch next to the user's click came back after Undo and re-click (not reproduced)
+**Symptom (reported 2026-12-17, iPhone, Precision on, screen recording).** Tapping exactly on the ball made the ball jump to the left; Undo and the same tap gave the same result every time. In the recording a stray ring sits at the picture's far left edge at net height, joined to the crosshair (which is on the ball) by a line.
+**Findings.** The follow (`chainFromClick`, `useFollowBall`) is deterministic: the same click on the same analysis rebuilds the same points, and Undo removes only the click, so a wrong followed point next to the click returns. The Sinner clip's own analysis (desktop) has a junk piece along the net tape from the left edge at 48.8–49.1 s (track 295), where the glitch happened. Clicks on the true ball (found by colour every 0.1 s) at 48.0–49.0 s on that analysis gave 0 points off the ball (worst 9 px), so the cause is in the phone's analysis, which differs (fewer frames sampled); it was not reproduced. The iPhone-emulator run could not switch Precision on, so the two-finger tap was not checked either.
+**Changes (2026-12-17, the Auto-follow switch below was removed the same day, see 104).** (1) **Auto-follow ON/OFF** on the Fix bar. OFF: a tap places only the user's point, removes the app's own points within 4 frames of it (`clearAutoNear`), follows nothing and the bar stays armed (tap, step a frame, tap), so the app can never rebuild the glitch. (2) A tap outside the picture (the black bars) is ignored with a hint (`insidePicture`) instead of becoming a click at the picture's edge. Tests: tests/aiClickEveryFrame.test.ts.
+**Checked (Chromium, sinner15).** ON: one click followed 339 points. OFF: a tap at 6.0 s kept the track, added only the user's click and stayed armed; the next frame's tap added a second click with no follow. Not checked on a phone.
+**Open.** The real cause of the left jump (needs the phone's analysis: a way to export it from the phone, or the same analysis run on the user's device).
+
+## 104 — AI Analytics Fix bar: "No ball here" did not clear the wrong track, taps were blocked while the app followed, an Auto-follow switch was needed
+**Symptom (reported 2026-12-17).** With Auto-follow off the user had to press Done and reopen Fix the ball many times, because after one fix the next tap on another frame did nothing; "No ball here" often did not work and left the wrong ball tracking on the picture; the user wants: "No ball here" = the ball track ends at the last good frame and nothing is drawn after it until the app recognises a ball again or the user taps one.
+**Root causes (code).** (1) The tap needed "Ball is wrong here" pressed first (armed), and that button, like "No ball here", was `disabled` while the app was following (`follower.busy`), up to many seconds. (2) `markAbsent` marked one frame only: it removed points within a millisecond of the frame and overruled the tracker for one frame either side (`OVERRULE_FRAMES_S`); the app's followed points and the tracker's pieces next to it stayed drawn. (3) A follow could still deliver points after "No ball here" (a stale run), and a lone click was held half a second into the cleared stretch.
+**Fixes.** The Fix bar is now: tap the ball (no arm button), **No ball here**, Undo, Clear track, Done, grip. The Auto-follow switch and "Ball is wrong here" are gone (code comments say why). "No ball here" (`noBallFrom`, `markAbsent(m, t, from)`): `from` = the user's last click before the frame (with none: the app's connected track, at most 1.5 s back, never before an earlier "No ball here"); the span (from, frame] is cleared: followed points removed, tracker guesses overruled (`withManualBall`), no lone-click hold into it, and `applyAuto` never adds points inside it. The follow is stopped and a stale run is abandoned (token checks before the chain and before each video run). The button is never disabled. `AbsentAt.from` is saved. Tests: tests/aiNoBall.test.ts (and the Auto-follow test of 103 was removed with the switch).
+**Checked (Chromium, sinner15).** One tap followed 339 points with no arming; a second tap on another frame at once; "No ball here" at 7.0 s after clicks at 5.2 and 6.4 s cleared exactly 6.4 to 7.0 s (0 points left in it, the track before and after stayed), the screenshot shows the track at 7.0 s gone; a tap at 7.2 s started a new track and the cleared stretch stayed empty; "No ball here" pressed while the app was following stopped the follow within 15 s and nothing entered the cleared stretch. tsc 0 errors, `npm test` all pass. Not checked on a phone.
+**Not done.** Points the app followed AFTER the frame (up to the next answer) stay; press "No ball here" again on a later frame if they are wrong.

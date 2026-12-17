@@ -11,6 +11,8 @@ import {
   X,
   MousePointer,
   Crosshair,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { RULER_PRESETS, type RulerPreset } from '@/lib/ruler/presets';
 import {
@@ -72,6 +74,17 @@ interface Props {
    * opted in never shows a dead control.
    */
   precisionAvailable?: boolean;
+  /**
+   * False = the coach closed the ruler but its measurement lines stay on the picture (display only: no panel, no clicks).
+   * Default true. The measurements used to vanish with the panel because they lived only in this component, which unmounted.
+   */
+  active?: boolean;
+  /** The canvas's zoom and pan, so saved lines stay on the picture they were measured on when the coach zooms or pans. */
+  getView?: () => { zoom: number; panX: number; panY: number; w: number; h: number } | null;
+  /** How many measurement lines exist (the page keeps this component mounted while there are any). */
+  onLinesChange?: (count: number) => void;
+  /** The toolbar's Precision button is on: the ruler's two-finger precision is on too, with no second switch to find. */
+  precisionRequested?: boolean;
 }
 
 type CalibStep = 'pick-preset' | 'place-points' | 'done';
@@ -89,6 +102,10 @@ export default function RulerOverlay({
   onUnitSystemChange,
   compact = false,
   precisionAvailable = false,
+  active = true,
+  getView,
+  onLinesChange,
+  precisionRequested = false,
 }: Props) {
   const [mode, setMode] = useState<RulerMode>(calibration ? 'measure' : 'calibrate');
   const [calibStep, setCalibStep] = useState<CalibStep>(calibration ? 'done' : 'pick-preset');
@@ -109,6 +126,38 @@ export default function RulerOverlay({
     const rect = svgRef.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }, []);
+
+  // ── Lines that stay on the picture ────────────────────────────────────────
+  // A measurement is stored in the canvas's drawing space (zoom and pan undone) as well as in screen px, and drawn through the
+  // canvas's CURRENT view, so it follows the picture when the coach zooms or pans, and survives closing the ruler.
+  const toLogical = useCallback((p: Point2D): Point2D => {
+    const v = getView?.();
+    if (!v || !(v.zoom > 0)) return p;
+    return { x: (p.x - (v.w / 2 + v.panX)) / v.zoom + v.w / 2, y: (p.y - (v.h / 2 + v.panY)) / v.zoom + v.h / 2 };
+  }, [getView]);
+  const toScreen = (p: Point2D): Point2D => {
+    const v = getView?.();
+    if (!v) return p;
+    return { x: (p.x - v.w / 2) * v.zoom + v.w / 2 + v.panX, y: (p.y - v.h / 2) * v.zoom + v.h / 2 + v.panY };
+  };
+  const [, setViewTick] = useState(0);
+  useEffect(() => {
+    if (!getView || measurements.length === 0) return;
+    let raf = 0, last = '';
+    const loop = () => {
+      const v = getView();
+      const sig = v ? `${v.zoom}|${v.panX}|${v.panY}|${v.w}|${v.h}` : '';
+      if (sig !== last) { last = sig; setViewTick((n) => n + 1); }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [getView, measurements.length]);
+  useEffect(() => { onLinesChange?.(measurements.length); }, [measurements.length, onLinesChange]);
+  /** The panel can be folded to its title bar so it hardly covers the picture while measuring. */
+  const [collapsed, setCollapsed] = useState(false);
+  // Closing the ruler (active false) drops a half-made line, never the finished ones.
+  useEffect(() => { if (!active) { setDrawStart(null); setDrawCurrent(null); } }, [active]);
 
   /**
    * The reference length in METERS for the current preset, or null if the
@@ -228,7 +277,7 @@ export default function RulerOverlay({
 
     setMeasurements(prev => [
       ...prev,
-      { id: `m${++measureIdCounter}`, p1: drawStart, p2: end, distanceM: distM },
+      { id: `m${++measureIdCounter}`, p1: drawStart, p2: end, distanceM: distM, l1: toLogical(drawStart), l2: toLogical(end) },
     ]);
     // The data column stores the canonical meters value; its own display
     // formatting is unchanged. Unit switching here never rewrites what was
@@ -237,7 +286,7 @@ export default function RulerOverlay({
     emitTourSignal('ruler-measured');
     setDrawStart(null);
     setDrawCurrent(null);
-  }, [drawStart, calibration, getSvgPoint, onMeasurement]);
+  }, [drawStart, calibration, getSvgPoint, onMeasurement, toLogical]);
 
   const resetCalibration = useCallback(() => {
     onCalibrationChange(null);
@@ -275,10 +324,12 @@ export default function RulerOverlay({
   // Additive layer over the ruler's own SVG pointer pipeline. Entirely inert
   // when ENABLE_RULER_PRECISION is false — see lib/featureFlags.
   const [precisionOn, setPrecisionOn] = useState(false);
+  // On when the coach switched it on here OR on the toolbar, and only while a point is being placed on a touch device.
+  const precisionActive = (precisionOn || (precisionRequested && precisionAvailable)) && (isCalibrating || isMeasuring);
   const precision = usePrecisionTouch<Point2D>({
     label: 'ruler',
     enabled: ENABLE_RULER_PRECISION,
-    active: precisionOn,
+    active: precisionActive,
     // The hook measures its offset from this element's height, and the ruler's
     // SVG is exactly the measuring surface — so the 12% offset is relative to
     // the same box the coach is aiming inside.
@@ -435,6 +486,38 @@ export default function RulerOverlay({
         : measureWithScale(calibration.scale ?? 1, previewLine.p1, previewLine.p2))
     : null;
 
+  const savedLines = measurements.map(m => {
+    const a = m.l1 ? toScreen(m.l1) : m.p1;
+    const b = m.l2 ? toScreen(m.l2) : m.p2;
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const label = formatLength(m.distanceM, unitSystem);
+    return (
+      <g key={m.id}>
+        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#F59E0B" strokeWidth={2} />
+        <circle cx={a.x} cy={a.y} r={4} fill="#F59E0B" />
+        <circle cx={b.x} cy={b.y} r={4} fill="#F59E0B" />
+        {/* Label background */}
+        <rect x={mx - 28} y={my - 13} width={56} height={18} rx={4} fill="rgba(0,0,0,0.75)" />
+        <text x={mx} y={my + 1} textAnchor="middle" dominantBaseline="middle" fontSize={11} fontWeight="600" fill="#F59E0B">
+          {label}
+        </text>
+      </g>
+    );
+  });
+
+  // Closed: the measurement lines stay, display only (no panel, no clicks).
+  if (!active) {
+    if (measurements.length === 0) return null;
+    return (
+      <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 50 }} data-testid="ruler-lines">
+        <svg width={containerWidth} height={containerHeight} style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}>
+          {savedLines}
+        </svg>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={rootRef}
@@ -469,7 +552,7 @@ export default function RulerOverlay({
       >
         {/* Precision crosshair — same SVG space as every ruler mark, so what the
             coach sees and what gets committed are one number. */}
-        {ENABLE_RULER_PRECISION && precisionOn && precision.crosshairRef.current ? (
+        {ENABLE_RULER_PRECISION && precisionActive && precision.crosshairRef.current ? (
           <g pointerEvents="none">
             <circle
               cx={precision.crosshairRef.current.x}
@@ -523,26 +606,7 @@ export default function RulerOverlay({
         ))}
 
         {/* Saved measurements */}
-        {measurements.map(m => {
-          const mx = (m.p1.x + m.p2.x) / 2;
-          const my = (m.p1.y + m.p2.y) / 2;
-          const label = formatLength(m.distanceM, unitSystem);
-          return (
-            <g key={m.id}>
-              <line x1={m.p1.x} y1={m.p1.y} x2={m.p2.x} y2={m.p2.y}
-                stroke="#F59E0B" strokeWidth={2} />
-              <circle cx={m.p1.x} cy={m.p1.y} r={4} fill="#F59E0B" />
-              <circle cx={m.p2.x} cy={m.p2.y} r={4} fill="#F59E0B" />
-              {/* Label background */}
-              <rect x={mx - 28} y={my - 13} width={56} height={18} rx={4}
-                fill="rgba(0,0,0,0.75)" />
-              <text x={mx} y={my + 1} textAnchor="middle" dominantBaseline="middle"
-                fontSize={11} fontWeight="600" fill="#F59E0B">
-                {label}
-              </text>
-            </g>
-          );
-        })}
+        {savedLines}
 
         {/* Preview line while drawing */}
         {previewLine && (
@@ -635,7 +699,7 @@ export default function RulerOverlay({
                 cursor: 'pointer',
                 fontSize: compact ? 10 : 11,
                 fontWeight: 700,
-                background: precisionOn ? 'var(--cl-accent)' : 'rgba(255,255,255,0.12)',
+                background: precisionActive ? 'var(--cl-accent)' : 'rgba(255,255,255,0.12)',
                 color: 'var(--cl-text-on-fill)',
               }}
             >
@@ -655,10 +719,24 @@ export default function RulerOverlay({
               </button>
             </div>
           )}
-          <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.5)', padding: 2 }}>
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? 'Show the measurement panel' : 'Fold the measurement panel'}
+            aria-expanded={!collapsed}
+            data-testid="ruler-collapse"
+            title={collapsed ? 'Show the panel' : 'Fold the panel (the lines stay)'}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.7)', padding: 2, display: 'flex' }}
+          >
+            {collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+          </button>
+          <button onClick={onClose} aria-label="Close the ruler (the lines stay)" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.5)', padding: 2 }}>
             <X size={14} />
           </button>
         </div>
+
+        {/* Everything under the title bar folds away with the arrow. */}
+        <div style={{ display: collapsed ? 'none' : 'block' }}>
 
         {/*
           Units toggle — a pure DISPLAY switch. Calibration is stored in meters,
@@ -986,6 +1064,7 @@ export default function RulerOverlay({
           perspective-corrected measurements.
         </div>
         )}
+        </div>
       </div>
     </div>
   );

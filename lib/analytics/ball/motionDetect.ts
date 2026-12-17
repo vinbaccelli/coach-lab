@@ -101,6 +101,12 @@ export function detectMovingBalls(
   const movingShare = count / n;
   if (movingShare > o.maxMovingShare) return { candidates: [], movingShare, cameraMoved: true };
 
+  return { candidates: blobCandidates(cur, moving, strength, w, h, o), movingShare, cameraMoved: false };
+}
+
+/** Moving pixels -> ball-sized, ball-shaped, ball-coloured blobs, best first. Shared by both finders. */
+function blobCandidates(cur: Uint8ClampedArray, moving: Uint8Array, strength: Float32Array, w: number, h: number, o: typeof D): MotionCandidate[] {
+  const n = w * h;
   const maxArea = Math.max(o.minAreaPx + 1, o.maxAreaFrac * w * w);
   const seen = new Uint8Array(n);
   const queue = new Int32Array(n);
@@ -147,5 +153,65 @@ export function detectMovingBalls(
     out.push({ x: sx / area, y: sy / area, score, area });
   }
   out.sort((a, b) => b.score - a.score);
-  return { candidates: out.slice(0, o.maxCandidates), movingShare, cameraMoved: false };
+  return out.slice(0, o.maxCandidates);
+}
+
+/**
+ * The slow-ball finder (plan item C3): a background picture kept as an APPROXIMATE MEDIAN of the recent frames (each pixel
+ * steps one level toward the current frame per update; McFarlane & Schofield 1995, a standard trick of ball and vehicle
+ * trackers). The frame difference above only sees a ball that moves a few pixels within ~0.05 s; in slow motion a ball can
+ * drift well under a pixel per frame (measured: ~0.3 px) and is invisible to it. Against the background it stands out,
+ * because the background takes many frames to absorb it. A ball lying still on the court IS absorbed, so it is not found.
+ *
+ * Our own code, no model weights. Feed every new frame to `step`; it returns the candidates of that frame (none while the
+ * background is still forming, during `warmup` frames).
+ */
+export class BackgroundBallFinder {
+  private bg: Float32Array | null = null;
+  private frames = 0;
+  constructor(private readonly w: number, private readonly h: number, private readonly options: MotionDetectOptions & { warmup?: number; stepPerFrame?: number } = {}) {}
+
+  step(cur: Uint8ClampedArray): MotionDetectResult {
+    const o = { ...D, diffThreshold: 28, maxCandidates: 3, minScore: 0.35, ...this.options };
+    const n = this.w * this.h;
+    const warmup = this.options.warmup ?? 8;
+    const k = this.options.stepPerFrame ?? 1.5;
+    if (!this.bg) {
+      this.bg = new Float32Array(n * 3);
+      for (let p = 0, i = 0; p < n; p++, i += 4) { this.bg[p * 3] = cur[i]; this.bg[p * 3 + 1] = cur[i + 1]; this.bg[p * 3 + 2] = cur[i + 2]; }
+      this.frames = 1;
+      return { candidates: [], movingShare: 0, cameraMoved: false };
+    }
+    const bg = this.bg;
+    const moving = new Uint8Array(n);
+    const strength = new Float32Array(n);
+    let count = 0;
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      const j = p * 3;
+      const d = (Math.abs(cur[i] - bg[j]) + Math.abs(cur[i + 1] - bg[j + 1]) + Math.abs(cur[i + 2] - bg[j + 2])) / 3;
+      if (d > o.diffThreshold) { moving[p] = 1; strength[p] = d; count++; }
+      // Approximate median: step toward the current value (capped so the step never overshoots).
+      for (let c = 0; c < 3; c++) {
+        const diff = cur[i + c] - bg[j + c];
+        bg[j + c] += diff > k ? k : diff < -k ? -k : diff;
+      }
+    }
+    this.frames++;
+    const movingShare = count / n;
+    if (this.frames <= warmup) return { candidates: [], movingShare, cameraMoved: false };
+    // The camera moved (or the light changed): the whole picture differs. Start the background again from this frame.
+    if (movingShare > o.maxMovingShare) {
+      for (let p = 0, i = 0; p < n; p++, i += 4) { bg[p * 3] = cur[i]; bg[p * 3 + 1] = cur[i + 1]; bg[p * 3 + 2] = cur[i + 2]; }
+      this.frames = 1;
+      return { candidates: [], movingShare, cameraMoved: true };
+    }
+    return { candidates: blobCandidates(cur, moving, strength, this.w, this.h, o), movingShare, cameraMoved: false };
+  }
+}
+
+/** Candidates from both finders, the second only where the first has none within `radius` px. */
+export function mergeCandidates(primary: MotionCandidate[], extra: MotionCandidate[], radius: number, max = 6): MotionCandidate[] {
+  const out = [...primary];
+  for (const c of extra) if (!out.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < radius)) out.push({ ...c, score: c.score * 0.9 });
+  return out.sort((a, b) => b.score - a.score).slice(0, max);
 }

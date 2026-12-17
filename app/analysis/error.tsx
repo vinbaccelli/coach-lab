@@ -32,7 +32,8 @@ export default function AnalysisError({
         The video analysis workspace hit an unexpected error. Your session data may be recoverable
         after a reload.
       </p>
-      {process.env.NODE_ENV !== 'production' && error.message ? (
+      {/* Shown in production too (bug list 1a): without the message a crash on a phone cannot be diagnosed. */}
+      {error.message ? (
         <pre
           style={{
             margin: 0,
