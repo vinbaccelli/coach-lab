@@ -48,3 +48,4 @@ next-env.d.ts
 .next-*
 .dev-*.log
 bench-out/
+raw-footage/

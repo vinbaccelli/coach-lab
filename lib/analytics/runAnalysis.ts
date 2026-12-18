@@ -24,6 +24,7 @@ import { detectionLag, DUPLICATE_FRAME_DIFF, evenFrameTimes, MAX_DETECTION_LAG, 
 import { BackgroundBallFinder, detectMovingBalls, mergeCandidates } from '@/lib/analytics/ball/motionDetect';
 import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
 import { ColorBallFinder } from '@/lib/analytics/ball/colorBlob';
+import { verifyCandidates } from '@/lib/analytics/ball/ballVerifier';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
 import { detectLockedPose, TRACK_QUALITY } from '@/lib/mediapipePose';
@@ -175,7 +176,9 @@ export async function runAnalysis(
             if (r.cameraMoved) cameraMoves++;
             const moving = r.cameraMoved ? r.candidates : mergeCandidates(r.candidates, slow.candidates, 4);
             const found = mergeCandidates(mergeCandidates(moving, colour, 4, 14), bright, 4, 16);
-            cands = found.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
+            // Our own model re-scores every candidate (ball in play or not) and drops the hopeless ones (ballVerifier.ts).
+            const checked = verifyCandidates(found, rgba, prev.length >= lag ? prev[prev.length - lag] : null, prev.length >= 2 * lag ? prev[prev.length - 2 * lag] : null, cw, ch);
+            cands = checked.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
           }
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
           frames.push({ t: meta.mediaTime, candidates: cands });
