@@ -9120,16 +9120,6 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
-      // ── AI Analytics "Fix the ball" picker: a single tap on the picture is reported to it, not to the tools ──
-      // Taken on lift (onPointerUp) so a second finger (pinch) or a drag never counts as a pick.
-      // With the toolbar's Precision on (a phone), the touch goes to the precision crosshair below instead (anchor finger moves it,
-      // a second finger's tap places the point).
-      if (aiPickerRef.current && !(precisionTouchDrawRef.current && e.pointerType === 'touch') && (e.pointerType !== 'mouse' || e.button === 0)) {
-        aiPickDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-        e.preventDefault();
-        return;
-      }
-
       // ── Data column header drag / corner resize ──────────────────────────
       // Checked BEFORE the precision anchor (rule 3), which used to claim every
       // single-finger touch: with precision on the column could not be moved.
@@ -9170,6 +9160,18 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         }
         // A press anywhere else deselects the column (its handles hide).
         if (mcSelectedRef.current) { mcSelectedRef.current = false; renderDirtyRef.current = true; }
+      }
+
+      // ── AI Analytics "Fix the ball" picker: a single tap on the picture is reported to it, not to the tools ──
+      // After the data column check (KNOWN_ISSUES 108): the picker took every tap first, so the column could not be moved or
+      // resized while Fix the ball was open.
+      // Taken on lift (onPointerUp) so a second finger (pinch) or a drag never counts as a pick.
+      // With the toolbar's Precision on (a phone), the touch goes to the precision crosshair below instead (anchor finger moves it,
+      // a second finger's tap places the point).
+      if (aiPickerRef.current && !(precisionTouchDrawRef.current && e.pointerType === 'touch') && (e.pointerType !== 'mouse' || e.button === 0)) {
+        aiPickDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        e.preventDefault();
+        return;
       }
 
       // ── Priority router (rule 3): precision anchor acquisition ────────────

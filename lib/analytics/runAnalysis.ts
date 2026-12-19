@@ -35,6 +35,11 @@ export const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
 export const ANALYSIS_RATES = [0.25, 0.15, 0.1] as const;
 const POSE_MAX_HZ = 30;
+/** The reading speeds for a chosen one (0.1 / 0.25 / 0.5): the chosen speed first, then only slower ones if the device lags. */
+export function analysisRates(chosen?: number): number[] {
+  const out = [0.5, ...ANALYSIS_RATES].filter((r) => r <= (chosen ?? ANALYSIS_RATES[0]) + 1e-9);
+  return out.length ? out : [ANALYSIS_RATES[ANALYSIS_RATES.length - 1]];
+}
 /** The bright-ball finder adds at most this many candidates per frame, scored lower than the others (the tracker's flight fit decides). */
 const BRIGHT_PER_FRAME = 8;
 /** Above 1: where the motion finders also find things, the bright candidates must not be crowded out (measured on the 960 fps clip: weight 0.7 gave 0% of the ball path, 1.2 gave 94%). */
@@ -79,7 +84,17 @@ const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return
 export async function runAnalysis(
   src: string,
   section: { start?: number | null; end?: number | null },
-  opts: { signal?: AbortSignal; onProgress?: (p: AnalysisProgress) => void; /** The coach tapped the player to follow (video pixels); else the biggest person. */ player?: { x: number; y: number } | null } = {},
+  opts: {
+    signal?: AbortSignal; onProgress?: (p: AnalysisProgress) => void;
+    /** The coach tapped the player to follow (video pixels); else the biggest person. */ player?: { x: number; y: number } | null;
+    /** The speed the video is read at (the coach's choice, like AI Track's 0.1x / 0.25x / 0.5x); slower ones are taken if the device cannot keep up. */
+    rate?: number;
+    /**
+     * The skeleton from AI Track (the frame-exact pass, KNOWN_ISSUES 108). Given: no skeleton is detected here, the poses are
+     * AI Track's at every analysed frame. Not given: the old quick skeleton during the ball pass.
+     */
+    poseAt?: ((t: number) => Array<{ x: number; y: number; score: number; name: string }> | null) | null;
+  } = {},
 ): Promise<AnalyticsResult> {
   const t0 = performance.now();
   const report = (p: AnalysisProgress) => opts.onProgress?.(p);
@@ -107,9 +122,11 @@ export async function runAnalysis(
     const secStart = Math.max(0, section.start ?? 0);
     const secEnd = Math.min(Number.isFinite(v.duration) ? v.duration : Infinity, section.end ?? Infinity);
     if (!(secEnd > secStart + 0.2)) throw new Error('The section is too short: set the end after the start.');
-    report({ frac: 0, rate: ANALYSIS_RATES[0], stage: 'Loading the skeleton model…' });
+    const RATES = analysisRates(opts.rate);
+    const external = opts.poseAt ?? null;
+    report({ frac: 0, rate: RATES[0], stage: external ? 'Loading the video…' : 'Loading the skeleton model…' });
     await new Promise<void>((res) => { v.onseeked = () => res(); v.currentTime = secStart; setTimeout(res, 3000); });
-    await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, () => -1).catch(() => null);
+    if (!external) await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, () => -1).catch(() => null);
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 
     const frames: BallFrame[] = [];
@@ -122,8 +139,8 @@ export async function runAnalysis(
     let lastT = -1, lastPoseT = -Infinity, rateIdx = 0;
     let busyMs = 0, poseMsSum = 0, poseN = 0, cameraMoves = 0;
     const dts: number[] = [];
-    v.playbackRate = ANALYSIS_RATES[rateIdx];
-    report({ frac: 0, rate: ANALYSIS_RATES[0], stage: 'Analyzing' });
+    v.playbackRate = RATES[rateIdx];
+    report({ frac: 0, rate: RATES[0], stage: 'Analyzing' });
 
     // The analysis must always end. WebKit can refuse or delay the resume after the video was held still for the
     // skeleton, and then no further frame ever arrives (seen on an iPhone: stuck at 99-100%). So: the resume gets a
@@ -186,7 +203,11 @@ export async function runAnalysis(
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
           frames.push({ t: meta.mediaTime, candidates: cands });
           workMs = performance.now() - s0; // the ball step alone: the skeleton holds the video still, so it costs no frames
-          if (meta.mediaTime - lastPoseT >= 1 / POSE_MAX_HZ - 1e-3) {
+          if (external) {
+            // AI Track's frame-exact skeleton: read, never detected here (no pause, no model).
+            const kps = external(meta.mediaTime);
+            rawPoses.push({ t: meta.mediaTime, kps: kps ? kps.map((k) => ({ ...k })) : null });
+          } else if (meta.mediaTime - lastPoseT >= 1 / POSE_MAX_HZ - 1e-3) {
             const p0 = performance.now();
             const t = meta.mediaTime;
             // The skeleton model blocks the page for 0.1-0.5 s. Frames that pass meanwhile are never seen (measured:
@@ -224,13 +245,13 @@ export async function runAnalysis(
           busyMs = busyMs * 0.8 + (workMs >= 0 ? workMs : performance.now() - s0) * 0.2;
           // Keep up or slow down: the wall time between two video frames at this rate is (1/fps)/rate.
           const fpsEst = dts.length > 5 ? 1 / Math.max(1e-3, median(dts.slice(-30))) : 30;
-          const budget = (1000 / fpsEst) / ANALYSIS_RATES[rateIdx];
-          if (busyMs > 0.8 * budget && rateIdx < ANALYSIS_RATES.length - 1) {
+          const budget = (1000 / fpsEst) / RATES[rateIdx];
+          if (busyMs > 0.8 * budget && rateIdx < RATES.length - 1) {
             rateIdx++;
-            try { v.playbackRate = ANALYSIS_RATES[rateIdx]; } catch { rateIdx--; }
+            try { v.playbackRate = RATES[rateIdx]; } catch { rateIdx--; }
           }
           const span = (Number.isFinite(secEnd) ? secEnd : v.duration) - secStart;
-          if (span > 0) report({ frac: Math.min(1, (meta.mediaTime - secStart) / span), rate: ANALYSIS_RATES[rateIdx], stage: 'Analyzing' });
+          if (span > 0) report({ frac: Math.min(1, (meta.mediaTime - secStart) / span), rate: RATES[rateIdx], stage: 'Analyzing' });
           working = false;
         }
       };
@@ -252,14 +273,15 @@ export async function runAnalysis(
     const ball = trackBall(frames, { fps, frameDiagPx: Math.hypot(vw, vh) });
     // AI Track's post-processing: split at gaps, then outlier repair + zero-lag smoothing per run.
     const seen: TrackSample[] = rawPoses.filter((p) => p.kps).map((p) => ({ t: p.t, kps: p.kps! }));
-    const poses: PoseSample[] = splitAtGaps(seen, TRACK_GAP_SPLIT_SEC).flatMap((run) => smoothBakedTrack(run));
+    // AI Track's poses are already repaired and smoothed (its own post-processing): used as they are.
+    const poses: PoseSample[] = external ? seen.map((p) => ({ t: p.t, kps: p.kps })) : splitAtGaps(seen, TRACK_GAP_SPLIT_SEC).flatMap((run) => smoothBakedTrack(run));
     let k = 0;
     const shots = detectShots(poses, ball).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
     return {
       start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
       frames, poses, fps, w: vw, h: vh, ball, shots,
       cuts: [...cutFinder.cuts],
-      ms: performance.now() - t0, rate: ANALYSIS_RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly,
+      ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly,
     };
   } finally {
     v.pause(); v.removeAttribute('src'); v.load();

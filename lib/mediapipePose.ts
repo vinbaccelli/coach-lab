@@ -341,6 +341,14 @@ function drawFlipped(video: HTMLVideoElement): HTMLCanvasElement {
  * width); on disagreement the base wins, so augmentation can never drag a joint
  * off the athlete. Falls back to the FULL model if the tier model won't load.
  */
+/**
+ * Is the precision (MediaPipe) model usable on this device? For a pass that must not fall back to MoveNet just because the first
+ * frame shows nobody the model can find (a small player far away: KNOWN_ISSUES 108).
+ */
+export async function precisionModelReady(params: TrackParams): Promise<boolean> {
+  return !!((await getLandmarker(params.model)) ?? (await getLandmarker('full')));
+}
+
 export async function detectPosePrecise(
   video: HTMLVideoElement,
   params: TrackParams,
