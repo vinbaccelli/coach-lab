@@ -27,7 +27,7 @@ import { ColorBallFinder } from '@/lib/analytics/ball/colorBlob';
 import { verifyCandidates } from '@/lib/analytics/ball/ballVerifier';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
-import { detectLockedPose, TRACK_QUALITY } from '@/lib/mediapipePose';
+import { detectLockedPose, detectLockedPoseInCrop, poseCropBox, TRACK_QUALITY, type PoseCropBox } from '@/lib/mediapipePose';
 
 import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
 
@@ -116,6 +116,9 @@ export async function runAnalysis(
     const rawPoses: PoseSample[] = [];
     const prev: Uint8ClampedArray[] = [];
     let player: PlayerPick = NO_PLAYER;
+    // The skeleton runs on a crop around the followed player once found (mediapipePose.ts detectLockedPoseInCrop, KNOWN_ISSUES
+    // 107); the box comes from the last good pose and is dropped after half a second without one.
+    let cropBox: PoseCropBox | null = null, cropBoxT = -Infinity;
     let lastT = -1, lastPoseT = -Infinity, rateIdx = 0;
     let busyMs = 0, poseMsSum = 0, poseN = 0, cameraMoves = 0;
     const dts: number[] = [];
@@ -191,13 +194,16 @@ export async function runAnalysis(
             // the video is held still on this frame while the model runs, then resumed.
             poseRunning = true;
             if (holdStill) { try { v.pause(); } catch { /* keep playing */ } }
-            const r = await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, (people) => {
+            if (cropBox && t - cropBoxT > 0.5) cropBox = null;
+            const r = await detectLockedPoseInCrop(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, (people) => {
               // First sighting: the person the coach tapped, else the biggest person (nearest the camera); if the follow is
               // lost for a second the biggest person is taken again (lib/analytics/followPlayer.ts).
               const pick = pickPlayer(player, people, t, opts.player ?? null);
               player = pick.state;
               return pick.index;
-            }).catch(() => ({ pose: null }));
+            }, cropBox).catch(() => ({ pose: null }));
+            const nextBox = poseCropBox(r.pose, vw, vh);
+            if (nextBox) { cropBox = nextBox; cropBoxT = t; }
             if (holdStill && !opts.signal?.aborted && !v.ended) {
               const resumed = await Promise.race([
                 v.play().then(() => true, () => false),

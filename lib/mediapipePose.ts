@@ -607,6 +607,74 @@ export async function detectLockedPose(
   return { pose: merged, candidates: cands.length, available: true };
 }
 
+// ── AI Analytics: the skeleton on a crop around the followed player ─────────
+//
+// Measured on a wide stadium shot (IMG_6664, player about 300 px tall in 1280x720): on the WHOLE picture the model found the
+// player in 36 of 60 frames, and in several of those put every joint on the upper body (a skeleton squashed upward, ankles at
+// the knees). On a square crop around the player (2.4x their shoulder-to-ankle height, scaled to 512 px) it found them in 56 of
+// 60 (the 4 misses are before the first sighting) with the legs right (KNOWN_ISSUES 107). Used by AI Analytics only: AI Track,
+// AI Detect and the live skeleton keep detectLockedPose / their own paths unchanged.
+
+/** A square region of the video (video px): centre and side. */
+export type PoseCropBox = { cx: number; cy: number; side: number };
+const CROP_PX = 512;
+let cropCanvas: HTMLCanvasElement | null = null;
+
+/** The crop box for the next frame from a pose (null when the pose does not show shoulders and ankles well enough). */
+export function poseCropBox(kps: readonly PoseKeypoint[] | null, vw: number, vh: number): PoseCropBox | null {
+  if (!kps) return null;
+  const k = (n: string) => kps.find((q) => q.name === n && q.score >= 0.3) ?? null;
+  const sh = [k('left_shoulder'), k('right_shoulder')].filter((q): q is PoseKeypoint => !!q);
+  const an = [k('left_ankle'), k('right_ankle')].filter((q): q is PoseKeypoint => !!q);
+  if (!sh.length || !an.length) return null;
+  const top = Math.min(...sh.map((q) => q.y)), bottom = Math.max(...an.map((q) => q.y));
+  const height = bottom - top;
+  if (!(height > 0.03 * vh)) return null;
+  const pts = kps.slice(0, 17).filter((q) => q.score >= 0.3);
+  const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+  const side = Math.min(Math.max(vw, vh), Math.max(0.15 * Math.min(vw, vh), 2.4 * height));
+  return { cx: (Math.min(...xs) + Math.max(...xs)) / 2, cy: (Math.min(...ys) + Math.max(...ys)) / 2, side };
+}
+
+/**
+ * detectLockedPose on a crop of the video around `box` (the followed player), falling back to the whole picture when the crop
+ * shows nobody. Keypoints come back in video px, like detectLockedPose's.
+ */
+export async function detectLockedPoseInCrop(
+  video: HTMLVideoElement,
+  params: TrackParams,
+  maxPoses: number,
+  pick: (candidates: PoseKeypoint[][]) => number,
+  box: PoseCropBox | null,
+): Promise<{ pose: PoseKeypoint[] | null; candidates: number; available: boolean; cropped: boolean }> {
+  if (!box || !video || video.videoWidth < 16 || video.readyState < 2) return { ...(await detectLockedPose(video, params, maxPoses, pick)), cropped: false };
+  const lm = (await getMultiLandmarker(params.model, maxPoses)) ?? (await getMultiLandmarker('full', maxPoses));
+  if (!lm) return { pose: null, candidates: 0, available: false, cropped: false };
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const x0 = box.cx - box.side / 2, y0 = box.cy - box.side / 2;
+  let cands: PoseKeypoint[][] = [];
+  try {
+    if (!cropCanvas) { cropCanvas = document.createElement('canvas'); cropCanvas.width = CROP_PX; cropCanvas.height = CROP_PX; }
+    const g = cropCanvas.getContext('2d');
+    if (!g) throw new Error('no 2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, CROP_PX, CROP_PX);
+    // Only the part of the box inside the picture is copied (a source rectangle outside the video is not portable).
+    const sx = Math.max(0, x0), sy = Math.max(0, y0), ex = Math.min(vw, x0 + box.side), ey = Math.min(vh, y0 + box.side);
+    if (ex - sx < 8 || ey - sy < 8) throw new Error('box outside');
+    const k = CROP_PX / box.side;
+    g.drawImage(video, sx, sy, ex - sx, ey - sy, (sx - x0) * k, (sy - y0) * k, (ex - sx) * k, (ey - sy) * k);
+    cands = (lm.detect(cropCanvas)?.landmarks ?? [])
+      .map((l) => landmarksToKeypoints(l.map((p) => ({ x: (x0 + (p.x ?? 0) * box.side) / vw, y: (y0 + (p.y ?? 0) * box.side) / vh, visibility: p.visibility })), vw, vh, false))
+      .filter((c): c is PoseKeypoint[] => !!c);
+  } catch {
+    cands = [];
+  }
+  if (!cands.length) return { ...(await detectLockedPose(video, params, maxPoses, pick)), cropped: false };
+  const idx = pick(cands);
+  if (idx < 0 || !cands[idx]) return { pose: null, candidates: cands.length, available: true, cropped: true };
+  return { pose: cands[idx], candidates: cands.length, available: true, cropped: true };
+}
+
 // ── LIVE path: a SECOND landmarker, in VIDEO running mode ──────────────────
 //
 // Deliberately a separate instance from the IMAGE-mode ones above. Two reasons:
