@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { netRefFromMarks } from '@/lib/analytics/netApprox';
+import { markToGrab } from '@/lib/analytics/calibration/markGrab';
 import { calibrateCamera, courtLines, MARK_LABELS, MARK_ORDER, markWorld, type Mark, type MarkName } from '@/lib/analytics/calibration/camera';
 
 export interface MarkFrame { canvas: HTMLCanvasElement; nativeW: number; nativeH: number }
@@ -138,9 +139,9 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
     const r = overRef.current!.getBoundingClientRect();
     const dist = (m: Mark) => Math.hypot(((m.image.x - p.x) / frame.nativeW) * r.width, ((m.image.y - p.y) / frame.nativeH) * r.height);
     // While a mark is still to be placed, a tap places it, even right next to another mark (far lines are close together on
-    // screen): only the mark just placed can be dragged (to fine-tune it); any other is re-placed from the list.
-    // When everything is placed, any mark can be dragged.
-    const grab = next ? (last && !picked && dist(last) < 16 ? last : null) : marks.find((m) => dist(m) < 22) ?? null;
+    // screen): only the mark just placed can be dragged (to fine-tune it), and never by a Precision touch (markGrab.ts);
+    // any other is re-placed from the list. When everything is placed, any mark can be dragged.
+    const grab = markToGrab({ next, picked, precise: isPrecise(e), last, marks, dist });
     drag.current = { name: grab ? grab.name : null, precise: isPrecise(e) };
     if (isPrecise(e) && !grab) setPend(p);
   };

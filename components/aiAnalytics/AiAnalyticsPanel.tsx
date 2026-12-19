@@ -84,11 +84,26 @@ export interface AiAnalyticsPanelProps {
   getLiveColumn: () => { rows: readonly ColumnRow[]; title: string };
   /** Toolbar expanded (icon + label rows) or the narrow icon rail. Default: labels. */
   showLabels?: boolean;
+  /**
+   * AI Track (the frame-exact skeleton pass, the page's runAiTrackRange) over [start, end] (null = to the end of the video) at a
+   * quality; resolves to the poses kept. With these four, AI Analytics' skeleton is AI Track's (KNOWN_ISSUES 108).
+   */
+  runAiTrack?: (start: number, end: number | null, quality: 'fast' | 'balanced' | 'max') => Promise<number>;
+  cancelAiTrack?: () => void;
+  isRangeBaked?: (start: number, end: number | null) => boolean;
+  getBakedPoseAt?: CanvasHandle['getBakedPoseAt'];
 }
+
+/** The analysis speeds the coach can choose, like AI Track's: the skeleton quality (AI Track) and the ball pass's reading speed. */
+const ANALYZE_SPEEDS = [
+  { rate: 0.1, quality: 'max', label: '0.1×' },
+  { rate: 0.25, quality: 'balanced', label: '0.25×' },
+  { rate: 0.5, quality: 'fast', label: '0.5×' },
+] as const;
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   // Every video starts clean: no clicks, marks or fixes come back from an earlier session (the user asked for this on 2026-12-16:
@@ -136,6 +151,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
   const [file, setFile] = useState<{ url: string; name: string; blob: Blob } | null>(null);
   const [rate, setRate] = useState<(typeof SPEEDS)[number]>(0.25);
+  const [aSpeed, setASpeed] = useState<(typeof ANALYZE_SPEEDS)[number]>(ANALYZE_SPEEDS[1]);
+  /** What AI Track was last run on from here (so a different speed choice runs it again). */
+  const bakedRef = useRef<{ start: number; end: number | null; quality: string } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [incDrawings, setIncDrawings] = useState(true);
   const [incColumn, setIncColumn] = useState(false);
@@ -232,13 +250,30 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
   const analyze = useCallback(async (signal: AbortSignal) => {
     if (!videoSrc) throw new Error('Load a video file first.');
+    // 1. The skeleton: AI Track's frame-exact pass over the section at the chosen speed (unless this section already has it at
+    //    that speed). 2. The ball pass reads AI Track's poses instead of detecting its own (KNOWN_ISSUES 108).
+    let poseAt: ((t: number) => Array<{ x: number; y: number; score: number; name: string }> | null) | null = null;
+    if (runAiTrack && getBakedPoseAt) {
+      const s0 = section.start ?? 0, e0 = section.end;
+      const b = bakedRef.current;
+      const fresh = b && b.start === s0 && b.end === e0 && b.quality === aSpeed.quality && (isRangeBaked?.(s0, e0) ?? true);
+      if (!fresh) {
+        setProgress({ label: `Skeleton (AI Track, ${aSpeed.label})…`, frac: 0 });
+        const onAbort = () => cancelAiTrack?.();
+        signal.addEventListener('abort', onAbort);
+        try { await runAiTrack(s0, e0, aSpeed.quality); } finally { signal.removeEventListener('abort', onAbort); }
+        if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+        bakedRef.current = { start: s0, end: e0, quality: aSpeed.quality };
+      }
+      poseAt = getBakedPoseAt;
+    }
     const r = await runAnalysis(videoSrc, section, {
-      signal, player: playerTap,
-      onProgress: (p: AnalysisProgress) => setProgress({ label: `${p.stage === 'Analyzing' ? `Analyzing (${p.rate}× speed)` : p.stage}`, frac: p.frac }),
+      signal, player: playerTap, rate: aSpeed.rate, poseAt,
+      onProgress: (p: AnalysisProgress) => setProgress({ label: `${p.stage === 'Analyzing' ? `Finding the ball (${p.rate}× speed)` : p.stage}`, frac: p.frac }),
     });
     setAiAnalytics({ result: r });
     return r;
-  }, [videoSrc, section, playerTap]);
+  }, [videoSrc, section, playerTap, aSpeed, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt]);
 
   const onAnalyze = async () => {
     if (busy) return;
@@ -375,6 +410,16 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         label={result && sameSection(result) ? 'Analyze again' : 'Analyze'} accent={!result}
         sub={busy ? `${progress.label} ${Math.round(progress.frac * 100)}%` : section.start !== null && section.end !== null ? `${section.start.toFixed(1)}–${section.end.toFixed(1)} s (green handles)` : 'whole video (or set the green handles)'}
         disabled={busy} onPress={() => void onAnalyze()} />
+      <div data-testid="aa-speed" style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+        {showLabels && <span style={{ ...note, margin: 0 }}>Speed:</span>}
+        {ANALYZE_SPEEDS.map((o) => (
+          <button key={o.label} type="button" disabled={busy} onClick={() => setASpeed(o)} aria-pressed={aSpeed.rate === o.rate} data-testid={`aa-speed-${o.rate}`}
+            style={{ padding: '4px 8px', borderRadius: 6, fontSize: 12, border: `1px solid ${aSpeed.rate === o.rate ? 'var(--cl-accent)' : 'var(--cl-border-subtle)'}`, background: aSpeed.rate === o.rate ? 'var(--cl-accent)' : 'transparent', color: aSpeed.rate === o.rate ? '#fff' : 'var(--cl-text-primary)', cursor: busy ? 'default' : 'pointer' }}>
+            {o.label}
+          </button>
+        ))}
+        {showLabels && <span style={{ ...note, margin: 0 }}>slower = better skeleton</span>}
+      </div>
       <AaRow sl={showLabels} testId="aa-player" icon={<PersonStanding size={18} />} label={pickingPlayer ? 'Tap the player… (cancel)' : 'Player to follow'} active={pickingPlayer}
         sub={pickingPlayer ? 'tap the player who is hitting, on the picture' : playerTap ? `the one you tapped${result ? ' · press Analyze again' : ''}` : 'nearest the camera · tap to choose'}
         disabled={busy} onPress={() => { if (pickingPlayer) { setPickingPlayer(false); return; } onPause(); setFixMode(null); setPickingPlayer(true); }} />

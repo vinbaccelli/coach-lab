@@ -1741,7 +1741,7 @@ function Home() {
    * samples baked (0 = failed or cancelled — already-baked sections are left
    * untouched either way). Caller owns the precisionTrackState UI.
    */
-  const runPrecisionPass = useCallback(async (start: number, end: number, quality: TrackQuality = 'balanced'): Promise<number> => {
+  const runPrecisionPass = useCallback(async (start: number, end: number, quality: TrackQuality = 'balanced', engineByAvailability = false): Promise<number> => {
     const v = videoRef.current;
     if (!v) return 0;
     const originalRate = v.playbackRate || 1;
@@ -1812,7 +1812,9 @@ function Home() {
       // Probe once: cold model init + first inference. Decides the engine for
       // the whole pass so MoveNet and MediaPipe coords never mix in one track.
       const probe = await mp.detectPosePrecise(v, params).catch(() => null);
-      const useMediaPipe = !!probe;
+      // engineByAvailability (AI Analytics only, KNOWN_ISSUES 108): MediaPipe whenever its model loads, even when the first frame
+      // shows nobody it can find (a small far player); the toolbar's AI Track keeps deciding by the first frame, as before.
+      const useMediaPipe = !!probe || (engineByAvailability && await mp.precisionModelReady(params));
       poseDbg.event(`AI Track first sample: asked ${start.toFixed(3)} s · video at ${v.currentTime.toFixed(3)} s · readyState ${v.readyState}${isLegacySkeleton() ? ' · legacy wait (no paint wait)' : ''}`); // TEMP-DEBUG-POSE
       poseDbg.event(`AI Track: model ready in ${Math.round(performance.now() - tModel)} ms (${probe ? 'MediaPipe' : 'MoveNet fallback'}, ${params.model}, ${params.fps} fps)`); // TEMP-DEBUG-POSE
       // LOCKED PLAYER (lib/aiTrackLock.ts). No lock, or AI_TRACK_USE_LOCK off →
@@ -1988,11 +1990,11 @@ function Home() {
    * Metrics export's skeleton analysis both go through here (KNOWN_ISSUES 061).
    * Resolves to the poses kept (0 when cancelled or none were found).
    */
-  const runAiTrackRange = useCallback(async (start: number, end: number, quality: TrackQuality): Promise<number> => {
+  const runAiTrackRange = useCallback(async (start: number, end: number, quality: TrackQuality, engineByAvailability = false): Promise<number> => {
     precisionAbortRef.current = false;
     setPrecisionTrackState('running');
     try {
-      const kept = await runPrecisionPass(start, end, quality);
+      const kept = await runPrecisionPass(start, end, quality, engineByAvailability);
       // Foot Lines are part of the standard AI Track output: on when this baked track really carries foot
       // points (MediaPipe passes do; the MoveNet fallback bake does not). Draw-only flag, see aiTrackFootLines.
       if (!precisionAbortRef.current && kept >= 2
@@ -7386,6 +7388,21 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
             : [],
           title: 'Data Column',
         })}
+        // AI Analytics' skeleton is AI Track's frame-exact pass (KNOWN_ISSUES 108): run through the same handler as the toolbar's.
+        runAiTrack={async (start, end, quality) => {
+          const v = videoRef.current;
+          const dur = v && Number.isFinite(v.duration) ? v.duration : 0;
+          const e = Math.min(dur, end ?? dur), s0 = Math.max(0, start);
+          if (e - s0 < 0.2) return 0;
+          return runAiTrackRange(s0, e, quality, true);
+        }}
+        cancelAiTrack={() => { precisionAbortRef.current = true; }}
+        isRangeBaked={(start, end) => {
+          const v = videoRef.current;
+          const dur = v && Number.isFinite(v.duration) ? v.duration : 0;
+          return !!canvasRef.current?.isRangeBaked?.(Math.max(0, start), Math.min(dur, end ?? dur));
+        }}
+        getBakedPoseAt={(t) => canvasRef.current?.getBakedPoseAt?.(t) ?? null}
       />
     </LazyPanelBoundary>
   );
