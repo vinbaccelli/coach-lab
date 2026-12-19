@@ -27,23 +27,29 @@ const OTHER_COLOR = '#bf5af2';
 
 // ── B1: ball tail ────────────────────────────────────────────────────────────
 
-export function drawTail(ctx: CanvasRenderingContext2D, tail: readonly TailPoint[], t: number, style: TailStyle, px: number): void {
+/**
+ * The ball's tail (2026-12-19: the user found it far too thick; it covered the ball). Thin: up to 3 px at the ball, little glow.
+ * `faint` (the analysis screen, while the coach checks and fixes the ball): 40% opacity, no glow and no dot on the ball, only a
+ * thin ring around it, so the ball itself stays visible to tap. The generated video draws it normally.
+ */
+export function drawTail(ctx: CanvasRenderingContext2D, tail: readonly TailPoint[], t: number, style: TailStyle, px: number, faint = false): void {
   if (!tail.length) return;
   const first = tail[0].t, span = Math.max(1e-6, t - first);
   const age = (p: TailPoint) => Math.max(0, Math.min(1, (t - p.t) / span)); // 0 = now, 1 = oldest
   const head = tail[tail.length - 1];
   ctx.save();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (faint) ctx.globalAlpha = 0.4;
   if (style === 'dots') {
     // Ghost balls: the ball where it was, fading out, evenly spaced in time (a strobe picture).
     const every = Math.max(1, Math.round(tail.length / 14));
     for (let i = tail.length - 1; i >= 0; i -= every) {
       const p = tail[i], a = 1 - age(p);
       ctx.fillStyle = `rgba(255,214,10,${0.15 + 0.75 * a})`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, (3 + 3 * a) * px, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x, p.y, (1.5 + 1.5 * a) * px, 0, Math.PI * 2); ctx.fill();
     }
   } else {
-    const glow = style === 'neon' ? 14 : style === 'fire' ? 10 : 8;
+    const glow = faint ? 0 : style === 'neon' ? 6 : style === 'fire' ? 4 : 3;
     for (let i = 1; i < tail.length; i++) {
       const a = 1 - age(tail[i]);
       let color: string;
@@ -56,19 +62,20 @@ export function drawTail(ctx: CanvasRenderingContext2D, tail: readonly TailPoint
       } else {
         color = `rgba(255,214,10,${0.1 + 0.9 * a})`;
       }
-      const width = style === 'neon' ? 3 : style === 'fire' ? 2 + 7 * a : 1 + 5 * a;
+      const width = style === 'neon' ? 1.5 : style === 'fire' ? 0.8 + 2.4 * a : 0.6 + 2 * a;
       ctx.shadowColor = color; ctx.shadowBlur = glow * px;
       ctx.strokeStyle = color; ctx.lineWidth = width * px;
       ctx.beginPath(); ctx.moveTo(tail[i - 1].x, tail[i - 1].y); ctx.lineTo(tail[i].x, tail[i].y); ctx.stroke();
     }
   }
-  // The ball itself: a dot and a ring, so it is clear which object is tracked.
-  ctx.shadowBlur = 10 * px; ctx.shadowColor = 'rgba(255,214,10,0.9)';
-  ctx.fillStyle = style === 'neon' ? '#9dffd9' : YELLOW;
-  ctx.beginPath(); ctx.arc(head.x, head.y, 5 * px, 0, Math.PI * 2); ctx.fill();
+  // The ball itself: a thin ring (and, in the video, a small dot), so it is clear which object is tracked without hiding it.
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = style === 'neon' ? 'rgba(120,255,200,0.95)' : 'rgba(255,214,10,0.95)'; ctx.lineWidth = 2.5 * px;
-  ctx.beginPath(); ctx.arc(head.x, head.y, 13 * px, 0, Math.PI * 2); ctx.stroke();
+  if (!faint) {
+    ctx.fillStyle = style === 'neon' ? '#9dffd9' : YELLOW;
+    ctx.beginPath(); ctx.arc(head.x, head.y, 2.5 * px, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.strokeStyle = style === 'neon' ? 'rgba(120,255,200,0.95)' : 'rgba(255,214,10,0.95)'; ctx.lineWidth = 1.5 * px;
+  ctx.beginPath(); ctx.arc(head.x, head.y, 10 * px, 0, Math.PI * 2); ctx.stroke();
   ctx.restore();
 }
 
@@ -162,9 +169,15 @@ export function drawNetClearance(ctx: CanvasRenderingContext2D, s: ShotInsight, 
 
 /** "↑ 2.3 m" at the top of the ball's arc, shown for `holdSec` after the ball got there. */
 export function drawMaxHeight(ctx: CanvasRenderingContext2D, s: ShotInsight, t: number, holdSec: number, px: number): void {
-  if (s.maxHeightM === null || !s.apex || t < s.apex.t || t > s.apex.t + holdSec) return;
-  const { x, y } = s.apex.image;
-  const text = `↑ ${s.maxHeightM.toFixed(1)} m`;
+  if (s.maxHeightM === null || !s.apex) return;
+  drawHeightPill(ctx, s.maxHeightM, s.apex, t, holdSec, px);
+}
+
+/** "↑ 2.3 m" at a flight's highest point, for `holdSec` after the ball got there (shots and the other flights alike). */
+export function drawHeightPill(ctx: CanvasRenderingContext2D, apexM: number, apex: { t: number; image: { x: number; y: number } }, t: number, holdSec: number, px: number): void {
+  if (t < apex.t || t > apex.t + holdSec) return;
+  const { x, y } = apex.image;
+  const text = `↑ ${apexM.toFixed(1)} m`;
   ctx.save();
   ctx.font = `800 ${14 * px}px ${FONT}`;
   const tw = ctx.measureText(text).width, padX = 8 * px, h = 22 * px;

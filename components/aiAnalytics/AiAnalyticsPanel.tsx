@@ -309,7 +309,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       setPlaying(false); onPause();
       const manualNow = getAiAnalytics().manual;
       const rm = withManualBall(r, manualNow, slow);
-      const fx = makeAnalyticsOverlay(rm, { ...st.options, skeleton: false }, cal, slow, rallyInsights(rm, cal, slow, manualNow, netOnly));
+      const fx = makeAnalyticsOverlay(rm, { ...st.options, skeleton: false }, cal, slow, rallyInsights(rm, cal, slow, manualNow, netOnly), 'video');
       // What of the user's work goes into this video (shown after Generate, so a mismatch is visible at once).
       const pieces = rm.ball.segments.filter((g) => g.track >= 100000);
       const yours = `${manualNow.points.length} ball click${manualNow.points.length === 1 ? '' : 's'} in ${pieces.length} piece${pieces.length === 1 ? '' : 's'}${pieces.length ? ` (${pieces.map((g) => `${g.start.toFixed(1)}–${g.end.toFixed(1)} s`).join(', ')})` : ''}, ${manualNow.bounces.length} bounce${manualNow.bounces.length === 1 ? '' : 's'}, ${manualNow.shots?.length ?? 0} added shot${(manualNow.shots?.length ?? 0) === 1 ? '' : 's'}, ${manualNow.contacts?.length ?? 0} corrected contact${(manualNow.contacts?.length ?? 0) === 1 ? '' : 's'}`;
@@ -388,10 +388,12 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if (e.key === 'trail' && st.options.trail) return TAIL_STYLE_LABELS[st.options.tailStyle];
     if (e.key === 'playerRing' && st.options.playerRing) return RING_STYLE_LABELS[st.options.ringStyle];
     if (!hasNeeds(e)) return e.needs === 'net' ? 'tap to mark the net' : 'tap to mark the court';
+    // Panels are drawn only in the generated video (not on the analysis screen, 2026-12-19: too crowded while fixing).
+    if ((e.key === 'placementMap' || e.key === 'statsPanel') && st.options[e.key]) return 'shows in the generated video';
     if (e.key === 'netClearance' && st.options.netClearance && !cal?.P && netOnly) return '≈ approximate (net taps only)';
     if (e.key === 'netClearance' && st.options.netClearance && slow === 1) return 'slow motion? set it below';
     // Max height needs a hit and the first bounce after it (rally.ts); say what is missing instead of showing nothing.
-    if (e.key === 'maxHeight' && st.options.maxHeight && stats && !stats.shots.some((x) => x.maxHeightM !== null)) {
+    if (e.key === 'maxHeight' && st.options.maxHeight && stats && !stats.shots.some((x) => x.maxHeightM !== null) && !stats.arcs?.length) {
       if (!stats.shots.length) return 'no hit found yet · mark a Contact';
       if (!stats.shots.some((x) => x.landing)) return 'needs the bounce after a hit · mark it (Contact and bounce)';
       return slow === 1 ? 'slow motion? set it below' : 'flight time out of range: check the bounce';
@@ -561,6 +563,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
           onSave={(marks) => {
             setAiAnalytics({ court: { ...court, marks } });
             const then = markFor.then;
+            // Enough court marks for the court: the placement map switches on by itself (2026-12-19: all 18 marks were placed through
+            // Net clearance, so only that effect came on and the map never showed).
+            if (calibrateCamera(marks)) setOpt('placementMap', true);
             if (then) {
               const c = calibrateCamera(marks);
               const e = EFFECTS.find((x) => x.key === then);

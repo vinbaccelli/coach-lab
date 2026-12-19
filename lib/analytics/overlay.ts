@@ -13,7 +13,7 @@ import { ballTail, playerRing } from '@/lib/analytics/effects';
 import { bodyCleanSegments } from '@/lib/analytics/bodyFilter';
 import { courtLines, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 import { rallyInsights, type RallyStats } from '@/lib/analytics/rally';
-import { drawMaxHeight, drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
+import { drawHeightPill, drawMaxHeight, drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
 
 /** Where the video frame sits in the target canvas: canvas = (d + video * s). */
 export interface AiOverlayMap {
@@ -129,7 +129,13 @@ export function makeCourtOverlay(court: CameraCalibration): AiOverlayDraw {
  */
 export function makeAnalyticsOverlay(
   a: AnalyticsResult, o: AiOverlayOptions = DEFAULT_AI_OVERLAY, court: CameraCalibration | null = null, slow = 1, stats?: RallyStats,
+  /**
+   * 'screen' (the analysis screen): the ball tail is faint so the ball can be seen and tapped, and the stats panel and placement map
+   * are left out (too crowded while fixing; 2026-12-19). 'video' (Generate): everything, drawn normally.
+   */
+  view: 'screen' | 'video' = 'screen',
 ): AiOverlayDraw {
+  const onScreen = view === 'screen';
   const lines = o.courtLines && court ? courtLines(court) : [];
   const rally = stats ?? rallyInsights(a, court, slow);
   const speedText = o.speeds ? shotSpeedLabels(rally) : new Map<number, string>();
@@ -196,7 +202,7 @@ export function makeAnalyticsOverlay(
       if (r) drawRing(ctx, r, t, o.ringStyle, px);
     }
 
-    if (o.trail) drawTail(ctx, ballTail(trailSegments, t, a.w), t, o.tailStyle, px);
+    if (o.trail) drawTail(ctx, ballTail(trailSegments, t, a.w), t, o.tailStyle, px, onScreen);
 
     if (o.bounces) {
       ctx.strokeStyle = '#30d158'; ctx.lineWidth = 3 * px;
@@ -224,10 +230,13 @@ export function makeAnalyticsOverlay(
       }
     }
 
-    if (o.maxHeight) for (const s of rally.shots) drawMaxHeight(ctx, s, t, hold, px);
+    if (o.maxHeight) {
+      for (const s of rally.shots) drawMaxHeight(ctx, s, t, hold, px);
+      for (const arc of rally.arcs ?? []) drawHeightPill(ctx, arc.apexM, arc.apex, t, hold, px);
+    }
     if (o.netClearance) for (const s of rally.shots) drawNetClearance(ctx, s, t, hold, px);
-    if (o.placementMap && court) drawPlacementMap(ctx, rally, t, a.w, a.h);
-    if (o.statsPanel && rally.shots.length) drawStatsCard(ctx, rally, t, a.w, a.h, o.placementMap && court ? placementMapWidth(a.w, a.h) : 0);
+    if (!onScreen && o.placementMap && court) drawPlacementMap(ctx, rally, t, a.w, a.h);
+    if (!onScreen && o.statsPanel && rally.shots.length) drawStatsCard(ctx, rally, t, a.w, a.h, o.placementMap && court ? placementMapWidth(a.w, a.h) : 0);
     ctx.restore();
   };
 }

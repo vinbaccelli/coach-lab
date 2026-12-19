@@ -14,6 +14,8 @@ export function drawFixOverlay(ctx: CanvasRenderingContext2D, now: number, map: 
   const frame = 1 / Math.max(1, shown.fps);
   const near = (t: number, frames = 1.5) => Math.abs(t - now) <= frame * frames;
   ctx.save();
+  // Thin and see-through (2026-12-19): the ball under the line must stay visible to tap.
+  ctx.globalAlpha = 0.55;
   ctx.translate(map.dx, map.dy);
   ctx.scale(map.sx, map.sy);
   const u = 1 / Math.max(0.05, map.sx); // one screen pixel in video pixels
@@ -27,7 +29,7 @@ export function drawFixOverlay(ctx: CanvasRenderingContext2D, now: number, map: 
     if (seg.end < now - TRAIL_REAL_S * k || seg.start > now) continue;
     const mine = seg.track >= 100000;
     if (!mine && seg !== guess) continue;
-    ctx.strokeStyle = mine ? '#ff9f0a' : '#30d158'; ctx.lineWidth = 2.5 * u; ctx.beginPath();
+    ctx.strokeStyle = mine ? '#ff9f0a' : '#30d158'; ctx.lineWidth = 1.2 * u; ctx.beginPath();
     let pen = false;
     for (const p of seg.points) {
       if (p.t > now + 1e-6 || p.t < now - TRAIL_REAL_S * k) continue;
@@ -35,7 +37,7 @@ export function drawFixOverlay(ctx: CanvasRenderingContext2D, now: number, map: 
     }
     ctx.stroke();
     const here = seg.points.find((p) => near(p.t, 0.6));
-    if (here) { ctx.lineWidth = 3 * u; dash(!mine); ctx.beginPath(); ctx.arc(here.x, here.y, 12 * u, 0, Math.PI * 2); ctx.stroke(); dash(false); }
+    if (here) { ctx.lineWidth = 1.5 * u; dash(!mine); ctx.beginPath(); ctx.arc(here.x, here.y, 12 * u, 0, Math.PI * 2); ctx.stroke(); dash(false); }
   }
   // Bounces: the tracker's (green, dashed) and the user's (orange; they are events flagged `manual` in `shown`).
   for (const e of shown.ball.events) {

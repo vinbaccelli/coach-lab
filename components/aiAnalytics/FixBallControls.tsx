@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
-  SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, openProblems, placeBounce, placeContact, placePoint,
+  SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, markNoShot, openProblems, placeBounce, placeContact, placePoint,
   removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, clearAutoAround, insidePicture, noBallFrom, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
 } from '@/lib/analytics/manualBall';
 import { getAiAnalytics, registerAiUndo, setAiAnalytics } from '@/lib/analytics/store';
@@ -62,6 +62,10 @@ const DELETE_REACH_S = 1;
 
 export default function FixBallControls({ mode, result, shown, videoSrc, slow, manual, getCurrentTime, onSeek, onPause, onDone, setPicker, showLabels, past, setPast }: FixBallControlsProps) {
   const [kind, setKind] = useState<EventKind>('contact');
+  /** The Fix bar's tool (2026-12-19: the user wants ball, bounces and contacts fixed in one pass, from the bar on the picture). */
+  const [tool, setTool] = useState<'ball' | EventKind>('ball');
+  /** Forehand or backhand for the contacts placed with the bar (the skeleton's reading got backhands wrong). */
+  const [contactKind, setContactKind] = useState<'forehand' | 'backhand'>('forehand');
   // The app always follows the ball from a tap. (An ON/OFF switch for this, 2026-12-17, was removed the same day: "No ball here" now
   // clears the wrong track properly, which is what the switch was a workaround for.)
   const auto = true;
@@ -105,10 +109,10 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   /** The video time, re-read a few times a second in Contact and bounce, so "Shot #n: Forehand / Backhand" follows the video. */
   const [nowT, setNowT] = useState(0);
   useEffect(() => {
-    if (mode !== 'events') return;
+    if (mode !== 'events' && tool !== 'contact') return;
     const id = window.setInterval(() => setNowT((p) => { const t = getCurrentTime(); return Math.abs(t - p) > 1e-3 ? t : p; }), 300);
     return () => window.clearInterval(id);
-  }, [mode, getCurrentTime]);
+  }, [mode, tool, getCurrentTime]);
   const [msg, setMsg] = useState<string | null>(null);
   const follower = useFollowBall(videoSrc, result);
   const frameDt = 1 / Math.max(1, result.fps);
@@ -118,8 +122,12 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   // The follow started by the latest ball click: a newer click makes the older one abandon its work (and stops its video run).
   const runRef = useRef(0);
   const pendingRef = useRef<Promise<void>>(Promise.resolve());
-  const live = useRef({ kind, auto, result, shown, slow, follower });
-  live.current = { kind, auto, result, shown, slow, follower };
+  // The bar's Bounce / Contact tools work like "Contact and bounce" (the panel's events mode) with that kind.
+  const barEvents = mode === 'ball' && tool !== 'ball';
+  const effMode: FixMode = barEvents ? 'events' : mode;
+  const effKind: EventKind = barEvents ? (tool as EventKind) : kind;
+  const live = useRef({ kind: effKind, auto, result, shown, slow, follower, barEvents, contactKind });
+  live.current = { kind: effKind, auto, result, shown, slow, follower, barEvents, contactKind };
 
   /** Every change goes through here: saved at once, and Undo can step back. */
   const commit = useCallback((next: ManualBall) => {
@@ -254,8 +262,8 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       // A tap outside the picture (the black bars, the side of the screen) is not the ball: it used to be taken as a click at the
       // picture's edge (2026-12-16: a stray point at the far left made the ball jump there and could not be corrected).
       if (!insidePicture(p, L.result.w, L.result.h)) { setMsg('That tap is outside the picture. Tap the ball itself.'); return; }
-      if (mode === 'events') L.follower.setNote(null);
-      if (mode === 'ball') {
+      if (effMode === 'events') L.follower.setNote(null);
+      if (effMode === 'ball') {
         // A tap on the picture IS the ball (no "arm" button: it blocked the next tap while the app was following). Drags pan, pinches
         // zoom (Canvas), so only a real tap gets here. The app's own points between your neighbouring answers go first.
         commit(placePoint(clearAutoAround(cur, p.time), { t: p.time, x: p.x, y: p.y }));
@@ -282,17 +290,20 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       const detected = L.result.shots.filter((s) => s.n).map((s) => ({ key: s.t, at: manualContactFor(cur, s.t, L.slow)?.t ?? s.t }));
       const added = (cur.shots ?? []).map((q) => ({ key: q.t, at: q.t, added: true as const }));
       const nearest = [...detected.map((d) => ({ ...d, added: false as const })), ...added].sort((a, b) => Math.abs(a.at - p.time) - Math.abs(b.at - p.time))[0];
+      // From the bar: the stroke chosen there (Forehand / Backhand) goes with the contact.
+      const say = (m: ManualBall) => (L.barEvents ? setStroke(m, p.time, L.contactKind, L.slow) : m);
+      const strokeWord = L.barEvents ? ` (${L.contactKind === 'forehand' ? 'forehand' : 'backhand'})` : '';
       if (nearest && Math.abs(nearest.at - p.time) <= SHOT_REACH_S * k) {
-        commit(nearest.added ? addShot(removeShot(cur, nearest.key, L.slow), L.result, { t: p.time, x: p.x, y: p.y }, L.slow) : placeContact(cur, nearest.key, { t: p.time, x: p.x, y: p.y }, L.slow));
-        setMsg('Contact corrected.');
+        commit(say(nearest.added ? addShot(removeShot(cur, nearest.key, L.slow), L.result, { t: p.time, x: p.x, y: p.y }, L.slow) : placeContact(cur, nearest.key, { t: p.time, x: p.x, y: p.y }, L.slow)));
+        setMsg(`Contact corrected${strokeWord}.`);
       } else {
-        commit(addShot(cur, L.result, { t: p.time, x: p.x, y: p.y }, L.slow));
-        setMsg('Shot added here. Now mark its bounce (Bounce) if you can see it.');
+        commit(say(addShot(cur, L.result, { t: p.time, x: p.x, y: p.y }, L.slow)));
+        setMsg(`Shot added here${strokeWord}. Now mark its bounce (Bounce) if you can see it.`);
       }
     };
-    setPicker(onPick, mode === 'ball' ? BALL_CURSOR : EVENT_CURSOR);
+    setPicker(onPick, effMode === 'ball' ? BALL_CURSOR : EVENT_CURSOR);
     return () => setPicker(null);
-  }, [mode, setPicker, commit, startFollow]);
+  }, [effMode, setPicker, commit, startFollow]);
 
   const step = (n: number) => { if (!follower.busy) onSeek(getCurrentTime() + n * frameDt); };
   const jump = (dir: 1 | -1) => {
@@ -316,10 +327,29 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
   const note: React.CSSProperties = { fontSize: 11, opacity: 0.85, lineHeight: 1.35 };
   const row: React.CSSProperties = { display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' };
   const noBounce = () => { const n = nearShotKey(); if (n) commit(markNoBounce(getAiAnalytics().manual, n.shots[n.idx].t, shotWindow(n.shots[n.idx].t, n.shots[n.idx + 1]?.t, slow), slow)); };
+  /** "No contact here": the shot at this frame (within SHOT_REACH_S) is not a hit. */
+  const noContact = () => {
+    const now = getCurrentTime(); const k = Math.max(1, slow);
+    const near = shown.shots.filter((x) => x.n).some((x) => Math.abs(x.t - now) <= SHOT_REACH_S * k);
+    commit(markNoShot(getAiAnalytics().manual, now, slow));
+    setMsg(near ? 'No contact here: that shot is removed. Undo brings it back.' : 'No shot near this frame; nothing else changed.');
+  };
+  /** The shot closest to this frame (within a few reaches), for the bar's Forehand / Backhand. */
+  const shotHere = () => {
+    const k = Math.max(1, slow);
+    return shown.shots.filter((x) => x.n).reduce<typeof shown.shots[number] | null>((b, x) => (Math.abs(x.t - nowT) <= SHOT_REACH_S * 3 * k && (!b || Math.abs(x.t - nowT) < Math.abs(b.t - nowT)) ? x : b), null);
+  };
+  /** The bar's Forehand / Backhand: the next contacts placed, and the shot at this frame if there is one. */
+  const chooseStroke = (kind2: 'forehand' | 'backhand') => {
+    setContactKind(kind2);
+    const sh = shotHere();
+    if (sh && sh.kind !== kind2) { commit(setStroke(getAiAnalytics().manual, sh.t, kind2, slow)); setMsg(`Shot #${sh.n} is a ${kind2}.`); }
+  };
 
   // Fix the ball: the buttons sit on a bar OVER THE PICTURE (2026-12-16: on a phone they were below the visible part of the
   // panel and the user never saw them). The panel only says where the bar is.
   const barBtn: React.CSSProperties = { ...small, minHeight: 34, fontSize: 12.5, padding: '5px 8px' };
+  const barOn: React.CSSProperties = { ...barBtn, border: '1px solid #0a84ff', background: '#0a84ff', color: '#fff', fontWeight: 700 };
   const fixBar = mode === 'ball' && typeof document !== 'undefined' ? createPortal(
     <div data-testid="aa-fix-bar" role="toolbar" aria-label="Fix the ball" ref={barRef}
       style={{ position: 'fixed', zIndex: 2000, width: 'min(560px, calc(100vw - 64px))',
@@ -329,14 +359,31 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
         <span data-testid="aa-fix-grip" role="button" aria-label="Drag to move this bar" title="Drag to move this bar"
           onPointerDown={gripDown} onPointerMove={gripMove} onPointerUp={gripUp} onPointerCancel={gripUp}
           style={{ touchAction: 'none', cursor: 'grab', userSelect: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, minHeight: 34, borderRadius: 8, background: 'rgba(255,255,255,0.14)', color: '#fff', fontSize: 16, letterSpacing: -2 }}>⋮⋮</span>
-        <button style={{ ...barBtn, fontWeight: 700, background: '#ff453a', color: '#fff', border: '1px solid #ff453a' }} onClick={noBallHere} data-testid="aa-fix-absent" title="There is no ball in this frame: clears the wrong track back to the last good frame and stops it here">No ball here</button>
+        {(['ball', 'bounce', 'contact'] as const).map((tl) => (
+          <button key={tl} style={tool === tl ? barOn : barBtn} onClick={() => { setTool(tl); setMsg(null); }} aria-pressed={tool === tl} data-testid={`aa-fix-tool-${tl}`}>
+            {tl === 'ball' ? 'Ball' : tl === 'bounce' ? 'Bounce' : 'Contact'}
+          </button>
+        ))}
         <button style={barBtn} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
-        <button style={barBtn} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then tap the ball and the app follows it again. Undo brings the track back.')) { startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
         <button style={{ ...barBtn, marginLeft: 'auto' }} onClick={() => { onDone?.(); }} data-testid="aa-fix-done">Done</button>
+      </div>
+      <div style={{ ...row, gap: 6 }}>
+        {tool === 'ball' && <>
+          <button style={{ ...barBtn, fontWeight: 700, background: '#ff453a', color: '#fff', border: '1px solid #ff453a' }} onClick={noBallHere} data-testid="aa-fix-absent" title="There is no ball in this frame: clears the wrong track back to the last good frame and stops it here">No ball here</button>
+          <button style={barBtn} onClick={() => { if (typeof window === 'undefined' || window.confirm('Clear the whole ball track? Then tap the ball and the app follows it again. Undo brings the track back.')) { startFromScratch(); } }} data-testid="aa-fix-scratch">Clear track</button>
+        </>}
+        {tool === 'bounce' && <button style={{ ...barBtn, fontWeight: 700, background: '#ff453a', color: '#fff', border: '1px solid #ff453a' }} onClick={() => { noBounce(); setMsg('No bounce for this shot.'); }} data-testid="aa-fix-nobounce-bar">No bounce here</button>}
+        {tool === 'contact' && <>
+          <button style={contactKind === 'forehand' ? barOn : barBtn} onClick={() => chooseStroke('forehand')} aria-pressed={contactKind === 'forehand'} data-testid="aa-fix-bar-fh">Forehand</button>
+          <button style={contactKind === 'backhand' ? barOn : barBtn} onClick={() => chooseStroke('backhand')} aria-pressed={contactKind === 'backhand'} data-testid="aa-fix-bar-bh">Backhand</button>
+          <button style={{ ...barBtn, fontWeight: 700, background: '#ff453a', color: '#fff', border: '1px solid #ff453a' }} onClick={noContact} data-testid="aa-fix-nocontact">No contact here</button>
+        </>}
       </div>
       {follower.busy && <div style={{ ...row, gap: 6 }}><span style={{ ...note, color: '#fff' }}>{follower.busy}</span><button style={barBtn} onClick={follower.stop} data-testid="aa-fix-stop">Stop</button></div>}
       <div role="status" style={{ ...note, color: '#fff', opacity: 0.95 }} data-testid="aa-fix-note">
-        {msg ?? follower.note ?? 'Tap the ball on any frame. No ball there? Press "No ball here".'}
+        {msg ?? follower.note ?? (tool === 'ball' ? 'Tap the ball on any frame. No ball there? Press "No ball here".'
+          : tool === 'bounce' ? 'Step to the frame where the ball touches the ground and tap that spot.'
+          : 'Choose Forehand or Backhand, step to the frame where the racket meets the ball and tap that spot. A wrong hit? "No contact here".')}
       </div>
     </div>,
     document.body,

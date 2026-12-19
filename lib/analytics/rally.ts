@@ -16,7 +16,7 @@ import { applyH, COURT_LENGTH, SINGLES_WIDTH, type Pt } from '@/lib/analytics/ca
 import { asFloorCalibration, projectPoint, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 import { arcAt, arcSpeedKmh, fitFlight, netCrossing, NET_Y, type PixelObs } from '@/lib/analytics/flight3d';
 import { estimateSpeed, hitToBounceSpeed } from '@/lib/analytics/speed';
-import { contactHeightM, maxHeightFromFlightTime } from '@/lib/analytics/maxHeight';
+import { apexBetween, contactHeightM, maxHeightFromFlightTime } from '@/lib/analytics/maxHeight';
 import { approxNetClearance, type NetRef } from '@/lib/analytics/netApprox';
 import { EMPTY_MANUAL, manualBounceFor, saidNoBounce, shotWindow, type ManualBall } from '@/lib/analytics/manualBall';
 
@@ -55,7 +55,13 @@ export interface RallyStats {
   topHeightM: number | null;
   landed: number;
   landedIn: number;
+  /**
+   * The height of every other flight with both ends known (bounce to bounce, bounce to hit, hit to hit): a hit's flight to its
+   * first bounce is the shot's own maxHeightM. From the flight time, like maxHeightM (lib/analytics/maxHeight.ts apexBetween).
+   */
+  arcs?: ArcHeight[];
 }
+export interface ArcHeight { t0: number; t1: number; from: 'hit' | 'bounce'; to: 'hit' | 'bounce'; apexM: number; apex: { t: number; image: { x: number; y: number } } }
 
 /** Contact is this far in time before the flight we fit (real seconds): the racket and the ball are one blob there. */
 const SKIP_AFTER_CONTACT = 0.03;
@@ -166,6 +172,25 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, clearanceApprox, crossing, maxHeightM, apex, bounceSource: bounce ? (tapped ? 'you' : 'tracker') : null, landing };
   });
 
+  // Every flight between two known ends that is not a hit's flight to its first bounce (that one is the shot's own height).
+  const ends = [
+    ...confirmed.map((s) => ({ t: s.t, kind: 'hit' as const, h: contactHeightM(s.contactHeight) })),
+    ...bounces.map((b) => ({ t: b.t, kind: 'bounce' as const, h: 0 })),
+  ].sort((p, q) => p.t - q.t).filter((e, i, arr) => i === 0 || e.t - arr[i - 1].t > 0.05 * k);
+  const arcs: ArcHeight[] = [];
+  for (let i = 1; i < ends.length; i++) {
+    const A = ends[i - 1], B = ends[i];
+    if (A.kind === 'hit' && B.kind === 'bounce') continue;
+    const ap = apexBetween((B.t - A.t) / k, A.h, B.h);
+    if (!ap) continue;
+    const obs = flightPixels(a, A.t + SKIP_AFTER_CONTACT * k, B.t);
+    if (obs.length < 2) continue;
+    const tApex = A.t + ap.apexAfterS * k;
+    const near = obs.reduce((b, o) => (Math.abs(o.t - tApex) < Math.abs(b.t - tApex) ? o : b), obs[0]);
+    const pick = Math.abs(near.t - tApex) <= 0.35 * k ? near : obs.reduce((b, o) => (o.y < b.y ? o : b), obs[0]);
+    arcs.push({ t0: A.t, t1: B.t, from: A.kind, to: B.kind, apexM: ap.apexM, apex: { t: pick === near ? tApex : pick.t, image: { x: pick.x, y: pick.y } } });
+  }
+
   const speeds = shots.map((s) => s.speedKmh).filter((v): v is number => v !== null);
   const clear = shots.map((s) => s.clearanceCm).filter((v): v is number => v !== null);
   const landedCourt = shots.filter((s) => s.landing?.inside !== null && s.landing?.inside !== undefined);
@@ -177,9 +202,10 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     topKmh: speeds.length ? Math.max(...speeds) : null,
     avgKmh: speeds.length ? speeds.reduce((p, q) => p + q, 0) / speeds.length : null,
     avgClearanceCm: clear.length ? clear.reduce((p, q) => p + q, 0) / clear.length : null,
-    topHeightM: shots.some((x) => x.maxHeightM !== null) ? Math.max(...shots.map((x) => x.maxHeightM ?? 0)) : null,
+    topHeightM: shots.some((x) => x.maxHeightM !== null) || arcs.length ? Math.max(...shots.map((x) => x.maxHeightM ?? 0), ...arcs.map((x) => x.apexM)) : null,
     landed: landedCourt.length,
     landedIn: landedCourt.filter((s) => s.landing!.inside).length,
+    arcs,
   };
 }
 
