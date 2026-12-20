@@ -372,6 +372,12 @@ export interface CanvasHandle {
   setAiAnalyticsPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
   getBakedTrackInfo: () => { samples: number; start: number; end: number } | null;
   getBakedPoseAt: (t: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
+  /**
+   * Like getBakedPoseAt, but null unless the baked track has a real sample within `maxGapS` of t (no snapping across a stretch
+   * where the player was not found). AI Analytics reads the skeleton this way (KNOWN_ISSUES 111: one sample snapped over the
+   * whole clip drew a frozen skeleton). Read-only.
+   */
+  getBakedPoseNear: (t: number, maxGapS: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
   isRangeBaked: (start: number, end: number) => boolean;
   /**
    * Metrics export (components/metrics/MetricsExportPanel.tsx): draw the LIVE
@@ -4188,6 +4194,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         };
       },
       getBakedPoseAt: (t: number) => lookupBakedPose(t),
+      getBakedPoseNear: (t: number, maxGapS: number) => {
+        const b = findBakedTrack(t);
+        if (!b || !b.samples.length) return null;
+        const s = b.samples;
+        let lo = 0, hi = s.length - 1;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (s[mid].t < t) lo = mid + 1; else hi = mid; }
+        const gap = Math.min(Math.abs(s[lo].t - t), lo > 0 ? Math.abs(s[lo - 1].t - t) : Infinity);
+        return gap <= maxGapS ? lookupBakedPose(t) : null;
+      },
       /** True when one baked track fully covers [start, end] (small tolerance). */
       isRangeBaked: (start: number, end: number) =>
         bakedTracksRef.current.some((b) => b.start <= start + 0.05 && b.end >= end - 0.05),

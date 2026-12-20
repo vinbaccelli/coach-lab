@@ -182,8 +182,8 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
       }
       live.current.follower.setNote(null);
       setMsg(total
-        ? `Followed the ball over ${total} frames (${first.toFixed(1)}–${last.toFixed(1)} s). Wherever the ring leaves the ball, press "Ball is wrong here" again.`
-        : 'The app could not follow the ball from there (it may be too small or hidden). Step a few frames on and press "Ball is wrong here" again.');
+        ? `Followed the ball over ${total} frames (${first.toFixed(1)}–${last.toFixed(1)} s). Wherever the ring leaves the ball, tap the ball there, or press "No ball here" where there is none.`
+        : 'The app could not follow the ball from there (it may be too small or hidden). Step a few frames on and tap the ball again.');
     });
   }, []);
 

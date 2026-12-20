@@ -436,13 +436,17 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       {error && <p role="alert" style={{ ...note, color: '#c62828' }}>{showLabels ? error : '!'}</p>}
       {result?.stoppedEarly && showLabels && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
       {result && showLabels && (
-        <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces</div>
+        <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces · skeleton on {result.frames.length ? Math.round(100 * Math.min(1, result.poses.length / result.frames.length)) : 0}% of frames</div>
+      )}
+      {/* The skeleton came out on few frames (2026-12-20: on a phone it showed one frozen pose): say so instead of drawing it wrong. */}
+      {result && showLabels && result.frames.length > 30 && result.poses.length < 0.5 * result.frames.length && (
+        <p role="alert" style={{ ...note, color: '#c62828' }}>The skeleton was found on only {Math.round(100 * result.poses.length / result.frames.length)}% of the frames. Try Analyze again at a slower speed (0.1×).</p>
       )}
 
       {result && (
         <>
           <AaRow sl={showLabels} testId="aa-fixball" switchRole icon={<MousePointerClick size={18} />} label="Fix the ball" active={fixMode === 'ball'} accent={needHelp > 0 && fixMode !== 'ball'}
-            sub={fixMode === 'ball' ? 'on: "Ball is wrong here", then tap the ball' : st.manual.points.length ? 'your corrections are used' : 'ball track wrong somewhere? correct it'}
+            sub={fixMode === 'ball' ? 'on: use the bar on the picture' : st.manual.points.length ? 'your corrections are used' : 'ball track wrong somewhere? correct it'}
             disabled={busy} onPress={() => { if (fixMode !== 'ball') { onPause(); onCollapsePanel?.(); } setPickingPlayer(false); setFixMode(fixMode === 'ball' ? null : 'ball'); }} />
           <AaRow sl={showLabels} testId="aa-fixevents" switchRole icon={<Crosshair size={18} />} label="Contact and bounce" active={fixMode === 'events'}
             sub={fixMode === 'events' ? 'on: click contact or bounce' : st.manual.bounces.length || st.manual.none.length || st.manual.shots?.length || st.manual.contacts?.length ? 'your marks are used' : 'add or correct a hit or a bounce'}

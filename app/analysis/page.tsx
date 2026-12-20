@@ -7404,7 +7404,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           const dur = v && Number.isFinite(v.duration) ? v.duration : 0;
           return !!canvasRef.current?.isRangeBaked?.(Math.max(0, start), Math.min(dur, end ?? dur));
         }}
-        getBakedPoseAt={(t) => canvasRef.current?.getBakedPoseAt?.(t) ?? null}
+        getBakedPoseAt={(t) => canvasRef.current?.getBakedPoseNear?.(t, 0.12) ?? null}
         // "Include the data column": the column shows on the picture at once, so the coach can move and size it before
         // generating (2026-12-20: it only existed in the video, at its default place). Off hides it only if this opened it.
         onIncludeColumn={(on) => {
