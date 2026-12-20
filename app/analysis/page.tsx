@@ -4094,6 +4094,8 @@ function Home() {
   // whatever the skeleton did to open it, turning the skeleton OFF closes only a column the skeleton opened,
   // never one the coach opened on purpose, and the coach can always close it while the skeleton stays on.
   const columnOpenedBySkeletonRef = useRef(false);
+  /** AI Analytics' "Include the data column" opened the column (so switching it off there closes it again). */
+  const aaOpenedColumnRef = useRef(false);
   useEffect(() => {
     if (skeletonEnabled) {
       setDataColumnActive((on) => { if (!on) columnOpenedBySkeletonRef.current = true; return true; });
@@ -7403,6 +7405,12 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           return !!canvasRef.current?.isRangeBaked?.(Math.max(0, start), Math.min(dur, end ?? dur));
         }}
         getBakedPoseAt={(t) => canvasRef.current?.getBakedPoseAt?.(t) ?? null}
+        // "Include the data column": the column shows on the picture at once, so the coach can move and size it before
+        // generating (2026-12-20: it only existed in the video, at its default place). Off hides it only if this opened it.
+        onIncludeColumn={(on) => {
+          if (on) { if (!dataColumnActive) aaOpenedColumnRef.current = true; columnOpenedBySkeletonRef.current = false; setDataColumnActive(true); }
+          else if (aaOpenedColumnRef.current) { aaOpenedColumnRef.current = false; setDataColumnActive(false); }
+        }}
       />
     </LazyPanelBoundary>
   );

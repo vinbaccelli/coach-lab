@@ -92,6 +92,8 @@ export interface AiAnalyticsPanelProps {
   cancelAiTrack?: () => void;
   isRangeBaked?: (start: number, end: number | null) => boolean;
   getBakedPoseAt?: CanvasHandle['getBakedPoseAt'];
+  /** "Include the data column" switched: the page shows (or hides) the column on the picture, so it can be moved and sized first. */
+  onIncludeColumn?: (on: boolean) => void;
 }
 
 /** The analysis speeds the coach can choose, like AI Track's: the skeleton quality (AI Track) and the ball pass's reading speed. */
@@ -103,7 +105,7 @@ const ANALYZE_SPEEDS = [
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, onIncludeColumn }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   // Every video starts clean: no clicks, marks or fixes come back from an earlier session (the user asked for this on 2026-12-16:
@@ -495,7 +497,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         sub={busy && phase === 'rendering' ? `${Math.round(progress.frac * 100)}%` : `${section.start !== null && section.end !== null ? `${section.start.toFixed(1)}–${section.end.toFixed(1)} s` : 'whole video'} · ${result && sameSection(result) ? 'with the effects switched on' : 'analyzes first, then generates'}`}
         disabled={busy} onPress={() => void onGenerate()} />
       <AaRow sl={showLabels} testId="aa-inc-drawings" switchRole icon={<PenLine size={18} />} label="Include my drawings" active={incDrawings} onPress={() => setIncDrawings(!incDrawings)} />
-      <AaRow sl={showLabels} testId="aa-inc-column" switchRole icon={<Table size={18} />} label="Include the data column" sub="needs the skeleton" active={incColumn} onPress={() => setIncColumn(!incColumn)} />
+      <AaRow sl={showLabels} testId="aa-inc-column" switchRole icon={<Table size={18} />} label="Include the data column" sub={incColumn ? 'on the picture: drag it where you want it in the video' : 'needs the skeleton'} active={incColumn} onPress={() => { const next = !incColumn; setIncColumn(next); onIncludeColumn?.(next); }} />
       <AaRow sl={showLabels} testId="aa-video-speed" icon={<Film size={18} />} label="Video speed" sub={`${speed}×`} disabled={busy} onPress={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])} />
       {showLabels && <div style={note}>The video is silent for now.</div>}
       {file && (
