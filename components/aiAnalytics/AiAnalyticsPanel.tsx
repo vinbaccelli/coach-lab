@@ -394,8 +394,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if ((e.key === 'placementMap' || e.key === 'statsPanel') && st.options[e.key]) return 'shows in the generated video';
     if (e.key === 'netClearance' && st.options.netClearance && !cal?.P && netOnly) return '≈ approximate (net taps only)';
     if (e.key === 'netClearance' && st.options.netClearance && slow === 1) return 'slow motion? set it below';
-    // Max height needs a hit and the first bounce after it (rally.ts); say what is missing instead of showing nothing.
-    if (e.key === 'maxHeight' && st.options.maxHeight && stats && !stats.shots.some((x) => x.maxHeightM !== null) && !stats.arcs?.length) {
+    // A height needs a hit and the bounce (or the volley) after it (lib/analytics/crossings.ts); say what is missing instead of showing nothing.
+    if (e.key === 'maxHeight' && st.options.maxHeight && stats && !stats.crossings.length) {
       if (!stats.shots.length) return 'no hit found yet · mark a Contact';
       if (!stats.shots.some((x) => x.landing)) return 'needs the bounce after a hit · mark it (Contact and bounce)';
       return slow === 1 ? 'slow motion? set it below' : 'flight time out of range: check the bounce';

@@ -13,7 +13,7 @@ import { ballTail, playerRing } from '@/lib/analytics/effects';
 import { bodyCleanSegments } from '@/lib/analytics/bodyFilter';
 import { courtLines, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 import { rallyInsights, type RallyStats } from '@/lib/analytics/rally';
-import { drawHeightPill, drawMaxHeight, drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
+import { drawHeightPill, drawNetClearance, drawPlacementMap, drawRing, drawStatsCard, drawTail, placementMapWidth, type RingStyle, type TailStyle } from '@/lib/analytics/drawEffects';
 
 /** Where the video frame sits in the target canvas: canvas = (d + video * s). */
 export interface AiOverlayMap {
@@ -230,10 +230,8 @@ export function makeAnalyticsOverlay(
       }
     }
 
-    if (o.maxHeight) {
-      for (const s of rally.shots) drawMaxHeight(ctx, s, t, hold, px);
-      for (const arc of rally.arcs ?? []) drawHeightPill(ctx, arc.apexM, arc.apex, t, hold, px);
-    }
+    // One height per crossing, from one change of direction to the next (lib/analytics/crossings.ts, 2026-12-21).
+    if (o.maxHeight) for (const c of rally.crossings) drawHeightPill(ctx, c.apexM, c.apex, t, hold, px);
     if (o.netClearance) for (const s of rally.shots) drawNetClearance(ctx, s, t, hold, px);
     if (!onScreen && o.placementMap && court) drawPlacementMap(ctx, rally, t, a.w, a.h);
     if (!onScreen && o.statsPanel && rally.shots.length) drawStatsCard(ctx, rally, t, a.w, a.h, o.placementMap && court ? placementMapWidth(a.w, a.h) : 0);

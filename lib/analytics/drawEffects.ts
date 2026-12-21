@@ -167,13 +167,7 @@ export function drawNetClearance(ctx: CanvasRenderingContext2D, s: ShotInsight, 
 
 // ── B3b: highest point ───────────────────────────────────────────────────────
 
-/** "↑ 2.3 m" at the top of the ball's arc, shown for `holdSec` after the ball got there. */
-export function drawMaxHeight(ctx: CanvasRenderingContext2D, s: ShotInsight, t: number, holdSec: number, px: number): void {
-  if (s.maxHeightM === null || !s.apex) return;
-  drawHeightPill(ctx, s.maxHeightM, s.apex, t, holdSec, px);
-}
-
-/** "↑ 2.3 m" at a flight's highest point, for `holdSec` after the ball got there (shots and the other flights alike). */
+/** "↑ 2.3 m" at a crossing's highest point, for `holdSec` after the ball got there (rally.ts crossings). */
 export function drawHeightPill(ctx: CanvasRenderingContext2D, apexM: number, apex: { t: number; image: { x: number; y: number } }, t: number, holdSec: number, px: number): void {
   if (t < apex.t || t > apex.t + holdSec) return;
   const { x, y } = apex.image;
@@ -263,7 +257,8 @@ export function drawStatsCard(ctx: CanvasRenderingContext2D, stats: RallyStats, 
   const top = sp.length ? Math.max(...sp) : null, avg = sp.length ? sp.reduce((a, b) => a + b, 0) / sp.length : null;
   const cards: Array<[string, string, string?]> = [['STROKES', String(so.length)], ['FH · BH', `${fh} · ${bh}`]];
   if (top !== null) cards.push(['TOP', `${Math.round(top)}`, 'km/h'], ['AVG', `${Math.round(avg!)}`, 'km/h']);
-  const hs = so.map((s) => s.maxHeightM).filter((v): v is number => v !== null);
+  // The same heights the video shows: one per crossing, once the ball has been there.
+  const hs = stats.crossings.filter((c) => c.apex.t <= t).map((c) => c.apexM);
   if (hs.length) cards.push(['HIGHEST', Math.max(...hs).toFixed(1), 'm']);
   if (cl.length) cards.push(['OVER NET', `${Math.round(cl.reduce((a, b) => a + b, 0) / cl.length)}`, 'cm']);
   const colW = 12.5 * u, pad = 2 * u;
