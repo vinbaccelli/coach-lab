@@ -48,3 +48,27 @@ Per clip, shipped setting, ball found: fh 58/61, night 34/36, IMG_3904 26/29 (be
 **Reading it:** wrong balls drawn on our own clips fell from 36 to 5 of 436 for a recall cost of 5 points. The no-ball clips still draw a ball about half the time (was 89%): the floor-.15 setting reaches 0% but loses 19 points of recall, so it is not shipped. Using the model's probability inside the piece quality in `ballPieces.ts` (not only in the candidate score) is the next lever for those clips.
 **Honest limits:** 695 labels from one labeller (me), judged by eye from 48 px crops; own clips only 6; the labelled candidates are a sample, not every frame, so "recall" means "of labelled ball candidates"; held-out in the sense of leave-one-clip-out, but all six clips were used to pick the model family and the floor/drop setting; no phone timing yet (about 10 candidates x 3 windows of 25 x 25 px per frame, small beside the finders).
 **Next:** (1) use p in the piece quality to cut the no-ball clips further; (2) more labels on wide shots (IMG_6664: lost 10 balls); (3) E2 temporal heatmap for balls too small to be candidates; (4) a full per-frame hand-labelled audit.
+
+## E2 (2026-12-21): own 3-frame CNN verifier, leave-one-clip-out
+Code: `ml/ball/patches.py` (3-frame 48x48 patches), `ml/ball/cnn_loco.py` (tiny CNN, ~40k parameters, own architecture and weights, PyTorch as training tool only). Same 695 hand labels, same split by clip, label 1 vs the rest.
+| Model | Pooled LOCO AUC |
+|---|---|
+| finder score | 0.856 |
+| boosted trees (shipped) | 0.949 |
+| CNN, 30 epochs | 0.917 |
+| CNN, 90 epochs | 0.957 (per clip: fh .934, img3904 .967, night .953, raw6664 .886, raw6705 .975, raw6768 1.0) |
+Training cost: ~110 s for all six folds on 4 CPU cores. Not shipped: it still needs the end-to-end check (recall/precision/no-ball draws) and more labels (only 173 positives). Next: synthetic far-court balls from own footage, hard negatives from all clips, then a heatmap head.
+Clips added 2026-12-21: IMG_1460, IMG_6490 (own phone recordings, see raw-footage MANIFEST); not labelled yet.
+
+## E3 (2026-12-21): own far-ball model, synthetic far balls, end-to-end on held-out far balls
+Code: `ml/ball/dump_small.ts` (small-ball finder candidates at full resolution), `ml/ball/far_data.py` (3-frame 24x24 full-resolution patches), `ml/ball/far_net.py` + `ml/ball/far_train.py` (own ~30k-parameter CNN, own weights), `ml/ball/far_score.py`.
+Training data, all ours: 8 own clips (IMG_6664 left out entirely), 175 hand-labelled balls, 33,000 finder-clutter and background negatives, plus 6,000 synthetic far balls per epoch (radius 0.6-2.2 px, 1-18 px motion per lag, motion blur, colours of our real balls washed out toward the background) pasted on our own footage. Round 3 labels: 210 candidates from IMG_1460 / IMG_6490 (2 balls, 208 clutter: spectators, trees, a security camera, camera-shake edges, a child's giant souvenir ball).
+Test: IMG_6664 15-25 s, 16 hand-marked far-court balls (never trained on).
+| Measure | Before | Far model |
+|---|---|---|
+| AUC among candidates in the 16 far-ball frames | finder score 0.545 | 0.974 (0.997 with IMG_3904 also left out) |
+| Clutter candidates per frame at a threshold keeping 8 of 16 true balls | 34.5 | 1.46 (0.88) |
+| Tracker on the far ball (16 frames; shipped pipeline + model-scored small candidates, threshold 0.7) | 3/16 | 8/16 (0.5: 7/16, 0.85: 6/16) |
+| IMG_3904 near ball, colour truth (330 frames), model trained without IMG_3904 | 273 on the ball, 57 wrong | 273 on the ball, 56 wrong |
+| Third-party no-ball clips (evaluation only): time a ball is drawn | 57% / 43% | 61% / 47% |
+Not in the app yet: it needs the small-ball finder at full resolution plus this model in the browser (about 3.3 M multiply-adds per candidate, ~35 candidates per frame; to be cut down and timed on a phone before it ships). Next: LOCO check on the other clips (labelled e2e recall/precision), a smaller model, then TS/ONNX inference behind the existing verifier.

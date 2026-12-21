@@ -17,7 +17,10 @@
 | ScreenRecording_*.mp4, anglemotion-ai-analytics-*.mp4 | recordings of our own app. They can contain third-party footage inside them: check each before use | per clip |
 | Jannik_Sinner_in_960fps_Slow_Motion_-_12kgp-Tennis_720p.mp4 (= sinner.webm, sinner12.webm, sinner15.webm) | **third-party YouTube video, not ours** | **never training data; never committed to the repo; private debugging only** |
 
-Confirmed 2026-12-17 by the architect: IMG_3904, IMG_6664, IMG_6705, IMG_6768 and the Forehand clips are theirs. Still open: anyone filmed has agreed (privacy), before they enter a training set.
+| IMG_1460.mp4 (behind the player), IMG_6490.mp4 (side/front, from the stands) | architect's own phone recordings at tournaments, added 2026-12-21 (the architect: "recorded from the back" / "recorded from the side"). In `/home/user/raw-footage/` with checksums | training/eval OK (privacy line below) |
+| Synthetic balls (ml/ball/far_train.py `synth`) | balls we render ourselves (size, motion blur, washed-out colour of real balls in our own clips) pasted on our own clips | training OK (ours) |
+
+Confirmed 2026-12-17 by the architect: IMG_3904, IMG_6664, IMG_6705, IMG_6768 and the Forehand clips are theirs. Still open: anyone filmed has agreed (privacy), before they enter a training set. IMG_1460 and IMG_6490 show professional players and spectators: the same open point applies before any clip or crop leaves Anglemotion.
 
 ## Plan for our own weights
 1. **Labels:** our own annotation tool output (frame, ball centre, state: visible / partly visible / not visible). Fix-bar clicks from consenting users can become labels later (needs a consent line in the terms; not done).
