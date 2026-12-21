@@ -98,9 +98,15 @@ test("the user marks the other player's hit with the Fix bar: that crossing gets
   const c = crossingHeights(withMine, 1, { manual: m });
   assert.equal(c.length, 2);
   close(c[1].apexM, Math.max(apexBetween(0.7, 1.0, 0)!.apexM, apexBetween(0.5, 0, H)!.apexM));
-  // The same contact ON the followed player would be theirs: two hits in a row by them, so no crossing between.
-  const own = addShot(EMPTY_MANUAL, a, { t: 2.3, x: 640, y: 600 }, 1);
-  assert.equal(crossingHeights(withManualBall(a, own, 1), 1, { manual: own }).length, 0, 'player, player, player: every crossing has an unseen start or no bounce');
+  // The same contact while the followed player's skeleton SWINGS (racket wrist moving fast) is theirs: three hits in a row by
+  // them, so every crossing has an unseen start or no bounce. Not where it is in the picture: from behind, the near player's
+  // body covers the far player (Chromium, IMG_6664).
+  const body = (wx: number) => [['left_shoulder', 600, 560], ['right_shoulder', 680, 560], ['left_hip', 600, 620], ['right_hip', 680, 620], ['left_wrist', 590, 600], ['right_wrist', wx, 600]]
+    .map(([name, x, y]) => ({ x: x as number, y: y as number, score: 0.9, name: name as string }));
+  const swinging = Array.from({ length: 200 }, (_, i) => ({ t: i / 30, kps: body(Math.abs(i / 30 - 2.3) < 0.15 ? 690 + 30 * (i % 2) : 690) }));
+  const b = rally([shot(1, 1.0), shot(2, 3.5)], [bounce(1.8), bounce(3.0)], { poses: swinging } as Partial<AnalyticsResult>);
+  const own = addShot(EMPTY_MANUAL, b, { t: 2.3, x: 640, y: 200 }, 1);
+  assert.equal(crossingHeights(withManualBall(b, own, 1), 1, { manual: own }).length, 0, 'player, player, player: every crossing has an unseen start or no bounce');
 });
 
 test('with the net marked, a bounce\'s side decides its crossing (not its timing)', () => {

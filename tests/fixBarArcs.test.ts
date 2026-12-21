@@ -26,15 +26,14 @@ const result = () => ({
   shots: [shot(1, 1)], ms: 0, rate: 1, cameraMoves: 0, poseMs: 0, stoppedEarly: false,
 }) as unknown as AnalyticsResult;
 
-test("rally arcs: the flight from one bounce to the next gets its own height (the hit-to-bounce one stays the shot's)", () => {
+test("rally crossings (2026-12-21): the shot's crossing gets the hit-to-first-bounce height; no bounce-to-bounce height", () => {
   const st = rallyInsights(result(), null, 1);
   assert.ok(st.shots[0].maxHeightM !== null, "hit -> first bounce: the shot's own height");
-  assert.equal(st.arcs!.length, 1);
-  const arc = st.arcs![0];
-  assert.equal(arc.from, 'bounce'); assert.equal(arc.to, 'bounce');
-  assert.ok(Math.abs(arc.apexM - G * 1.2 * 1.2 / 8) < 1e-9);
-  assert.ok(arc.apex.t > 2 && arc.apex.t < 3.2, 'drawn between the two bounces');
-  assert.ok(st.topHeightM! >= arc.apexM);
+  assert.equal(st.crossings.length, 1, 'one crossing: the shot to its first bounce (the next bounce is 2.2 s after the hit)');
+  const c = st.crossings[0];
+  assert.ok(Math.abs(c.apexM - apexBetween(1.0, 1.0, 0)!.apexM) < 1e-9);
+  assert.ok(!st.crossings.some((x) => Math.abs(x.apexM - G * 1.2 * 1.2 / 8) < 1e-6), 'the 2 -> 3.2 s bounce-to-bounce flight has no height');
+  assert.ok(st.topHeightM! >= c.apexM);
 });
 
 test('"No contact here" drops the detected shot near the frame (and a shot the user added there); undo = the old copy', () => {
