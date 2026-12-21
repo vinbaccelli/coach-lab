@@ -72,3 +72,13 @@ Test: IMG_6664 15-25 s, 16 hand-marked far-court balls (never trained on).
 | IMG_3904 near ball, colour truth (330 frames), model trained without IMG_3904 | 273 on the ball, 57 wrong | 273 on the ball, 56 wrong |
 | Third-party no-ball clips (evaluation only): time a ball is drawn | 57% / 43% | 61% / 47% |
 Not in the app yet: it needs the small-ball finder at full resolution plus this model in the browser (about 3.3 M multiply-adds per candidate, ~35 candidates per frame; to be cut down and timed on a phone before it ships). Next: LOCO check on the other clips (labelled e2e recall/precision), a smaller model, then TS/ONNX inference behind the existing verifier.
+
+## E4 (2026-12-21): the far-ball model in the app
+`lib/analytics/ball/farBall.ts` (`FarBallFinder`): small-ball finder on the full picture (up to 1280 wide), minus clutter cells (a 32 px cell firing in >= 25% of the last 60 pictures), at most 12 specks per picture, our slim model (8-12-16-24 channels, ~1 M multiply-adds per speck, weights in `farBallWeights.ts`, parity with PyTorch within 1e-4: `tests/farBall.test.ts`), threshold 0.35; finds join the other finders at weight 0.8 (`runAnalysis.ts`, only when the video is wider than the 640 px detection picture; the followed player's body is skipped).
+Slim vs full model on the far test: AUC 0.993 vs 0.997, clutter passing at the 8/16 point 0.93 vs 0.88 per picture.
+| Measure (offline harness with the app's class) | Before | Far step on (0.35) |
+|---|---|---|
+| IMG_6664 far balls on the chosen track (16) | 3 | 7 |
+| IMG_3904 near ball on the track (330) | 273 (57 wrong) | 272 (58 wrong) |
+| No-ball clips (third-party, evaluation only), time a ball is drawn | 57% / 43% | 56% / 31% |
+Cost, Chromium desktop, IMG_6664 16-26 s at 0.5x: ball pass 20 s -> 40 s (the app slowed playback 0.5x -> 0.25x and still read all 420 pictures), whole AI Analytics 163 s -> 188 s. Not timed on a phone yet.

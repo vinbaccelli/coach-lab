@@ -21,10 +21,12 @@ import { CutDetector } from '@/lib/analytics/cuts';
 import { MAX_TRACK_POSES, splitAtGaps, TRACK_GAP_SPLIT_SEC } from '@/lib/aiTrackLock';
 import { NO_PLAYER, pickPlayer, type PlayerPick } from '@/lib/analytics/followPlayer';
 import { detectionLag, DUPLICATE_FRAME_DIFF, evenFrameTimes, MAX_DETECTION_LAG, meanFrameDiff } from '@/lib/analytics/ball/frameSampling';
-import { BackgroundBallFinder, detectMovingBalls, mergeCandidates } from '@/lib/analytics/ball/motionDetect';
+import { BackgroundBallFinder, detectMovingBalls, mergeCandidates, type MotionCandidate } from '@/lib/analytics/ball/motionDetect';
 import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
 import { ColorBallFinder } from '@/lib/analytics/ball/colorBlob';
 import { verifyCandidates } from '@/lib/analytics/ball/ballVerifier';
+import { FarBallFinder } from '@/lib/analytics/ball/farBall';
+import { SMALL_MAX_W } from '@/lib/analytics/ball/smallBall';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
 import { detectLockedPose, detectLockedPoseInCrop, poseCropBox, TRACK_QUALITY, type PoseCropBox } from '@/lib/mediapipePose';
@@ -44,6 +46,12 @@ export function analysisRates(chosen?: number): number[] {
 const BRIGHT_PER_FRAME = 8;
 /** Above 1: where the motion finders also find things, the bright candidates must not be crowded out (measured on the 960 fps clip: weight 0.7 gave 0% of the ball path, 1.2 gave 94%). */
 const BRIGHT_WEIGHT = 1.2;
+/**
+ * The far-ball step (lib/analytics/ball/farBall.ts, our own model, 2026-12-21): on the full-resolution picture when the video is
+ * wider than the detection picture. Its finds join the other finders' at this weight. Measured offline (docs/BALL_BASELINE E3).
+ */
+export const FAR_BALL_ON = true;
+const FAR_WEIGHT = 0.8;
 /** No frame for this long (and not inside a skeleton call) = playback has stalled: try to resume it. */
 const STALL_MS = 6000;
 /** At the end of the section the last frame may never arrive: finish after this long without one. */
@@ -118,6 +126,13 @@ export async function runAnalysis(
     const cutFinder = new CutDetector();
     const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('No 2D canvas available.');
+    // The far ball is 1-4 px at full resolution and gone at 640 wide: our far-ball model reads the full picture (up to 1280).
+    const fscale = Math.min(1, SMALL_MAX_W / vw), fw = Math.round(vw * fscale), fh = Math.round(vh * fscale);
+    const far = FAR_BALL_ON && fw > cw ? (() => {
+      const fc = document.createElement('canvas'); fc.width = fw; fc.height = fh;
+      const fctx = fc.getContext('2d', { willReadFrequently: true });
+      return fctx ? { fctx, finder: new FarBallFinder(fw, fh) } : null;
+    })() : null;
 
     const secStart = Math.max(0, section.start ?? 0);
     const secEnd = Math.min(Number.isFinite(v.duration) ? v.duration : Infinity, section.end ?? Infinity);
@@ -197,7 +212,19 @@ export async function runAnalysis(
             const moving = r.cameraMoved ? r.candidates : mergeCandidates(r.candidates, slow.candidates, 4);
             const found = mergeCandidates(mergeCandidates(moving, colour, 4, 14), bright, 4, 16);
             // Our own model re-scores every candidate (ball in play or not) and drops the hopeless ones (ballVerifier.ts).
-            const checked = verifyCandidates(found, rgba, prev.length >= lag ? prev[prev.length - lag] : null, prev.length >= 2 * lag ? prev[prev.length - 2 * lag] : null, cw, ch);
+            let checked: MotionCandidate[] = verifyCandidates(found, rgba, prev.length >= lag ? prev[prev.length - lag] : null, prev.length >= 2 * lag ? prev[prev.length - 2 * lag] : null, cw, ch);
+            if (far) {
+              far.fctx.drawImage(v, 0, 0, fw, fh);
+              const full = far.fctx.getImageData(0, 0, fw, fh).data;
+              // The followed player's body (last skeleton, video px) is left to the other finders: their clothes and racket are clutter here.
+              const kps = rawPoses[rawPoses.length - 1]?.kps?.filter((k) => k.score >= 0.3) ?? [];
+              const skip = kps.length >= 4 ? (() => {
+                const xs = kps.map((k) => k.x * fscale), ys = kps.map((k) => k.y * fscale), pad = 0.2 * (Math.max(...ys) - Math.min(...ys));
+                return { x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad };
+              })() : null;
+              const add = far.finder.step(full, lag, skip).map((q) => ({ x: (q.x / fscale) * scale, y: (q.y / fscale) * scale, score: q.score * FAR_WEIGHT, area: 1 }));
+              checked = mergeCandidates(checked, add, 3, 40);
+            }
             cands = checked.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
           }
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
