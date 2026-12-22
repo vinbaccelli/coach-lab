@@ -69,7 +69,7 @@ import { watchPassFrames } from '@/lib/analysisFrameLog';
 import { displayedSection, metricsSectionShown, motionSectionShown, selectedSection, type TrackScope } from '@/lib/aiTrackScope';
 import { overlayBottomInset, railOverlayWidth } from '@/lib/timelineView';
 import { FADE_MS, statusKind, statusLifetimeMs } from '@/lib/statusToast';
-import { analyzeForExport } from '@/lib/exportOverlay';
+import { analyzeForExport, toGrey } from '@/lib/exportOverlay';
 const SaveSessionModal = React.lazy(() => import('@/components/sessions/SaveSessionModal'));
 import { useSessionDraft } from '@/hooks/useSessionDraft';
 import { defaultMeasurementName, plusAction, type LastMeasurement } from '@/lib/columnPrompt';
@@ -4096,6 +4096,7 @@ function Home() {
   const columnOpenedBySkeletonRef = useRef(false);
   /** AI Analytics' "Include the data column" opened the column (so switching it off there closes it again). */
   const aaOpenedColumnRef = useRef(false);
+  const aaSampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     if (skeletonEnabled) {
       setDataColumnActive((on) => { if (!on) columnOpenedBySkeletonRef.current = true; return true; });
@@ -7405,6 +7406,20 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           return !!canvasRef.current?.isRangeBaked?.(Math.max(0, start), Math.min(dur, end ?? dur));
         }}
         getBakedPoseAt={(t) => canvasRef.current?.getBakedPoseNear?.(t, 0.12) ?? null}
+        // A look at what the skeleton pass sees, and forgetting its track when that was one frozen picture (KNOWN_ISSUES 116).
+        samplePicture={() => {
+          const v = videoRef.current;
+          if (!v || v.readyState < 2 || v.seeking || !v.videoWidth) return null;
+          const c = (aaSampleCanvasRef.current ??= document.createElement('canvas'));
+          if (c.width !== 64) { c.width = 64; c.height = 64; }
+          const g = c.getContext('2d', { willReadFrequently: true });
+          if (!g) return null;
+          try { g.drawImage(v, 0, 0, 64, 64); return { t: v.currentTime, grey: toGrey(g.getImageData(0, 0, 64, 64).data) }; } catch { return null; }
+        }}
+        dropAiTrack={(start, end) => {
+          const v = videoRef.current;
+          canvasRef.current?.dropBakedRange?.(Math.max(0, start), end ?? (v && Number.isFinite(v.duration) ? v.duration : Infinity));
+        }}
         // "Include the data column": the column shows on the picture at once, so the coach can move and size it before
         // generating (2026-12-20: it only existed in the video, at its default place). Off hides it only if this opened it.
         onIncludeColumn={(on) => {

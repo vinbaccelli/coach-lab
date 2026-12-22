@@ -61,12 +61,18 @@ export interface RallyStats {
    * of the ball (lib/analytics/crossings.ts). It replaced the flight-by-flight heights (bounce to bounce) of 2026-12-19.
    */
   crossings: CrossingHeight[];
+  /** Bounces on the court that belong to no shot of the followed player (the other player's balls, or a hit nobody saw), for the map. */
+  otherBounces: Array<{ t: number; court: Pt }>;
 }
 
 /** A side-view speed below this is a back view read as a side view, not a shot (see rallyInsights). */
 export const MIN_SIDE_KMH = 30;
 /** A flight is looked at for at most this long (real seconds): see shotWindow in lib/analytics/manualBall.ts. */
 const MAX_FLIGHT = 2.6;
+/** A "bounce" this close to a hit (real seconds) is the racket. */
+const HIT_NOT_BOUNCE_S = 0.12;
+/** A bounce placed further than this outside the singles court (m) is a wrong place, not shown on the map. */
+const OUT_M = 2.5;
 
 export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null, slow = 1, manual: ManualBall = EMPTY_MANUAL, net: NetRef | null = null): RallyStats {
   const k = slow > 0 ? slow : 1;
@@ -156,6 +162,10 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
   });
 
   const crossings = crossingHeights(a, k, { cal, net, manual });
+  const otherBounces = floor ? bounces
+    .filter((b) => !shots.some((s) => (s.landing && Math.abs(s.landing.t - b.t) < 0.05) || Math.abs(s.t - b.t) < HIT_NOT_BOUNCE_S * k))
+    .map((b) => ({ t: b.t, court: applyH(floor.toCourt, { x: b.x, y: b.y }) }))
+    .filter((b): b is { t: number; court: Pt } => !!b.court && b.court.x > -OUT_M && b.court.x < SINGLES_WIDTH + OUT_M && b.court.y > -OUT_M && b.court.y < COURT_LENGTH + OUT_M) : [];
 
   const speeds = shots.map((s) => s.speedKmh).filter((v): v is number => v !== null);
   const clear = shots.map((s) => s.clearanceCm).filter((v): v is number => v !== null);
@@ -172,6 +182,7 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     landed: landedCourt.length,
     landedIn: landedCourt.filter((s) => s.landing!.inside).length,
     crossings,
+    otherBounces,
   };
 }
 

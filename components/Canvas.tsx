@@ -355,6 +355,8 @@ export interface CanvasHandle {
    *  smoothing); returns the number of samples kept (0 = failed). */
   finishBakeCapture: (range: { start: number; end: number }, opts?: { splitGapSec?: number; locked?: boolean }) => number;
   clearBakedTrack: () => void;
+  /** Forget the tracked sections that touch [start, end] (AI Analytics: a pass that read a frozen picture, KNOWN_ISSUES 116). */
+  dropBakedRange: (start: number, end: number) => void;
   /** The locked player as captured when the coach locked (lib/aiTrackLock.ts), or null. */
   getLockTarget: () => LockTarget | null;
   /** Re-capture the lock from the skeleton shown now. keepPoint=false drops the click ("Yes ✓"). */
@@ -4176,6 +4178,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         aiPickCursorRef.current = pick ? (cursor ?? 'crosshair') : null;
         aiPickDownRef.current = null;
         if (canvasRef.current) canvasRef.current.style.cursor = aiPickCursorRef.current ?? '';
+        renderDirtyRef.current = true;
+      },
+      dropBakedRange: (start, end) => {
+        bakedTracksRef.current = bakedTracksRef.current.filter((b) => b.end < start - 0.05 || b.start > end + 0.05);
         renderDirtyRef.current = true;
       },
       clearBakedTrack: () => {

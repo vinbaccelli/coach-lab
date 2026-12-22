@@ -30,7 +30,7 @@ import { HEAT_MAX_MS, HeatBallFinder, heatRates, withHeat } from '@/lib/analytic
 import { SMALL_MAX_W } from '@/lib/analytics/ball/smallBall';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
-import { detectLockedPose, detectLockedPoseInCrop, poseCropBox, TRACK_QUALITY, type PoseCropBox } from '@/lib/mediapipePose';
+import { detectLockedPose, detectLockedPoseInCrop, poseCropBox, TRACK_QUALITY, type PoseCropBox, type TrackQuality } from '@/lib/mediapipePose';
 
 import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
 
@@ -92,6 +92,8 @@ export interface AnalyticsResult {
   /** Our whole-picture ball detector's time per picture on this device (ms); null = it could not run or was too slow, the older
    *  finders were used. Missing in analyses made before 2026-12-22. */
   heatMs?: number | null;
+  /** True when AI Track read a frozen picture (KNOWN_ISSUES 116) and the skeleton was taken in the ball pass instead. */
+  skeletonFromPlayback?: boolean;
 }
 
 export interface AnalysisProgress { frac: number; rate: number; stage: string }
@@ -111,6 +113,8 @@ export async function runAnalysis(
      * AI Track's at every analysed frame. Not given: the old quick skeleton during the ball pass.
      */
     poseAt?: ((t: number) => Array<{ x: number; y: number; score: number; name: string }> | null) | null;
+    /** The skeleton model used when it is detected here (no poseAt). Default: fast. */
+    skeletonQuality?: TrackQuality;
   } = {},
 ): Promise<AnalyticsResult> {
   const t0 = performance.now();
@@ -156,9 +160,10 @@ export async function runAnalysis(
     if (!(secEnd > secStart + 0.2)) throw new Error('The section is too short: set the end after the start.');
     const RATES = heat ? heatRates(analysisRates(opts.rate), heatMs) : analysisRates(opts.rate);
     const external = opts.poseAt ?? null;
+    const poseParams = TRACK_QUALITY[opts.skeletonQuality ?? 'fast'];
     report({ frac: 0, rate: RATES[0], stage: external ? 'Loading the video…' : 'Loading the skeleton model…' });
     await new Promise<void>((res) => { v.onseeked = () => res(); v.currentTime = secStart; setTimeout(res, 3000); });
-    if (!external) await detectLockedPose(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, () => -1).catch(() => null);
+    if (!external) await detectLockedPose(v, poseParams, MAX_TRACK_POSES, () => -1).catch(() => null);
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 
     const frames: BallFrame[] = [];
@@ -266,7 +271,7 @@ export async function runAnalysis(
             poseRunning = true;
             if (holdStill) { try { v.pause(); } catch { /* keep playing */ } }
             if (cropBox && t - cropBoxT > 0.5) cropBox = null;
-            const r = await detectLockedPoseInCrop(v, TRACK_QUALITY.fast, MAX_TRACK_POSES, (people) => {
+            const r = await detectLockedPoseInCrop(v, poseParams, MAX_TRACK_POSES, (people) => {
               // First sighting: the person the coach tapped, else the biggest person (nearest the camera); if the follow is
               // lost for a second the biggest person is taken again (lib/analytics/followPlayer.ts).
               const pick = pickPlayer(player, people, t, opts.player ?? null);

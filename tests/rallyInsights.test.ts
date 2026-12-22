@@ -209,3 +209,13 @@ for (const slow of [1, 8]) {
     assert.equal(rallyInsights(noBounce, null, slow, undefined, net).shots[0].clearanceCm, null);
   });
 }
+
+test('rally: a bounce of no shot of this player goes on the map as an extra dot; the shot\'s own bounce, a racket "bounce" and a far-off place do not', () => {
+  const { a } = rally(1);
+  const cal = calibrateCamera(MARKS)!, at = (x: number, y: number) => projectPoint(cal.P!, { x, y, z: 0 })!;
+  const own = a.ball.events[0], near = at(3, 4), wide = at(-6, 4);
+  a.ball.events = [own, { kind: 'bounce', t: 3.2, ...near, angleDeg: 30 }, { kind: 'bounce', t: 3.55, ...near, angleDeg: 30 }, { kind: 'bounce', t: 3.0, ...wide, angleDeg: 30 }];
+  const st = rallyInsights(a, cal, 1); // the second shot is at 3.5 s
+  assert.deepEqual(st.otherBounces.map((b) => [b.t, +b.court.x.toFixed(2), +b.court.y.toFixed(2)]).filter(([t]) => t !== st.shots[1].landing?.t), [[3.2, 3, 4]]);
+  assert.deepEqual(rallyInsights(a, null, 1).otherBounces, []);
+});

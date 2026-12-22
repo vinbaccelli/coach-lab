@@ -22,4 +22,4 @@ Measured on an iPhone (Chrome, 4K portrait, 14 s, 79 MB): 1080p H.264 encode run
 
 ## Update 2026-12-22: the banner says what it does
 - The user asked for it back: "Shrinking to 720p… 34%" with a **Cancel shrinking** button (it opens the video at its full size). Same cancel as the old Skip. Not checked on a phone.
-- Asked for too, waiting for approval because a test pins the 720p default: a 1080p video opens as it is on a phone (only bigger ones shrink, to 1080p). The step-down after a memory kill would stay.
+- Approved 2026-12-22: `DEFAULT_PHONE_TIER` = 1920. A 1080p video opens as it is on a phone; only a bigger one shrinks, to 1080p. After a memory kill the phone still steps down (720p, then 540p), so a phone that was stopped before keeps its smaller size; `?shrink=1080` resets it. Not measured: memory on a phone with a 1080p working copy.

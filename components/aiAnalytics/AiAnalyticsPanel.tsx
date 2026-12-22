@@ -31,7 +31,8 @@ import FixBallControls, { type FixMode } from '@/components/aiAnalytics/FixBallC
 import { drawFixOverlay } from '@/lib/analytics/drawFix';
 import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, manualBounceFor, type ManualBall } from '@/lib/analytics/manualBall';
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
-import type { ColumnRow } from '@/lib/exportOverlay';
+import { checkAnalyzedTrack, type ColumnRow } from '@/lib/exportOverlay';
+import { FrozenPictureWatch, trackIsStill, type PictureSample } from '@/lib/analytics/frozenPicture';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
 import { forgetAllWork } from '@/lib/analytics/persist';
 import { bodyCleanSegments } from '@/lib/analytics/bodyFilter';
@@ -92,6 +93,10 @@ export interface AiAnalyticsPanelProps {
   cancelAiTrack?: () => void;
   isRangeBaked?: (start: number, end: number | null) => boolean;
   getBakedPoseAt?: CanvasHandle['getBakedPoseAt'];
+  /** A small grey copy of the picture the page's video shows now, with its time (null while seeking): is AI Track reading a frozen picture? */
+  samplePicture?: () => PictureSample | null;
+  /** Forget AI Track's result over a section (it was read from a frozen picture). */
+  dropAiTrack?: (start: number, end: number | null) => void;
   /** "Include the data column" switched: the page shows (or hides) the column on the picture, so it can be moved and sized first. */
   onIncludeColumn?: (on: boolean) => void;
 }
@@ -105,7 +110,7 @@ const ANALYZE_SPEEDS = [
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, onIncludeColumn }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, onIncludeColumn }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   // Every video starts clean: no clicks, marks or fixes come back from an earlier session (the user asked for this on 2026-12-16:
@@ -255,6 +260,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     // 1. The skeleton: AI Track's frame-exact pass over the section at the chosen speed (unless this section already has it at
     //    that speed). 2. The ball pass reads AI Track's poses instead of detecting its own (KNOWN_ISSUES 108).
     let poseAt: ((t: number) => Array<{ x: number; y: number; score: number; name: string }> | null) | null = null;
+    // KNOWN_ISSUES 116: on an iPhone AI Track can read one frozen picture for the whole clip. Then its skeleton is dropped and the
+    // ball pass detects the skeleton itself, from its own playing video.
+    let frozen = false;
     if (runAiTrack && getBakedPoseAt) {
       const s0 = section.start ?? 0, e0 = section.end;
       const b = bakedRef.current;
@@ -263,19 +271,31 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         setProgress({ label: `Skeleton (AI Track, ${aSpeed.label})…`, frac: 0 });
         const onAbort = () => cancelAiTrack?.();
         signal.addEventListener('abort', onAbort);
-        try { await runAiTrack(s0, e0, aSpeed.quality); } finally { signal.removeEventListener('abort', onAbort); }
+        const watch = new FrozenPictureWatch();
+        const look = window.setInterval(() => {
+          const s = frozen ? null : samplePicture?.();
+          if (s && watch.step(s)) { frozen = true; cancelAiTrack?.(); }
+        }, 120);
+        let kept = 0;
+        try { kept = await runAiTrack(s0, e0, aSpeed.quality); } finally { window.clearInterval(look); signal.removeEventListener('abort', onAbort); }
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-        bakedRef.current = { start: s0, end: e0, quality: aSpeed.quality };
+        if (!frozen && kept >= 2) {
+          const ts: number[] = []; for (let t = s0; t <= (e0 ?? s0 + kept); t += 0.2) if (getBakedPoseAt(t)) ts.push(t);
+          if (ts.length > 1) frozen = trackIsStill(checkAnalyzedTrack(kept, ts[ts.length - 1] - ts[0], ts.map((t) => getBakedPoseAt(t))).motion, ts[ts.length - 1] - ts[0]);
+        }
+        if (frozen) { dropAiTrack?.(s0, e0); bakedRef.current = null; }
+        else bakedRef.current = { start: s0, end: e0, quality: aSpeed.quality };
       }
-      poseAt = getBakedPoseAt;
+      poseAt = frozen ? null : getBakedPoseAt;
     }
     const r = await runAnalysis(videoSrc, section, {
-      signal, player: playerTap, rate: aSpeed.rate, poseAt,
-      onProgress: (p: AnalysisProgress) => setProgress({ label: `${p.stage === 'Analyzing' ? `Finding the ball (${p.rate}× speed)` : p.stage}`, frac: p.frac }),
+      signal, player: playerTap, rate: aSpeed.rate, poseAt, skeletonQuality: aSpeed.quality,
+      onProgress: (p: AnalysisProgress) => setProgress({ label: `${p.stage === 'Analyzing' ? `Finding the ball${frozen ? ' and the skeleton' : ''} (${p.rate}× speed)` : p.stage}`, frac: p.frac }),
     });
-    setAiAnalytics({ result: r });
-    return r;
-  }, [videoSrc, section, playerTap, aSpeed, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt]);
+    const out = frozen ? { ...r, skeletonFromPlayback: true } : r;
+    setAiAnalytics({ result: out });
+    return out;
+  }, [videoSrc, section, playerTap, aSpeed, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack]);
 
   const onAnalyze = async () => {
     if (busy) return;
@@ -436,6 +456,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         </div>
       )}
       {error && <p role="alert" style={{ ...note, color: '#c62828' }}>{showLabels ? error : '!'}</p>}
+      {result?.skeletonFromPlayback && showLabels && <p role="status" data-testid="aa-skeleton-playback" style={note}>This phone froze the picture during the skeleton step, so the skeleton was read while the video played.</p>}
       {result?.heatMs === null && showLabels && <p role="status" data-testid="aa-older-ball" style={note}>This device is too slow for our new ball model, so the older one was used.</p>}
       {result?.stoppedEarly && showLabels && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
       {result && showLabels && (

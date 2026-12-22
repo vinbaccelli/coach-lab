@@ -16,6 +16,12 @@ export const NET_POST_OFFSET = 0.914;
 export const NET_POST_HEIGHT = 1.07;
 export const NET_CENTRE_HEIGHT = 0.914;
 
+/**
+ * The net's own posts stand 0.914 m outside the DOUBLES sideline (1.372 m further out). A singles match on a doubles net adds thin
+ * singles sticks at NET_POST_OFFSET. Which of the two was marked is found from the other marks (KNOWN_ISSUES 117).
+ */
+export const DOUBLES_POST_OFFSET = NET_POST_OFFSET + 1.372;
+
 export interface World { x: number; y: number; z: number }
 
 /** Net marks (x across the court, y along it, z up; metres). */
@@ -60,6 +66,14 @@ export interface CameraCalibration {
   raisedRmsPx: number | null;
   /** The mark to redo: with 6+ floor marks the one whose removal fits the rest best, else the largest residual. */
   worst: { name: MarkName; px: number };
+  /** The posts that were marked: their distance outside the singles sideline (m). */
+  postOffset: number;
+}
+
+/** markWorld with the posts `post` m outside the singles sideline. */
+function markWorldAt(name: MarkName, post: number): World {
+  const w = markWorld(name);
+  return name.startsWith('net_left') ? { ...w, x: -post } : name.startsWith('net_right') ? { ...w, x: SINGLES_WIDTH + post } : w;
 }
 
 function solve3(A: number[][], b: number[]): number[] | null {
@@ -75,7 +89,7 @@ function solve3(A: number[][], b: number[]): number[] | null {
 }
 
 /** Floor homography from floor marks (court metres -> image px), or null. */
-function floorFit(marks: Mark[]): { toImage: Mat3; toCourt: Mat3 } | null {
+function floorFit(marks: Mark[], markWorld: (n: MarkName) => World): { toImage: Mat3; toCourt: Mat3 } | null {
   const crt = marks.map((m) => { const w = markWorld(m.name); return { x: w.x, y: w.y }; });
   const img = marks.map((m) => m.image);
   const toImage = solveHomography(crt, img);
@@ -83,11 +97,27 @@ function floorFit(marks: Mark[]): { toImage: Mat3; toCourt: Mat3 } | null {
   return toImage && toCourt ? { toImage, toCourt } : null;
 }
 
+/** The summed squared error of every mark (px²). */
+const totalError = (c: CameraCalibration) => c.rmsPx ** 2 * c.floorMarks + (c.raisedRmsPx !== null ? c.raisedRmsPx ** 2 * c.raisedMarks : 0);
+
+/**
+ * The camera from the marks. The posts can be the singles sticks or the net's own posts further out: both are fitted and the one that
+ * agrees with the other marks is kept (the singles sticks when the marks cannot tell).
+ */
 export function calibrateCamera(marks: Mark[]): CameraCalibration | null {
+  const singles = calibrateWithPosts(marks, NET_POST_OFFSET);
+  if (!marks.some((m) => m.name.startsWith('net_left') || m.name.startsWith('net_right'))) return singles;
+  const doubles = calibrateWithPosts(marks, DOUBLES_POST_OFFSET);
+  if (!singles || !doubles) return singles ?? doubles;
+  return totalError(doubles) < 0.8 * totalError(singles) - 0.01 ? doubles : singles;
+}
+
+function calibrateWithPosts(marks: Mark[], post: number): CameraCalibration | null {
+  const markWorld = (n: MarkName) => markWorldAt(n, post);
   const floor = marks.filter((m) => markWorld(m.name).z === 0);
   const raised = marks.filter((m) => markWorld(m.name).z > 0);
   if (floor.length < 4) return null;
-  const fit = floorFit(floor);
+  const fit = floorFit(floor, markWorld);
   if (!fit) return null;
   const { toImage, toCourt } = fit;
 
@@ -106,7 +136,7 @@ export function calibrateCamera(marks: Mark[]): CameraCalibration | null {
     let blame: { name: MarkName; px: number; rest: number } | null = null;
     for (let i = 0; i < floor.length; i++) {
       const rest = floor.filter((_, j) => j !== i);
-      const h = floorFit(rest);
+      const h = floorFit(rest, markWorld);
       if (!h) continue;
       let restSse = 0;
       for (const m of rest) { const w = markWorld(m.name); const q = applyH(h.toImage, { x: w.x, y: w.y }); if (!q) { restSse = Infinity; break; } restSse += (q.x - m.image.x) ** 2 + (q.y - m.image.y) ** 2; }
@@ -150,7 +180,7 @@ export function calibrateCamera(marks: Mark[]): CameraCalibration | null {
       raisedRmsPx = P ? Math.sqrt(rs / raised.length) : null;
     }
   }
-  return { toCourt, toImage, P, floorMarks: floor.length, raisedMarks: raised.length, rmsPx, raisedRmsPx, worst };
+  return { toCourt, toImage, P, floorMarks: floor.length, raisedMarks: raised.length, rmsPx, raisedRmsPx, worst, postOffset: post };
 }
 
 /** The floor part as the Calibration of court.ts (speed, bounces on the floor). */
@@ -184,7 +214,7 @@ export function courtLines(c: CameraCalibration): Array<[Pt, Pt]> {
     [{ x: 0, y: 0, z: 0 }, { x: 0, y: L, z: 0 }], [{ x: W, y: 0, z: 0 }, { x: W, y: L, z: 0 }],
     [{ x: 0, y: NET_Y - S, z: 0 }, { x: W, y: NET_Y - S, z: 0 }], [{ x: 0, y: NET_Y + S, z: 0 }, { x: W, y: NET_Y + S, z: 0 }],
     [{ x: W / 2, y: NET_Y - S, z: 0 }, { x: W / 2, y: NET_Y + S, z: 0 }],
-    [NET_POINTS.net_left_base, NET_POINTS.net_right_base],
+    [markWorldAt('net_left_base', c.postOffset), markWorldAt('net_right_base', c.postOffset)],
   ];
   const out: Array<[Pt, Pt]> = [];
   for (const [a, b] of ground) {
@@ -192,7 +222,7 @@ export function courtLines(c: CameraCalibration): Array<[Pt, Pt]> {
     if (pa && pb) out.push([pa, pb]);
   }
   if (c.P) {
-    const top = [NET_POINTS.net_left_top, NET_POINTS.net_centre_top, NET_POINTS.net_right_top].map((w) => projectPoint(c.P!, w));
+    const top = [markWorldAt('net_left_top', c.postOffset), NET_POINTS.net_centre_top, markWorldAt('net_right_top', c.postOffset)].map((w) => projectPoint(c.P!, w));
     if (top[0] && top[1] && top[2]) out.push([top[0], top[1]], [top[1], top[2]]);
   }
   return out;

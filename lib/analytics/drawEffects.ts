@@ -214,6 +214,12 @@ export function drawPlacementMap(ctx: CanvasRenderingContext2D, stats: RallyStat
   line({ x: Wd / 2, y: net - SERVICE_LINE_FROM_NET }, { x: Wd / 2, y: net + SERVICE_LINE_FROM_NET });
   ctx.strokeStyle = 'rgba(255,255,255,1)'; ctx.lineWidth = Math.max(1.5, u * 0.22);
   line({ x: -dx - 0.4, y: net }, { x: Wd + dx + 0.4, y: net });
+  // Bounces of no shot of this player (the other player's balls): small white dots under the coloured ones.
+  for (const b of stats.otherBounces) {
+    if (b.t > t) continue;
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath(); ctx.arc(cx(b.court.x), cy(b.court.y), u * 0.32, 0, Math.PI * 2); ctx.fill();
+  }
   const newest = landed[landed.length - 1];
   for (const s of landed) {
     const c = s.landing!.court!;
