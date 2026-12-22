@@ -88,3 +88,30 @@ Teacher run (offline, every frame, verifier + far step), share of 0.1 s moments 
 - IMG_6768: our verifier (trained with 2 balls from this clip) drops the ball: candidates per frame 2.43 -> 0.53, pieces 31 -> 11. Without it the track goes to the stands (yellow shirts, a souvenir ball): 64 of 92 shown moments. A clutter-cell filter on all finders removes the stands (18 -> 0 moments) but does not add ball time (41 -> 23 shown). Not shipped.
 - Most missing time on every clip is the FAR half: the ball near the far player (e.g. IMG_6768 2.0 s: ball at the far racket, no candidate). The far step helps (IMG_6664 3 -> 7 of 16) but is far from complete.
 - Ground truth so far: IMG_3904 colour truth (330 frames), IMG_6664 16 far points, IMG_6768 20 points. Next: dense truth (every 0.1 s of every rally) on all 4 clips, then our own whole-picture heatmap detector trained on it, scored as % of rally time on the ball, leave-one-clip-out.
+
+**Correction to E5 (2026-12-22, every shown position checked by eye).** The shares above counted ANY track, right or wrong. Share of all 0.1 s moments with the track on the ball in play: IMG_6664 197/462 = 43% (197 of 246 shown positions right), IMG_6705 62/279 = 22% (62 of 190: most of the rest are giant souvenir balls held by fans), IMG_6768 at most 23/319 = 7% (18 of 41 are in the stands). Moments without a ball in view are in the denominator too, so the share of RALLY time is somewhat higher; not yet known. Labels: `ml/ball/data/truth/`.
+
+## E6 (2026-12-22): own whole-picture heatmap detector, first version, leave-one-clip-out
+Code: `ml/ball/heatmap.py` (`HeatNet`, 113k parameters, own architecture, weights trained from zero on our own footage only), `ml/ball/heat_extract.py` (training pictures), `ml/ball/heat_run.py` (over a whole clip), `ml/ball/heat_join.ts` (through the app's own `trackBall` + `chooseBallPieces`). 16 min of training per run on 4 CPU cores, 541 labelled frames in all; each clip below was scored by a run that never saw it.
+
+| Held-out clip | Strongest place is the ball | Ball in the 3 strongest |
+|---|---|---|
+| IMG_6664 | 74/99 | 86/99 |
+| IMG_6705 | 30/62 | 56/62 |
+| IMG_6768 | 19/20 | 20/20 |
+| IMG_3904 | 50/83 | 72/83 |
+| IMG_6664, 16 hand-marked far balls | 10/16 | 11/16 |
+
+Those labels lean towards moments the old finders had found, so the whole-clip check matters more. Detector alone (peaks >= 0.3) through the app's tracker, sampled every 0.1 s; correctness = 72 evenly spaced shown positions per clip judged by eye (ball centre within 10 px of the shown place):
+
+| Clip | Moments | Track shown: today -> new | New: right in the sample | On the ball, share of ALL moments: today -> new (estimate) |
+|---|---|---|---|---|
+| IMG_6664 | 462 | 247 -> 306 | 61/72 (85%) | 43% -> 56% |
+| IMG_6705 | 279 | 190 -> 225 | 62/72 (86%) | 22% -> 69% |
+| IMG_6768 | 319 | 41 -> 264 | 61/72 (85%) | at most 7% -> 70% |
+| IMG_3904 | 219 | 84 -> 174 | 68/72 (94%) | at most 38% -> 75% |
+
+Caveats: one judge (by eye), about +-8 points of sampling error on the correctness; moments with no ball in view stay in the denominator; "today" uses the shipped verifier, which was trained on these clips too (a head start for today). Known balls that today's track has and the new one loses: IMG_6664 174 of 197 kept, IMG_3904 291 of 330 (today 322). Adding today's candidates to the new ones did not help. Thresholds 0.2 and 0.4 were also tried; 0.3 was the middle.
+Remaining mistakes: rackets with yellow strings, fans' souvenir balls, the stands, and the tracker bridging or smoothing across a hit or a bounce (position 10-15 px off).
+Labels added from this check: `ml/ball/data/truth/` (172 new ball positions, 13 new wrong spots).
+Not in the app: 7.1 G multiply-adds per 1280x720 picture is too heavy for a phone. `HeatNetLite` (24k parameters, 1.6 G) is being trained next; the app already ships TensorFlow.js, which could run it with our own weights.
