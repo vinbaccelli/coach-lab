@@ -154,3 +154,23 @@ for (const slow of [1, 4]) {
     assert.equal(crossingHeights(a, slow).length, 0, 'without the court: no number for it');
   });
 }
+
+for (const slow of [1, 4]) {
+  test(`3D: court marked, the far bounce NOT seen: the player's crossing gets its height from the ball seen right after the hit (slow ${slow})`, () => {
+    const cal = calibrateCamera(NAMES.map((name): Mark => ({ name, image: projectPoint(TRUE_P, markWorld(name))! })))!;
+    // The followed player hits from the near baseline at 1 m toward the far court (lands 0.84 s later, not seen).
+    const vy = 25, T = 0.84, vz = (4.905 * T * T - 1) / T, apexTrue = 1 + (vz * vz) / (2 * G);
+    const tHit = 1;
+    const pts = [];
+    for (let s = 0.05; s <= 0.6 + 1e-9; s += 1 / 60) {
+      const p = projectPoint(TRUE_P, { x: 4.1, y: 0 + vy * s, z: 1 + vz * s - 4.905 * s * s })!;
+      pts.push({ t: tHit + s * slow, x: p.x, y: p.y, score: 0.9, interpolated: false });
+    }
+    const piece = { track: 1, start: pts[0].t, end: pts[pts.length - 1].t, confidence: 0.9, rmsPx: 1, fitX: { t0: 0, s: 1, coef: [0] }, fitY: { t0: 0, s: 1, coef: [0] }, points: pts };
+    const a = { ...rally([shot(1, tHit), shot(2, tHit + 2.5 * slow)], []), ball: { segments: [piece], events: [] } } as unknown as AnalyticsResult;
+    const c = crossingHeights(a, slow, { cal }).find((x) => x.t0 === tHit);
+    assert.ok(c && c.source === '3d', `found: ${JSON.stringify(crossingHeights(a, slow, { cal }))}`);
+    assert.ok(Math.abs(c!.apexM - apexTrue) < 0.05, `${c!.apexM.toFixed(3)} vs ${apexTrue.toFixed(3)}`);
+    assert.equal(crossingHeights(a, slow).length, 0, 'without the court: no number (the bounce is needed)');
+  });
+}

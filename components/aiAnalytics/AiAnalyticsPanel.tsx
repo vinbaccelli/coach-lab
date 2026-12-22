@@ -400,6 +400,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       if (!stats.shots.some((x) => x.landing)) return 'needs the bounce after a hit · mark it (Contact and bounce)';
       return slow === 1 ? 'slow motion? set it below' : 'flight time out of range: check the bounce';
     }
+    // Without the court marked a height needs the bounce, and from behind the far bounce is rarely seen (2026-12-22).
+    if (e.key === 'maxHeight' && st.options.maxHeight && stats && !cal?.P && stats.crossings.length < stats.shots.length) return 'mark the court: a height on every crossing';
     // The net taps are already set, so this row only switches: say where to change them (it opened nothing before).
     if (e.key === 'netClearance' && !st.options.netClearance && !cal?.P && netOnly) return 'net taps set · tap to check them';
     return e.hint ?? null;

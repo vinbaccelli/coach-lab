@@ -167,7 +167,10 @@ export function crossingHeights(a: AnalyticsResult, slow = 1, opts: CrossingOpti
     // The user said this shot has no bounce: a volley, or the bounce is not in the video.
     const noBounce = !!start && saidNoBounce(manual, start.t, k);
     const flights = noBounce ? [] : bs;
-    const c = start ? byTime(a, k, start, end, flights, noBounce) : P ? by3d(a, k, P, flights[0]?.t ?? end?.t ?? null, flights.length > 0, from, to, end?.who ?? null, playerNear) : null;
+    let c = start ? byTime(a, k, start, end, flights, noBounce) : P ? by3d(a, k, P, flights[0]?.t ?? end?.t ?? null, flights.length > 0, from, to, end?.who ?? null, playerNear) : null;
+    // A known hit whose bounce was not seen (from behind: the far bounce, 2026-12-22 "many heights not detected between the two
+    // players' strokes"): with the court marked, the 3D fit of the ball seen right after the hit.
+    if (!c && start && P) c = by3dAfter(a, k, P, start, Math.min(flights[0]?.t ?? Infinity, end?.t ?? Infinity, start.t + 2.6 * k), playerNear);
     if (c) out.push(c);
   };
   if (!turns.length) return out;
@@ -272,6 +275,37 @@ function by3d(a: AnalyticsResult, k: number, P: NonNullable<CameraCalibration['P
     const img = projectPoint(P, top);
     if (!img) continue;
     return { t0: null, t1: endT, apexM: top.z, apex: { t: Math.max(tTop, obs[0].t), image: img }, source: '3d' };
+  }
+  return null;
+}
+
+/**
+ * The highest point from the 3D fit, for a crossing whose start (a hit) is known but whose bounce was not seen: the ball seen in
+ * the first part of the flight after the hit (up to FIT_WINDOWS_S), when one gravity arc explains it, going away from the hitter's
+ * side, with its top inside the seen part or a little after it.
+ */
+function by3dAfter(a: AnalyticsResult, k: number, P: NonNullable<CameraCalibration["P"]>, start: Turn, until: number, playerNear: boolean): CrossingHeight | null {
+  const from = start.t + SKIP_AFTER_CONTACT * k;
+  // Away from the hitter: the player's side is court y < NET_Y when they are near.
+  const awayFromNear = (start.who === 'player') === playerNear;
+  for (const w of FIT_WINDOWS_S) {
+    const seen = flightPixels(a, from, Math.min(until, from + w * k));
+    if (seen.length < FIT_MIN_POINTS || seen[0].t - from > 0.15 * k) continue;
+    const step = Math.max(1, Math.ceil(seen.length / FIT_MAX_POINTS));
+    const obs = seen.filter((_, i) => i % step === 0 || i === seen.length - 1);
+    const fit = fitFlight(P, obs, k, { maxRmsPx: 4 });
+    if (!fit) continue;
+    const { arc } = fit;
+    if ((arc.v.y > 0) !== awayFromNear) continue;
+    const z0 = arcAt(arc, obs[0].t).z;
+    if (!(z0 > 0.2 && z0 < 3)) continue; // it starts at racket height
+    const tTop = arc.t0 + (arc.v.z / G) * k;
+    if (tTop < obs[0].t || tTop > obs[obs.length - 1].t + APEX_EXTRAPOLATE_S * k) continue;
+    const top = arcAt(arc, tTop);
+    if (!(top.z > 0.3 && top.z <= MAX_PLAUSIBLE_APEX_M)) continue;
+    const img = projectPoint(P, top);
+    if (!img) continue;
+    return { t0: start.t, t1: null, apexM: top.z, apex: { t: tTop, image: img }, source: '3d' };
   }
   return null;
 }
