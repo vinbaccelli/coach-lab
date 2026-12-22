@@ -82,3 +82,9 @@ Slim vs full model on the far test: AUC 0.993 vs 0.997, clutter passing at the 8
 | IMG_3904 near ball on the track (330) | 273 (57 wrong) | 272 (58 wrong) |
 | No-ball clips (third-party, evaluation only), time a ball is drawn | 57% / 43% | 56% / 31% |
 Cost, Chromium desktop, IMG_6664 16-26 s at 0.5x: ball pass 20 s -> 40 s (the app slowed playback 0.5x -> 0.25x and still read all 420 pictures), whole AI Analytics 163 s -> 188 s. Not timed on a phone yet.
+
+## E5 (2026-12-22): where the rally ball is lost on the 4 back-view clips
+Teacher run (offline, every frame, verifier + far step), share of 0.1 s moments with a ball on the chosen track: IMG_6664 53%, IMG_6705 68%, IMG_6768 13%.
+- IMG_6768: our verifier (trained with 2 balls from this clip) drops the ball: candidates per frame 2.43 -> 0.53, pieces 31 -> 11. Without it the track goes to the stands (yellow shirts, a souvenir ball): 64 of 92 shown moments. A clutter-cell filter on all finders removes the stands (18 -> 0 moments) but does not add ball time (41 -> 23 shown). Not shipped.
+- Most missing time on every clip is the FAR half: the ball near the far player (e.g. IMG_6768 2.0 s: ball at the far racket, no candidate). The far step helps (IMG_6664 3 -> 7 of 16) but is far from complete.
+- Ground truth so far: IMG_3904 colour truth (330 frames), IMG_6664 16 far points, IMG_6768 20 points. Next: dense truth (every 0.1 s of every rally) on all 4 clips, then our own whole-picture heatmap detector trained on it, scored as % of rally time on the ball, leave-one-clip-out.
