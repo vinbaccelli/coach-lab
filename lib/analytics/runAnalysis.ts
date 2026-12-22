@@ -26,6 +26,7 @@ import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
 import { ColorBallFinder } from '@/lib/analytics/ball/colorBlob';
 import { verifyCandidates } from '@/lib/analytics/ball/ballVerifier';
 import { FarBallFinder } from '@/lib/analytics/ball/farBall';
+import { HEAT_MAX_MS, HeatBallFinder, heatRates, withHeat } from '@/lib/analytics/ball/heatBall';
 import { SMALL_MAX_W } from '@/lib/analytics/ball/smallBall';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
@@ -52,6 +53,11 @@ const BRIGHT_WEIGHT = 1.2;
  */
 export const FAR_BALL_ON = true;
 const FAR_WEIGHT = 0.8;
+/**
+ * Our own whole-picture detector (lib/analytics/ball/heatBall.ts, docs/BALL_BASELINE E6-E7). When the device can run it, its places
+ * lead, the older finders only fill in where it saw nothing, and the far-ball step (which it replaces) is not run.
+ */
+export const HEAT_BALL_ON = true;
 /** No frame for this long (and not inside a skeleton call) = playback has stalled: try to resume it. */
 const STALL_MS = 6000;
 /** At the end of the section the last frame may never arrive: finish after this long without one. */
@@ -83,6 +89,9 @@ export interface AnalyticsResult {
   poseMs: number;
   /** The video stopped delivering frames on this device: `end` is where the analysis got to, not the section's end. */
   stoppedEarly: boolean;
+  /** Our whole-picture ball detector's time per picture on this device (ms); null = it could not run or was too slow, the older
+   *  finders were used. Missing in analyses made before 2026-12-22. */
+  heatMs?: number | null;
 }
 
 export interface AnalysisProgress { frac: number; rate: number; stage: string }
@@ -108,6 +117,7 @@ export async function runAnalysis(
   const report = (p: AnalysisProgress) => opts.onProgress?.(p);
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = src;
+  let heat: HeatBallFinder | null = null;
   try {
     await new Promise<void>((res, rej) => { v.onloadedmetadata = () => res(); v.onerror = () => rej(new Error('This browser could not open the video.')); });
     if (typeof v.requestVideoFrameCallback !== 'function') throw new Error('This browser cannot read exact video frames (requestVideoFrameCallback).');
@@ -128,7 +138,14 @@ export async function runAnalysis(
     if (!ctx) throw new Error('No 2D canvas available.');
     // The far ball is 1-4 px at full resolution and gone at 640 wide: our far-ball model reads the full picture (up to 1280).
     const fscale = Math.min(1, SMALL_MAX_W / vw), fw = Math.round(vw * fscale), fh = Math.round(vh * fscale);
-    const far = FAR_BALL_ON && fw > cw ? (() => {
+    heat = HEAT_BALL_ON ? await HeatBallFinder.create(fw, fh) : null;
+    let heatMs = Infinity;
+    if (heat) {
+      report({ frac: 0, rate: analysisRates(opts.rate)[0], stage: 'Loading the ball model…' });
+      heatMs = await heat.warmUp().catch(() => Infinity);
+      if (heatMs > HEAT_MAX_MS) { heat.dispose(); heat = null; } // too slow here: it would read too few pictures to follow the ball
+    }
+    const far = !heat && FAR_BALL_ON && fw > cw ? (() => {
       const fc = document.createElement('canvas'); fc.width = fw; fc.height = fh;
       const fctx = fc.getContext('2d', { willReadFrequently: true });
       return fctx ? { fctx, finder: new FarBallFinder(fw, fh) } : null;
@@ -137,7 +154,7 @@ export async function runAnalysis(
     const secStart = Math.max(0, section.start ?? 0);
     const secEnd = Math.min(Number.isFinite(v.duration) ? v.duration : Infinity, section.end ?? Infinity);
     if (!(secEnd > secStart + 0.2)) throw new Error('The section is too short: set the end after the start.');
-    const RATES = analysisRates(opts.rate);
+    const RATES = heat ? heatRates(analysisRates(opts.rate), heatMs) : analysisRates(opts.rate);
     const external = opts.poseAt ?? null;
     report({ frac: 0, rate: RATES[0], stage: external ? 'Loading the video…' : 'Loading the skeleton model…' });
     await new Promise<void>((res) => { v.onseeked = () => res(); v.currentTime = secStart; setTimeout(res, 3000); });
@@ -165,6 +182,7 @@ export async function runAnalysis(
     let poseRunning = false;
     let holdStill = true;
     let stoppedEarly = false;
+    let over = false;
     let watchdog = 0;
     try {
     await new Promise<void>((resolve, reject) => {
@@ -203,6 +221,8 @@ export async function runAnalysis(
           // Compare pictures about 0.05 s apart, whatever the frame rate (slow ball motion needs a longer gap).
           const fpsNow = dts.length > 5 ? 1 / Math.max(1e-3, median(dts.slice(-30))) : 30;
           const lag = detectionLag(fpsNow);
+          // Takes its copy of this picture now (before anything waits) and answers below.
+          const seen = heat?.step(v, lag).catch(() => null) ?? null;
           const slow = slowFinder.step(rgba);
           const bright = brightFinder.step(rgba).candidates.slice(0, BRIGHT_PER_FRAME).map((c) => ({ ...c, score: c.score * BRIGHT_WEIGHT }));
           const colour = colorFinder.step(rgba).candidates.map((q) => ({ ...q, score: q.score * 1.1 }));
@@ -227,6 +247,9 @@ export async function runAnalysis(
             }
             cands = checked.map((k) => ({ x: k.x / scale, y: k.y / scale, score: k.score }));
           }
+          const places = await seen;
+          if (over) return; // the section ended (or was cancelled) while the detector was answering
+          if (places) cands = withHeat(places.map((q) => ({ x: q.x / fscale, y: q.y / fscale, p: q.p })), cands);
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
           frames.push({ t: meta.mediaTime, candidates: cands });
           workMs = performance.now() - s0; // the ball step alone: the skeleton holds the video still, so it costs no frames
@@ -287,7 +310,7 @@ export async function runAnalysis(
       v.requestVideoFrameCallback(cb);
       v.play().catch(reject);
     });
-    } finally { window.clearInterval(watchdog); }
+    } finally { over = true; window.clearInterval(watchdog); }
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
     if (frames.length < 10) throw new Error('Too few video frames were read.');
 
@@ -308,9 +331,10 @@ export async function runAnalysis(
       start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
       frames, poses, fps, w: vw, h: vh, ball, shots,
       cuts: [...cutFinder.cuts],
-      ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly,
+      ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly, heatMs: heat ? Math.round(heatMs) : null,
     };
   } finally {
+    heat?.dispose();
     v.pause(); v.removeAttribute('src'); v.load();
   }
 }

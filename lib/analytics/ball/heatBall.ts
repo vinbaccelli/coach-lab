@@ -1,0 +1,138 @@
+/**
+ * AI Analytics — our own whole-picture ball detector in the browser (docs/BALL_BASELINE_2026-12-17.md E6).
+ *
+ * Three pictures about 0.05 s apart go in, a map of where the ball in play is comes out (half resolution). Own architecture, own
+ * weights trained from zero on our own recordings (ml/ball/heatmap.py). It runs on the graphics chip through TensorFlow.js,
+ * which the app already ships; a device where that fails keeps the older finders (runAnalysis.ts).
+ */
+import type * as TF from '@tensorflow/tfjs-core';
+
+export interface HeatLayer { dw: boolean; k: number; s: number; cin: number; cout: number; w: string; b: string }
+export interface HeatModel { threshold: number; stages: Record<'a' | 'b' | 'c' | 'd' | 'e' | 'o', HeatLayer[]> }
+export interface HeatPeak { x: number; y: number; p: number }
+
+function f32(b64: string): Float32Array {
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Float32Array(bytes.buffer);
+}
+
+/** The network on one input, 1 x h x w x 9 (oldest, middle, newest picture; RGB 0..1; h and w multiples of 8): 1 x h/2 x w/2 x 1 scores. */
+export class HeatNet {
+  private readonly layers: Record<string, Array<{ L: HeatLayer; w: TF.Tensor4D; b: TF.Tensor1D }>> = {};
+  constructor(private readonly tf: typeof TF, model: HeatModel) {
+    for (const [name, list] of Object.entries(model.stages)) {
+      this.layers[name] = list.map((L) => ({
+        L, b: tf.tensor1d(f32(L.b)),
+        w: tf.tensor4d(f32(L.w), L.dw ? [L.k, L.k, L.cin, 1] : [L.k, L.k, L.cin, L.cout]),
+      }));
+    }
+  }
+
+  private run(name: string, x: TF.Tensor4D, relu = true): TF.Tensor4D {
+    const tf = this.tf;
+    for (const { L, w, b } of this.layers[name]) {
+      const pad = L.k === 3 ? 1 : 0;
+      const y = L.dw ? tf.depthwiseConv2d(x, w, L.s, pad, 'NHWC', 1, 'floor') : tf.conv2d(x, w, L.s, pad, 'NHWC', 1, 'floor');
+      const z = tf.add(y, b) as TF.Tensor4D;
+      x = relu ? tf.relu(z) : z;
+    }
+    return x;
+  }
+
+  logits(x9: TF.Tensor4D): TF.Tensor4D {
+    const tf = this.tf;
+    return tf.tidy(() => {
+      const [old, mid, now] = tf.split(x9, 3, 3);
+      const x = tf.concat([x9, tf.sub(now, mid), tf.sub(mid, old)], 3) as TF.Tensor4D;
+      const up = (t: TF.Tensor4D, r: TF.Tensor4D) => tf.image.resizeNearestNeighbor(t, [r.shape[1], r.shape[2]]);
+      const a = this.run('a', x), b = this.run('b', a), c = this.run('c', b);
+      const d = this.run('d', tf.concat([up(c, b), b], 3) as TF.Tensor4D);
+      return this.run('o', this.run('e', tf.concat([up(d, a), a], 3) as TF.Tensor4D), false);
+    });
+  }
+
+  dispose(): void { for (const l of Object.values(this.layers)) for (const q of l) { q.w.dispose(); q.b.dispose(); } }
+}
+
+/** The strongest places of a score map (w x h, before the sigmoid), full-picture pixels: local maxima of a 9x9 window, best first. Pure. */
+export function heatPeaks(z: ArrayLike<number>, w: number, h: number, threshold: number, max = 5): HeatPeak[] {
+  const zt = Math.log(threshold / (1 - threshold)), out: HeatPeak[] = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = z[y * w + x];
+    if (!(v >= zt)) continue;
+    let top = true;
+    for (let j = Math.max(0, y - 4); top && j <= Math.min(h - 1, y + 4); j++) for (let i = Math.max(0, x - 4); i <= Math.min(w - 1, x + 4); i++) {
+      const u = z[j * w + i];
+      if (u > v || (u === v && (j < y || (j === y && i < x)))) { top = false; break; }
+    }
+    if (top) out.push({ x: x * 2 + 1, y: y * 2 + 1, p: 1 / (1 + Math.exp(-v)) });
+  }
+  return out.sort((a, b) => b.p - a.p).slice(0, max);
+}
+
+/** The detector's places first; the older finders' only where it saw nothing near (`radius`), at `weight`. Pure. */
+export function withHeat(heat: readonly HeatPeak[], others: ReadonlyArray<{ x: number; y: number; score: number }>, radius = 8, weight = 0.7): Array<{ x: number; y: number; score: number }> {
+  return [...heat.map((q) => ({ x: q.x, y: q.y, score: Math.min(1, 0.3 + q.p) })),
+    ...others.filter((k) => !heat.some((q) => Math.hypot(q.x - k.x, q.y - k.y) < radius)).map((k) => ({ x: k.x, y: k.y, score: k.score * weight }))];
+}
+
+/**
+ * Slower than this per picture (ms), the detector is not used. The tracker needs at least 30 pictures per second of video (measured on
+ * our four back-view clips: 20 per second loses a tenth to a third of the known balls, 10 loses most); at the slowest reading speed,
+ * 0.1x, 30 per second is one every 333 ms, and the other finders need a part of it.
+ */
+export const HEAT_MAX_MS = 250;
+/** The reading speeds that leave the detector time for every picture of a 60 per second video (else the slowest one). Pure. */
+export function heatRates(rates: readonly number[], ms: number): number[] {
+  const ok = rates.filter((r) => ms <= 0.8 * (1000 / 60) / r);
+  return ok.length ? ok : [rates[rates.length - 1]];
+}
+
+/** The detector over a video, picture by picture. Keeps the last few pictures as canvases (light on phone memory). */
+export class HeatBallFinder {
+  private readonly prev: HTMLCanvasElement[] = [];
+  private readonly spare: HTMLCanvasElement[] = [];
+  private constructor(private readonly tf: typeof TF, private readonly net: HeatNet, private readonly threshold: number, private readonly w: number, private readonly h: number) {}
+
+  /** Null when this device cannot run it (no WebGL): the caller keeps the older finders. */
+  static async create(w: number, h: number): Promise<HeatBallFinder | null> {
+    try {
+      const [tf, , { HEAT_BALL_MODEL }] = await Promise.all([import('@tensorflow/tfjs-core'), import('@tensorflow/tfjs-backend-webgl'), import('@/lib/analytics/ball/heatBallWeights')]);
+      if (tf.getBackend() !== 'webgl' && !(await tf.setBackend('webgl'))) return null;
+      await tf.ready();
+      return new HeatBallFinder(tf, new HeatNet(tf, HEAT_BALL_MODEL), HEAT_BALL_MODEL.threshold, w, h);
+    } catch { return null; }
+  }
+
+  /** The likely balls in this picture (pixels of the w x h picture), compared with the ones `lag` and 2 x `lag` pictures ago. */
+  async step(source: CanvasImageSource, lag: number): Promise<HeatPeak[]> {
+    const { tf, w, h } = this, L = Math.max(1, lag), c = this.spare.pop() ?? document.createElement('canvas');
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    c.getContext('2d')!.drawImage(source, 0, 0, w, h);
+    this.prev.push(c);
+    let out: HeatPeak[] = [];
+    if (this.prev.length > 2 * L) {
+      const n = this.prev.length, H = Math.ceil(h / 8) * 8, W = Math.ceil(w / 8) * 8;
+      const z = tf.tidy(() => {
+        const x = tf.div(tf.concat([this.prev[n - 1 - 2 * L], this.prev[n - 1 - L], c].map((q) => tf.browser.fromPixels(q)), 2), 255) as TF.Tensor3D;
+        return this.net.logits(tf.expandDims(tf.pad(x, [[0, H - h], [0, W - w], [0, 0]]), 0) as TF.Tensor4D);
+      });
+      try { out = heatPeaks(await z.data(), W / 2, H / 2, this.threshold).filter((q) => q.x < w && q.y < h); } finally { z.dispose(); }
+    }
+    while (this.prev.length > 2 * L + 1) this.spare.push(this.prev.shift()!);
+    this.spare.length = Math.min(this.spare.length, 1);
+    return out;
+  }
+
+  /** Run it on empty pictures: the graphics programs get built before the video plays. Returns its time per picture (ms) on this device. */
+  async warmUp(): Promise<number> {
+    const c = document.createElement('canvas'), ms: number[] = []; c.width = this.w; c.height = this.h;
+    for (let i = 0; i < 7; i++) { const t0 = performance.now(); await this.step(c, 1); const d = performance.now() - t0; if (i >= 4) ms.push(d); else if (i === 3 && d > 4 * HEAT_MAX_MS) return d; } // hopeless: do not wait for three more
+    while (this.prev.length) this.spare.push(this.prev.shift()!);
+    this.spare.length = Math.min(this.spare.length, 1);
+    return ms.sort((x, y) => x - y)[1];
+  }
+
+  dispose(): void { this.net.dispose(); for (const c of [...this.prev, ...this.spare]) { c.width = 0; c.height = 0; } this.prev.length = 0; this.spare.length = 0; }
+}

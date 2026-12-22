@@ -436,6 +436,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         </div>
       )}
       {error && <p role="alert" style={{ ...note, color: '#c62828' }}>{showLabels ? error : '!'}</p>}
+      {result?.heatMs === null && showLabels && <p role="status" data-testid="aa-older-ball" style={note}>This device is too slow for our new ball model, so the older one was used.</p>}
       {result?.stoppedEarly && showLabels && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
       {result && showLabels && (
         <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces · skeleton on {result.frames.length ? Math.round(100 * Math.min(1, result.poses.length / result.frames.length)) : 0}% of frames</div>

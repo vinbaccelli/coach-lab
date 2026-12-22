@@ -1,6 +1,6 @@
 """Our own whole-picture ball detector, first version (2026-12-22): three pictures in, a map of where the ball in play is out
 (half resolution). Own architecture and weights, trained from zero only on our own footage and labels. PyTorch is tooling (BSD).
-HEAT=lite selects the light version. Leave-one-clip-out: python heatmap.py <held-out clip> <minutes> <out.pt> [threads]      (data: scratch gt/hm_<clip>.npy)
+HEAT=lite selects the light version. BG=1460,6490 adds clips with no ball in play, INIT=net.pt LR=6e-4 goes on from a trained one. Leave-one-clip-out: python heatmap.py <held-out clip> <minutes> <out.pt> [threads]      (data: scratch gt/hm_<clip>.npy)
 """
 import os, sys, time, json, math
 import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
@@ -58,14 +58,20 @@ def load(c):
     m = np.load(G + f'hm_{c}_meta.npz'); return np.load(G + f'hm_{c}.npy', mmap_mode='r'), m['P'], m['N']
 
 
-def batches(data, neg, pal, rng, n=32):
+def batches(data, neg, pal, rng, n=32, idle=None):
+    """idle: [(pictures n x 3 x h x w x 3, per picture the places the detector wrongly liked)] from clips with no ball in play."""
     yy, xx = np.mgrid[0:CROP, 0:CROP].astype(np.float32)
     names = list(data)
     while True:
         X, Y = [], []
         for _ in range(n):
             r = rng.random(); balls = []
-            if r < 0.15 and len(neg):
+            if idle and rng.random() < 0.3:
+                Fm, liked = idle[rng.integers(len(idle))]; k = rng.integers(len(Fm)); h, w = Fm.shape[2:4]
+                if liked[k] and rng.random() < 0.6: q = liked[k][rng.integers(len(liked[k]))]; x0, y0 = q[0] - rng.uniform(8, CROP - 8), q[1] - rng.uniform(8, CROP - 8)
+                else: x0, y0 = rng.uniform(0, w - CROP), rng.uniform(0, h - CROP)
+                x0, y0 = int(np.clip(x0, 0, w - CROP)), int(np.clip(y0, 0, h - CROP)); c = np.asarray(Fm[k, :, y0:y0 + CROP, x0:x0 + CROP]).astype(np.float32)
+            elif r < 0.15 and len(neg):
                 q = neg[rng.integers(len(neg))]; ox, oy = rng.integers(0, 33, 2); c = q[:, oy:oy + CROP, ox:ox + CROP].astype(np.float32)
             else:
                 Fm, P, _ = data[names[rng.integers(len(names))]]; k = rng.integers(len(P)); _, bx, by = P[k]; h, w = Fm.shape[2:4]
@@ -105,10 +111,12 @@ if __name__ == '__main__':
         for k in range(len(P)):
             x, y = int(P[k][1]), int(P[k][2]); q = np.asarray(Fm[k, 2, max(0, y - 2):y + 3, max(0, x - 2):x + 3]).reshape(-1, 3) / 255.0
             if len(q): pal.append(q[np.argmax((q[:, 0] + q[:, 1]) / 2 - q[:, 2])])
-    net = make(); opt = torch.optim.AdamW(net.parameters(), 2e-3, weight_decay=1e-3); it = batches(data, neg, np.array(pal), rng); t0 = time.time(); n = 0; run = 0
+    net = make(); opt = torch.optim.AdamW(net.parameters(), 2e-3, weight_decay=1e-3); idle = [(np.load(G + f'bg_{c}.npy', mmap_mode='r'), json.load(open(G + f'bg_{c}.json'))) for c in os.environ.get('BG', '').split(',') if c]
+    if os.environ.get('INIT'): net.load_state_dict(torch.load(os.environ['INIT']))
+    top = float(os.environ.get('LR', 2e-3)); it = batches(data, neg, np.array(pal), rng, idle=idle); t0 = time.time(); n = 0; run = 0
     print('held out', held, '| parameters', sum(p.numel() for p in net.parameters()), '| labelled frames', sum(len(d[1]) for d in data.values()), '| wrong spots', len(neg), flush=True)
     while (el := (time.time() - t0) / 60) < minutes:
-        for g in opt.param_groups: g['lr'] = 2e-3 * min(1, n / 100 + .05) * (0.5 + 0.5 * math.cos(math.pi * el / minutes)) + 1e-5
+        for g in opt.param_groups: g['lr'] = top * min(1, n / 100 + .05) * (0.5 + 0.5 * math.cos(math.pi * el / minutes)) + 1e-5
         x, y = next(it); net.train(); loss = focal(net(x), y); opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 5.); opt.step(); n += 1; run = .98 * run + .02 * float(loss)
         if n % 200 == 0: print(f'step {n} loss {run:.3f} {el:.1f} min', flush=True)
     torch.save(net.state_dict(), out); net.eval()

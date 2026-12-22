@@ -115,3 +115,30 @@ Caveats: one judge (by eye), about +-8 points of sampling error on the correctne
 Remaining mistakes: rackets with yellow strings, fans' souvenir balls, the stands, and the tracker bridging or smoothing across a hit or a bounce (position 10-15 px off).
 Labels added from this check: `ml/ball/data/truth/` (172 new ball positions, 13 new wrong spots).
 Not in the app: 7.1 G multiply-adds per 1280x720 picture is too heavy for a phone. `HeatNetLite` (24k parameters, 1.6 G) is being trained next; the app already ships TensorFlow.js, which could run it with our own weights.
+
+## E7 (2026-12-22): the light detector (HeatNetLite), leave-one-clip-out, with the 172 new labels
+24k parameters, 1.6 G multiply-adds per 1280x720 picture (first version: 7.1 G). 50 min of training per run, one core each. Same checks as E6; candidates as in the app (`withHeat`: the detector leads, the older finders fill in). Correctness: 48 evenly spaced shown positions per clip judged by eye, a new sample.
+
+| Held-out clip | Strongest place is the ball (labels) | Track shown: today -> E6 -> E7 | Right in the sample | On the ball, share of ALL moments: today -> E6 -> E7 (estimate) |
+|---|---|---|---|---|
+| IMG_6664 | 64/71 | 247 -> 306 -> 369 of 462 | 43/48 (90%) | 43% -> 56% -> 72% |
+| IMG_6705 | 68/104 | 190 -> 225 -> 248 of 279 | 43/48 (90%) | 22% -> 69% -> 80% |
+| IMG_6768 | 65/69 | 41 -> 264 -> 290 of 319 | 44/48 (92%) | at most 7% -> 70% -> 83% |
+| IMG_3904 | 38/75 | 84 -> 174 -> 195 of 219 | 43/48 (90%) | at most 38% -> 75% -> 80% |
+
+IMG_6664, 16 hand-marked far balls on the track: 8 today (this scoring) -> 10 -> 16 with the detector alone, 15 with the older finders filling in.
+Lost against today: IMG_3904 colour truth 322 -> 266 of 330 (the ball near the racket and just after a hit), IMG_6664 known balls 199 -> 190 of 212. Sampling error about +-9 points on the correctness; one judge.
+Remaining mistakes: souvenir balls held by fans (IMG_6705, 4 of its 5 mistakes), yellow racket strings, shadows on the near court (IMG_3904), hits.
+
+## E8 (2026-12-22): clay clips with almost no ball in play, and the model in the app
+**Found.** The E7-type model trained on all blue-court clips drew a "ball" on most of IMG_1460 (107 of 158 moments; today's app: 21) and IMG_6490 (140 of 315; today: 147). In the 72 checked positions only a handful were a ball: shirt logos, a sign's number, a leaf-like object on the clay. The model had only seen blue hard courts.
+**Change.** `heatmap.py` BG: 30% of the training crops come from those two clips as "no ball here" (60% of them at the places the model wrongly liked; moments near a real ball left out), 25 more minutes from the trained model.
+| Check (each on a clip that version never saw) | Before | After |
+|---|---|---|
+| IMG_1460 shown (trained with IMG_6490's background only) | 107/158 | 57/158 |
+| IMG_6490 shown (trained with IMG_1460's background only) | 140/315 | 134/315 |
+| IMG_6664 shown / far balls on track (detector alone, both backgrounds) | 377/462, 16/16 | 369/462, 15/16 |
+| IMG_6664 known balls on track | 187/212 | 180/212 |
+So one clay clip teaches only a little about another: an unseen clay court is still likely to show wrong balls (IMG_1460: 57 against 21 today). Real rallies on clay and other courts are needed.
+**Shipped weights** (`heatBallWeights.ts`, trained on every clip, so these are NOT held-out numbers): known balls on track at 0.3: IMG_6664 not run, IMG_6705 91/104, IMG_6768 68/69, IMG_3904 284/330; shown 238/279, 291/319, 199/219.
+**In the app.** `lib/analytics/ball/heatBall.ts` on TensorFlow.js WebGL (already a dependency): same scores as PyTorch within 1e-3 (`tests/heatBall.test.ts`), same places in Chromium's WebGL on three real pictures (probabilities equal to 3 decimals). It leads; the older finders fill in; the E4 far-ball step is not run. Pictures per second the tracker needs (IMG_6664 known balls of 212): 60/s 201, 30/s 185, 20/s 162, 10/s 67. So the detector is timed before the video plays, the reading speed is chosen to give it every picture, and above 250 ms per picture the older finders are used instead (the panel says so).
