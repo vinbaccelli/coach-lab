@@ -92,7 +92,7 @@ Teacher run (offline, every frame, verifier + far step), share of 0.1 s moments 
 **Correction to E5 (2026-12-22, every shown position checked by eye).** The shares above counted ANY track, right or wrong. Share of all 0.1 s moments with the track on the ball in play: IMG_6664 197/462 = 43% (197 of 246 shown positions right), IMG_6705 62/279 = 22% (62 of 190: most of the rest are giant souvenir balls held by fans), IMG_6768 at most 23/319 = 7% (18 of 41 are in the stands). Moments without a ball in view are in the denominator too, so the share of RALLY time is somewhat higher; not yet known. Labels: `ml/ball/data/truth/`.
 
 ## E6 (2026-12-22): own whole-picture heatmap detector, first version, leave-one-clip-out
-Code: `ml/ball/heatmap.py` (`HeatNet`, 113k parameters, own architecture, weights trained from zero on our own footage only), `ml/ball/heat_extract.py` (training pictures), `ml/ball/heat_run.py` (over a whole clip), `ml/ball/heat_join.ts` (through the app's own `trackBall` + `chooseBallPieces`). 16 min of training per run on 4 CPU cores, 541 labelled frames in all; each clip below was scored by a run that never saw it.
+Code: `ml/ball/heatmap.py` (`HeatNet`, 113k parameters, own architecture, weights trained from zero on our own footage only), `ml/ball/heat_extract.py` (training pictures), `ml/ball/heat_run.py` (over a whole clip), `ml/ball/heat_score.mjs` (through the app's own `trackBall` + `chooseBallPieces`). 16 min of training per run on 4 CPU cores, 541 labelled frames in all; each clip below was scored by a run that never saw it.
 
 | Held-out clip | Strongest place is the ball | Ball in the 3 strongest |
 |---|---|---|
