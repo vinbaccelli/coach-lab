@@ -10494,13 +10494,14 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
             maxWidth: 'calc(100vw - 24px)',
           }}
         >
-          <span>Loading…</span>
+          <span>Shrinking to {shrinkState.label}… {shrinkState.pct}%</span>
           <button
             type="button"
+            title="Opens the video at its full size instead"
             onClick={() => shrinkHandleRef.current.cancel()}
             style={{ border: '1px solid rgba(255,255,255,0.4)', background: 'transparent', color: '#fff', borderRadius: 8, padding: '4px 10px', fontSize: 12, cursor: 'pointer' }}
           >
-            Skip
+            Cancel shrinking
           </button>
         </div>
       )}

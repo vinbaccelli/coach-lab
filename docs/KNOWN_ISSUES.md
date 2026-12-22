@@ -2867,3 +2867,15 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Root cause.** Training footage is almost all blue hard court; the two clay clips teach what is not a ball there, but contain almost no ball in play.
 **Proposed fix.** Labelled rallies on clay, green and indoor courts (back view); and leaving out places on the followed player's torso (skeleton). Severity: medium (wrong balls drawn on such clips; the Fix bar can correct them).
 **Not known:** speed on a phone (the app measures it and falls back; docs/BALL_BASELINE E8).
+
+## 116 — AI Analytics on the iPhone: the skeleton is frozen for the whole clip, the map stays empty (DIAGNOSED, fix waiting for approval)
+**Symptom (the user, 2026-12-22, generated IMG_6768 video).** One pose for 31.7 s beside the moving player; the placement map had no dots. The ball track was right.
+**Evidence.** Three joints measured every 0.2-2.4 s in the video stay within 1.5 px, but the angles in the data column change by 1 degree and the player circle (drawn only where a pose exists within 0.1 s) is there throughout. So the pass stored a pose at every moment, all from the same picture. It is not 111 (one pose held across a gap).
+**Root cause.** AI Track's pass steps the page's video by seeking, and on this phone the picture it reads can stay the same while the time moves (known from 061 round 4 and 069; why WebKit does this is not known). The Metrics export refuses such a track (`checkAnalyzedTrack`, `lib/exportOverlay.ts`); AI Analytics (`AiAnalyticsPanel.tsx` `analyze`) uses it unchecked. The panel's "skeleton on N% of frames" counts poses, so it read high. The map draws only the landings of the followed player's shots, and shots need a moving skeleton: no shots, no dots.
+**Proposed fix.** (1) Check during the pass that the picture changes; if it does not, stop the pass. (2) Then take the skeleton in the ball pass, from its own playing video (which worked in the same run), at the chosen quality. (3) Say so in the panel. (4) Map: also show bounces that belong to no shot.
+
+## 117 — The court lines are off when the real (doubles) net posts are marked (DIAGNOSED, fix waiting for approval)
+**Symptom (the user, 2026-12-22).** The drawn lines lie beside the marked ones, about 20 px at the left.
+**Root cause.** `NET_POST_OFFSET` = 0.914 m outside the SINGLES line (singles sticks), while the dialog asks for "Net, left post". The usual posts stand 0.914 m outside the DOUBLES line (2.286 m from the singles line).
+**Evidence.** Real positions read from IMG_6768: with the outer posts the floor error is 26.0 px and the left sideline is drawn (182,559)-(406,350), as in the user's video; with the singles sticks of the same net 2.6 px and (198,562)-(422,351), on the real line. Bounce places, speeds, clearances and heights from such marks are wrong too.
+**Proposed fix.** Fit both kinds of post and keep the one that agrees with the other marks; say in the dialog which post is meant.
