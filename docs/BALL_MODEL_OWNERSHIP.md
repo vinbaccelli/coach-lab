@@ -18,6 +18,7 @@
 | Jannik_Sinner_in_960fps_Slow_Motion_-_12kgp-Tennis_720p.mp4 (= sinner.webm, sinner12.webm, sinner15.webm) | **third-party YouTube video, not ours** | **never training data; never committed to the repo; private debugging only** |
 
 | IMG_1460.mp4 (behind the player), IMG_6490.mp4 (side/front, from the stands) | architect's own phone recordings at tournaments, added 2026-12-21 (the architect: "recorded from the back" / "recorded from the side"). In `/home/user/raw-footage/` with checksums | training/eval OK (privacy line below) |
+| CLAY_side.mp4 (contains IMG_1460 as its last 16 s), CLAY_back.mp4 | sent by the architect 2026-12-22; confirmed 2026-12-23: "The clay videos are mine". In `/home/user/raw-footage/` with checksums | training/eval OK (privacy line below) |
 | Synthetic balls (ml/ball/far_train.py `synth`) | balls we render ourselves (size, motion blur, washed-out colour of real balls in our own clips) pasted on our own clips | training OK (ours) |
 
 Confirmed 2026-12-17 by the architect: IMG_3904, IMG_6664, IMG_6705, IMG_6768 and the Forehand clips are theirs. Still open: anyone filmed has agreed (privacy), before they enter a training set. IMG_1460 and IMG_6490 show professional players and spectators: the same open point applies before any clip or crop leaves Anglemotion.

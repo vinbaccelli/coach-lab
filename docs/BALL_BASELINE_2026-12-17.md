@@ -142,3 +142,38 @@ Remaining mistakes: souvenir balls held by fans (IMG_6705, 4 of its 5 mistakes),
 So one clay clip teaches only a little about another: an unseen clay court is still likely to show wrong balls (IMG_1460: 57 against 21 today). Real rallies on clay and other courts are needed.
 **Shipped weights** (`heatBallWeights.ts`, trained on every clip, so these are NOT held-out numbers): known balls on track at 0.3: IMG_6664 not run, IMG_6705 91/104, IMG_6768 68/69, IMG_3904 284/330; shown 238/279, 291/319, 199/219.
 **In the app.** `lib/analytics/ball/heatBall.ts` on TensorFlow.js WebGL (already a dependency): same scores as PyTorch within 1e-3 (`tests/heatBall.test.ts`), same places in Chromium's WebGL on three real pictures (probabilities equal to 3 decimals). It leads; the older finders fill in; the E4 far-ball step is not run. Pictures per second the tracker needs (IMG_6664 known balls of 212): 60/s 201, 30/s 185, 20/s 162, 10/s 67. So the detector is timed before the video plays, the reading speed is chosen to give it every picture, and above 250 ms per picture the older finders are used instead (the panel says so).
+
+## E9 (2026-12-23): labelled rallies on clay (NOT in the app yet)
+**New labels.** CLAY_back (42 s from behind the player, 60/s) and CLAY_side (its last 16 s are IMG_1460): 474 ball positions and 327 wrong spots, all checked by eye (`ml/ball/data/truth/CLAY_*`). The first round used 457 and 285; the rest were added after it.
+**Round 1:** 45 more minutes from the shipped weights, four versions, each tested on video it had not seen. The detector alone at 0.3, through the app's tracker.
+
+| Test | Shipped model (E8) | New |
+|---|---|---|
+| CLAY_back, second half, shown; version trained on its first half | 71/209, 35 of 48 right | 89/209, 42 of 48 right |
+| CLAY_back, second half, shown; version that saw only CLAY_side | 71/209 | 52/209 |
+| IMG_6664 (left out), shown | 369/462 | 381/462 |
+| IMG_6664, known balls / far balls on track | 180/212, 15/16 | 188/212, 15/16 |
+
+So on that half the ball is shown correctly at about 25% of all moments before and 37% after (one judge; many of these moments have no ball in play). **Learning helps on the same court, not yet on another clay court:** side-view clay did not help the back view, it made the model more careful. The IMG_6664 gain brings it back to E7's level (377 shown, 187 known), not beyond. IMG_6490 is not a fair test here (its background is in the training).
+Mistakes seen: the ball's shadow during a lob, the racket handle, marks in the clay. The shipped model also marks a ball that is darker than the sky where it was 3 pictures earlier. These places are labelled for round 2.
+**Home computer (from zero, 5000 steps, blue-court clips only):** IMG_6664 left out: 383/462 shown, 190/212 known, 16/16 far.
+**Round 2: rejected.** 45 more minutes with all clay labels, each blue-court clip left out in turn, compared with the E7 models that had not seen the clip either (detector alone, 0.3):
+
+| Left-out clip | Known balls: E7 -> round 2 | Shown: E7 -> round 2 | Moments where they disagree, judged by eye: E7 right / round 2 right |
+|---|---|---|---|
+| IMG_6705 | 100 -> 89 of 104 | 245 -> 243 of 279 | about 27 / 9, of 80 |
+| IMG_6768 | 69 -> 63 of 69 | 288 -> 281 of 319 | about 33 / 8, of 63 |
+| IMG_3904 | 291 -> 301 of 330 | 198 -> 201 of 219 | not judged |
+
+It is drawn to fans' souvenir balls, the crowd and a coach's racket with yellow strings. The number of moments shown hides this: it hardly changed. **Open question (answered in round 3):** the shipped update (E8, also extra training with "no ball" clips) was only tested on IMG_6664 left out, so it may have the same fault. Round 3 measures that.
+**Round 3: nothing to ship.** Four models, each without the clip it is tested on. Every moment where they disagree was judged by eye without knowing which model chose the place (380 places). "Right" includes the moments where all four agree, which were taken as right, not checked again.
+
+| Left-out clip | E7 | Live recipe (E8) | Gentle clay update | Wider view (`HeatNetDeep`, 64k parameters, from zero, with clay) |
+|---|---|---|---|---|
+| IMG_6705 right / wrong, of 279 moments | 209 / 36 | 206 / 44 | 198 / 59 | 210 / 44 |
+| IMG_6768 right / wrong, of 319 | 271 / 17 | 258 / 23 | 264 / 36 | 263 / 30 |
+
+The live update costs a little on blue courts (level on IMG_6705, 13 moments fewer on IMG_6768) and draws more wrong places than E7; in return it draws fewer wrong places on clay without a ball (E8). The wider view did not help. The mistakes are balls held by fans or hanging on the fence, a coach's racket, shoes and the crowd: things outside the rally.
+**Home computer** (from zero, 5000 steps, known balls / shown at 0.3): IMG_6664 190/212, 383/462; IMG_6768 66/69, 287/319; IMG_6705 93/104, 239/279; IMG_3904 232/330, 192/219. No better than E7.
+**Averaging the weights** before and after the clay training (E7 with the gentle update): IMG_6705 209 right / 44 wrong, IMG_6768 264 / 34, judged the same way: about level with the live model, not better.
+**Labels from the blind checks:** 85 more ball places and 151 more wrong spots on IMG_6705 and IMG_6768 (`ml/ball/data/truth/`), many of them the mistakes above. Being trained on now. The "known balls" of these two clips are therefore not comparable with earlier numbers.

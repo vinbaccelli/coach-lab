@@ -1,11 +1,11 @@
 """Our own whole-picture ball detector, first version (2026-12-22): three pictures in, a map of where the ball in play is out
 (half resolution). Own architecture and weights, trained from zero only on our own footage and labels. PyTorch is tooling (BSD).
-HEAT=lite selects the light version. BG=1460,6490 adds clips with no ball in play, INIT=net.pt LR=6e-4 goes on from a trained one. Leave-one-clip-out: python heatmap.py <held-out clip> <minutes> <out.pt> [threads]      (data: scratch gt/hm_<clip>.npy)
+HEAT=lite selects the light version, HEAT=deep the light one with a coarse level. BG=1460,6490 adds clips with no ball in play, INIT=net.pt LR=6e-4 goes on from a trained one, CLIPS=6664,...,cb the clips to use. Leave-one-clip-out: python heatmap.py <held-out clip> <minutes> <out.pt> [threads]      (data: scratch gt/hm_<clip>.npy)
 """
 import os, sys, time, json, math
 import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 G = '/tmp/claude-0/-home-user-coach-lab/331856e5-b882-5d3e-b731-7eb484c898c1/scratchpad/gt/'
-CLIPS = ['6664', '6705', '6768', '3904', 'fh', 'night']; CROP = 128
+CLIPS = os.environ.get('CLIPS', '6664,6705,6768,3904,fh,night').split(','); CROP = int(os.environ.get('CROP', 128))
 
 
 def blk(i, o, st=1): return nn.Sequential(nn.Conv2d(i, o, 3, st, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU(inplace=True))
@@ -37,8 +37,18 @@ class HeatNetLite(HeatNet):
         s.d = sep(96, 32); s.e = sep(56, 24); s.o = nn.Conv2d(24, 1, 1); nn.init.constant_(s.o.bias, -5.0)
 
 
+class HeatNetDeep(HeatNetLite):
+    """HeatNetLite with one more, coarse level (1/16): sees the surroundings (stands, a player's hand) for few extra multiplications."""
+    def __init__(s):
+        super().__init__(); s.f = nn.Sequential(sep(64, 96, 2), sep(96, 96), sep(96, 96)); s.g = sep(160, 64)
+    def forward(s, x):
+        x = torch.cat([x, x[:, 6:9] - x[:, 3:6], x[:, 3:6] - x[:, 0:3]], 1)
+        a = s.a(x); b = s.b(a); c = s.c(b); up = lambda t, r: F.interpolate(t, size=r.shape[2:], mode='nearest')
+        c = s.g(torch.cat([up(s.f(c), c), c], 1)); d = s.d(torch.cat([up(c, b), b], 1)); return s.o(s.e(torch.cat([up(d, a), a], 1))).squeeze(1)
+
+
 def make():
-    return HeatNetLite() if os.environ.get('HEAT') == 'lite' else HeatNet()
+    return {'lite': HeatNetLite, 'deep': HeatNetDeep}.get(os.environ.get('HEAT'), HeatNet)()
 
 
 def focal(z, y):
@@ -55,24 +65,27 @@ def target(balls, n=CROP // 2):
 
 
 def load(c):
-    m = np.load(G + f'hm_{c}_meta.npz'); return np.load(G + f'hm_{c}.npy', mmap_mode='r'), m['P'], m['N']
+    m = np.load(G + f'hm_{c}_meta.npz'); P, N = m['P'], m['N']
+    clip, _, frame = os.environ.get('UNTIL', '').partition(':')  # UNTIL=cb:1250: only this clip's pictures before that one (the rest is for testing)
+    if clip == c: k = int((P[:, 0] < int(frame)).sum()); N = N[:int(len(N) * k / len(P))]; P = P[:k]
+    return np.load(G + f'hm_{c}.npy', mmap_mode='r'), P, N
 
 
-def batches(data, neg, pal, rng, n=32, idle=None):
+def batches(data, neg, pal, rng, n=32 * 128 ** 2 // CROP ** 2, idle=None):
     """idle: [(pictures n x 3 x h x w x 3, per picture the places the detector wrongly liked)] from clips with no ball in play."""
     yy, xx = np.mgrid[0:CROP, 0:CROP].astype(np.float32)
-    names = list(data)
+    names = [c for c in CLIPS if c in data]; share = float(os.environ.get('IDLE', .3))  # a clip named twice in CLIPS is shown twice as often
     while True:
         X, Y = [], []
         for _ in range(n):
             r = rng.random(); balls = []
-            if idle and rng.random() < 0.3:
+            if idle and rng.random() < share:
                 Fm, liked = idle[rng.integers(len(idle))]; k = rng.integers(len(Fm)); h, w = Fm.shape[2:4]
                 if liked[k] and rng.random() < 0.6: q = liked[k][rng.integers(len(liked[k]))]; x0, y0 = q[0] - rng.uniform(8, CROP - 8), q[1] - rng.uniform(8, CROP - 8)
                 else: x0, y0 = rng.uniform(0, w - CROP), rng.uniform(0, h - CROP)
                 x0, y0 = int(np.clip(x0, 0, w - CROP)), int(np.clip(y0, 0, h - CROP)); c = np.asarray(Fm[k, :, y0:y0 + CROP, x0:x0 + CROP]).astype(np.float32)
             elif r < 0.15 and len(neg):
-                q = neg[rng.integers(len(neg))]; ox, oy = rng.integers(0, 33, 2); c = q[:, oy:oy + CROP, ox:ox + CROP].astype(np.float32)
+                q = neg[rng.integers(len(neg))]; ox, oy = rng.integers(0, 161 - CROP, 2); c = q[:, oy:oy + CROP, ox:ox + CROP].astype(np.float32)
             else:
                 Fm, P, _ = data[names[rng.integers(len(names))]]; k = rng.integers(len(P)); _, bx, by = P[k]; h, w = Fm.shape[2:4]
                 if r < 0.65: x0, y0 = bx - rng.uniform(8, CROP - 8), by - rng.uniform(8, CROP - 8)
@@ -97,7 +110,7 @@ def batches(data, neg, pal, rng, n=32, idle=None):
 def peaks(net, trip, k=5):
     """The k strongest places in a full picture: (x, y, probability)."""
     x = torch.from_numpy(np.asarray(trip).astype(np.float32).transpose(0, 3, 1, 2).reshape(1, 9, *trip.shape[1:3]) / 255.0)
-    H, W = x.shape[2:]; x = F.pad(x, (0, -W % 8, 0, -H % 8))
+    H, W = x.shape[2:]; x = F.pad(x, (0, -W % 16, 0, -H % 16))
     with torch.no_grad(): p = torch.sigmoid(net(x))[0]
     p = p * (F.max_pool2d(p[None, None], 9, 1, 4)[0, 0] == p); v, i = p.flatten().topk(k)
     return [(float(j % p.shape[1]) * 2 + 1, float(j // p.shape[1]) * 2 + 1, float(q)) for q, j in zip(v, i)]
@@ -113,13 +126,23 @@ if __name__ == '__main__':
             if len(q): pal.append(q[np.argmax((q[:, 0] + q[:, 1]) / 2 - q[:, 2])])
     net = make(); opt = torch.optim.AdamW(net.parameters(), 2e-3, weight_decay=1e-3); idle = [(np.load(G + f'bg_{c}.npy', mmap_mode='r'), json.load(open(G + f'bg_{c}.json'))) for c in os.environ.get('BG', '').split(',') if c]
     if os.environ.get('INIT'): net.load_state_dict(torch.load(os.environ['INIT']))
+    ema = float(os.environ.get('EMA', 0)); slow = {k: v.clone() for k, v in net.state_dict().items()}  # EMA=0.998: keep the running average of the weights, not the last step's
     top = float(os.environ.get('LR', 2e-3)); it = batches(data, neg, np.array(pal), rng, idle=idle); t0 = time.time(); n = 0; run = 0
     print('held out', held, '| parameters', sum(p.numel() for p in net.parameters()), '| labelled frames', sum(len(d[1]) for d in data.values()), '| wrong spots', len(neg), flush=True)
+    part = out + '.part'  # saved every 200 steps: the same command goes on from there after a restart
+    if os.path.exists(part): k = torch.load(part); net.load_state_dict(k['net']); opt.load_state_dict(k['opt']); slow, n, run = k['slow'], k['n'], k['run']; t0 -= k['el'] * 60; rng = np.random.default_rng(n); it = batches(data, neg, np.array(pal), rng, idle=idle); print('going on from step', n, flush=True)
     while (el := (time.time() - t0) / 60) < minutes:
         for g in opt.param_groups: g['lr'] = top * min(1, n / 100 + .05) * (0.5 + 0.5 * math.cos(math.pi * el / minutes)) + 1e-5
         x, y = next(it); net.train(); loss = focal(net(x), y); opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 5.); opt.step(); n += 1; run = .98 * run + .02 * float(loss)
-        if n % 200 == 0: print(f'step {n} loss {run:.3f} {el:.1f} min', flush=True)
+        if ema:
+            m = min(ema, n / (n + 10))
+            for k, v in net.state_dict().items(): slow[k] = slow[k] * m + v * (1 - m) if v.is_floating_point() else v.clone()
+        if n % 200 == 0:
+            print(f'step {n} loss {run:.3f} {el:.1f} min', flush=True)
+            torch.save({'net': net.state_dict(), 'opt': opt.state_dict(), 'slow': slow, 'n': n, 'run': run, 'el': el}, part + '.new'); os.replace(part + '.new', part)
+    if ema: net.load_state_dict(slow)
     torch.save(net.state_dict(), out); net.eval()
+    if os.path.exists(part): os.remove(part)
     if held in CLIPS:
         Fm, P, _ = load(held); ks = range(0, len(P), max(1, len(P) // 70)); h1 = h3 = 0
         for k in ks:
