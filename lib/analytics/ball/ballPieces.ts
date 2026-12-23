@@ -76,3 +76,58 @@ export function ballTurnsOnly(r: BallTrackResult, videoW: number): BallTrackResu
     && g.points.some((p) => Math.abs(p.t - e.t) <= 0.2 && Math.hypot(p.x - e.x, p.y - e.y) <= 0.025 * videoW));
   return { ...r, events: r.events.filter((e) => !e.small || on(e)) };
 }
+
+/**
+ * The checker (2026-12-23): a trail that is not sure is not shown. Judged by eye on two clips the detector had not seen, three models:
+ * nearly all wrong pieces were short or full of holes, and led nowhere: no piece before or after from which a ball could have come.
+ */
+export const SURE = {
+  /** A piece links to its neighbour when a ball at this speed (picture diagonals per second) gets from one to the other ... */
+  linkDiagPerS: 0.6,
+  /** ... within this time. */
+  linkS: 0.5,
+  /** Seen for less than this long (measured places / fps): short. */
+  shortS: 0.23,
+  /** Measured in fewer than this share of its pictures: full of holes. */
+  fill: 0.6, fillShort: 0.5,
+  /** Slower than this (diagonals per second) and alone: a mark, a hat, a ball in someone's hand. */
+  slow: 0.09,
+  /** Filled-in places across a longer hole than this (s) are guesses: right 38 times, wrong 47. */
+  holeS: 0.08,
+};
+
+/** Is `s` surely the ball? `chain` = the pieces that may be the ball, one at a time, in time order (`s` among them). */
+export function surePiece(s: BallSegment, chain: readonly BallSegment[], o: { fps: number; frameDiagPx: number }): boolean {
+  if (s.track >= 100000) return true; // the user's own
+  const seen = s.points.filter((p) => !p.interpolated), dur = s.end - s.start;
+  if (seen.length < 2) return false;
+  const leads = (a: BallSegment, b: BallSegment) => {
+    if (a === b || b.start - a.end > SURE.linkS || b.start - a.end < -PIECE_OVERLAP_S || a.start >= b.start) return false;
+    const e = a.points[a.points.length - 1], f = b.points[0];
+    return Math.hypot(f.x - e.x, f.y - e.y) <= SURE.linkDiagPerS * o.frameDiagPx * Math.max(0.03, b.start - a.end + 0.03);
+  };
+  const from = chain.some((a) => leads(a, s)), on = chain.some((b) => leads(s, b));
+  const short = seen.length < SURE.shortS * o.fps, fill = seen.length / Math.max(1, dur * o.fps + 1);
+  if (from && on) return true;
+  let path = 0;
+  for (let i = 1; i < s.points.length; i++) path += Math.hypot(s.points[i].x - s.points[i - 1].x, s.points[i].y - s.points[i - 1].y);
+  if (!from && !on && (short || fill < SURE.fill || path / Math.max(0.05, dur) < SURE.slow * o.frameDiagPx)) return false;
+  return !(short && fill < SURE.fillShort);
+}
+
+/**
+ * Only what is surely the ball: one piece at a time (chooseBallPieces), without the unsure ones, without places filled in across a long
+ * hole, and without turns that lie on nothing that is left.
+ */
+export function sureBall(r: BallTrackResult, o: { fps: number; w: number; h: number }): BallTrackResult {
+  const chain = chooseBallPieces(r.segments, o.w), d = { fps: o.fps, frameDiagPx: Math.hypot(o.w, o.h) };
+  const segments = chain.filter((s) => surePiece(s, chain, d)).map((s) => {
+    const seen = s.points.filter((p) => !p.interpolated);
+    const inHole = (t: number) => { let a = -Infinity, b = Infinity; for (const p of seen) { if (p.t <= t) a = p.t; else { b = p.t; break; } } return b - a > SURE.holeS; };
+    const points = s.points.filter((p) => !p.interpolated || !inHole(p.t));
+    return points.length === s.points.length ? s : { ...s, points };
+  });
+  if (segments.length === r.segments.length && segments.every((s) => r.segments.includes(s))) return r;
+  const events = r.events.filter((e) => segments.some((g) => e.t >= g.start - 0.2 && e.t <= g.end + 0.2 && g.points.some((p) => Math.abs(p.t - e.t) <= 0.2 && Math.hypot(p.x - e.x, p.y - e.y) <= 0.03 * o.w + d.frameDiagPx * Math.abs(p.t - e.t))));
+  return { ...r, segments, events };
+}

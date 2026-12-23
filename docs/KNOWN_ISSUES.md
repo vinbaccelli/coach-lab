@@ -2920,3 +2920,10 @@ IMG_6705 and IMG_6664 were looked at after the first version and led to four cor
 **Measured.** That video: 16 of 24 near-side landings (was 7), median 0.35 m from the other app's dots, no more bounces without a dot than before (4). The four back-view clips: the 29 known near-side bounces still 29, two more real ones found (looked at by eye), none wrong, strokes unchanged. The rule was tuned on these same videos.
 **Still open.** The far side of that court: the model sees the ball at 7 of 26 landings (training on other courts, docs/BALL_BASELINE_2026-12-17.md). Speeds from 30 pictures a second are not usable (0.5 to 3 times the other app's).
 
+## 121 — AI Analytics: the ball trail is drawn where there is no ball (FIXED in part, not checked on a phone)
+
+**What.** The trail also showed fans' balls, shoes, a coach's racket, and straight lines guessed across places where the ball was lost.
+**Measured, judged by eye without knowing the source.** The wrong places were nearly all on pieces that were short or full of holes and led nowhere, or were filled in across a hole of more than 0.08 s (right 38 times, wrong 47).
+**Fix.** The checker, `sureBall` (`lib/analytics/ball/ballPieces.ts`): of the pieces that may be the ball, one stays when a ball could have come from the piece before it and gone on to the next, or when it is long, well seen and moving. Places filled in across a long hole are left out and `ballTail` draws no line across them. A turn goes when nothing near it is left. What the user placed is never touched. Strokes are still read from everything the tracker found, so they do not change.
+**Measured after** (right / wrong places shown): see docs/BALL_BASELINE_2026-12-17.md, "The checker". The 29 known near-side bounces of the four back-view clips are all kept.
+**Still open.** 5 to 7 of 100 places shown are still wrong on blue courts, 10 of 100 on the green court. The trail has more gaps than before: on purpose.

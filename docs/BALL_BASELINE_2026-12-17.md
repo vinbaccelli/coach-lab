@@ -188,3 +188,13 @@ The live update costs a little on blue courts (level on IMG_6705, 13 moments few
 
 Five rounds, two network sizes and three kinds of extra labels all end at the same place, so the limit is the footage: six clips with a ball in play, two places.
 **Two rules without training, tried on those judged places and dropped:** "a spot that keeps coming back is not a ball" (real balls cross the same spots as often) and "a track that never comes down to the court is not a ball" (removes at most 8 of 39 wrong places, usually none, and costs right ones).
+**The checker (2026-12-23): show only what is surely the ball** (`sureBall`, KNOWN_ISSUES 121). Right / wrong places shown, judged by eye. The rules were made on IMG_6705 and IMG_6768; IMG_6664 and the comparison video (another court, 640x360, 30 pictures a second, never used for training) were first judged after the rules, then used once more to put lost real pieces back, so they are no longer fully unseen.
+
+| Clip | Model | Before | After |
+|---|---|---|---|
+| IMG_6705 | live | 206 / 44 (82%) | 208 / 14 (94%) |
+| IMG_6768 | live | 256 / 25 (91%) | 258 / 20 (93%) |
+| IMG_6664 | E7 | 91 / 14 (87%) | 90 / 5 (95%) |
+| Comparison video, green court | live | 43 / 24 (64%) | 43 / 5 (90%) |
+
+IMG_6705 and IMG_6768 were trained on for the live model, so those rows show the checker, not the model. The mark is 95% on clips the model has not seen.

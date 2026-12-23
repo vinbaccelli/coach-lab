@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseBallPieces, ballQuality } from '../lib/analytics/ball/ballPieces';
+import { chooseBallPieces, ballQuality, sureBall } from '../lib/analytics/ball/ballPieces';
+import { ballTail } from '../lib/analytics/effects';
 import { isBallColour } from '../lib/analytics/ball/colorBlob';
 import type { BallSegment } from '../lib/analytics/ball/track';
 
@@ -33,4 +34,43 @@ test('colorBlob: optic-yellow is the ball colour, court blue, white and grey are
   assert.equal(isBallColour(40, 90, 180), false);
   assert.equal(isBallColour(240, 240, 240), false);
   assert.equal(isBallColour(120, 120, 120), false);
+});
+
+// ── the checker: a trail that is not surely the ball is not shown ──
+const PW = 1280, PH = 720, FPS = 60;
+/** A straight flight from (x0,y0) at (vx,vy) px/s; `lost` = times (s from its start) without a sighting, filled in by the tracker. */
+const flight = (track: number, t0: number, dur: number, x0: number, y0: number, vx: number, vy: number, lost: [number, number] | null = null): BallSegment => {
+  const points = Array.from({ length: Math.round(dur * FPS) + 1 }, (_, i) => { const u = i / FPS; return { t: t0 + u, x: x0 + vx * u, y: y0 + vy * u, score: 0.7, interpolated: !!lost && u > lost[0] && u < lost[1] }; });
+  return { track, start: t0, end: points[points.length - 1].t, points, confidence: 0.8 } as unknown as BallSegment;
+};
+const checked = (segments: BallSegment[], events: unknown[] = []) => sureBall({ segments, events } as never, { fps: FPS, w: PW, h: PH });
+
+test('checker: a rally stays, also its short piece between two others; a short piece on its own goes', () => {
+  const a = flight(1, 1, 0.5, 300, 300, 600, 200), b = flight(2, 1.55, 0.1, 620, 400, 500, -200), c = flight(3, 1.7, 0.5, 680, 380, 500, -200);
+  const junk = flight(4, 5, 0.1, 1100, 100, 300, 0);
+  assert.deepEqual(checked([a, b, c, junk]).segments.map((s) => s.track), [1, 2, 3]);
+});
+
+test('checker: a piece that leads nowhere and hardly moves (a ball in a hand) goes, a long flight on its own stays', () => {
+  assert.equal(checked([flight(1, 1, 1, 300, 300, 40, 0)]).segments.length, 0);
+  assert.equal(checked([flight(1, 1, 1, 300, 300, 500, 0)]).segments.length, 1);
+});
+
+test('checker: places filled in across a long hole are not shown and the tail is not drawn across it; a hole of a picture or two is', () => {
+  const long = checked([flight(1, 1, 1, 100, 300, 600, 0, [0.5, 0.7])]).segments;
+  assert.equal(long[0].points.some((p) => p.interpolated), false);
+  const tail = ballTail(long, 1.9, PW);
+  assert.ok(tail.length > 5 && tail[0].t >= 1.69, `the tail starts after the hole: ${tail[0]?.t}`);
+  const small = flight(1, 1, 1, 100, 300, 600, 0, [0.5, 0.54]);
+  assert.equal(checked([small]).segments[0], small);
+});
+
+test('checker: a turn stays with the piece it lies on and goes with the piece that was dropped', () => {
+  const a = flight(1, 1, 0.5, 300, 300, 600, 200), junk = flight(4, 5, 0.1, 1100, 100, 300, 0);
+  const r = checked([a, junk], [{ t: 1.5, x: 600, y: 400, kind: 'bounce' }, { t: 5.05, x: 1115, y: 100, kind: 'bounce' }]);
+  assert.deepEqual(r.events.map((e) => e.t), [1.5]);
+});
+
+test('checker: what the user placed is never dropped', () => {
+  assert.equal(checked([flight(100001, 5, 0.1, 1100, 100, 30, 0)]).segments.length, 1);
 });
