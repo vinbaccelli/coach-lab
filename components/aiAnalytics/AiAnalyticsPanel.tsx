@@ -89,7 +89,7 @@ export interface AiAnalyticsPanelProps {
    * AI Track (the frame-exact skeleton pass, the page's runAiTrackRange) over [start, end] (null = to the end of the video) at a
    * quality; resolves to the poses kept. With these four, AI Analytics' skeleton is AI Track's (KNOWN_ISSUES 108).
    */
-  runAiTrack?: (start: number, end: number | null, quality: 'fast' | 'balanced' | 'max') => Promise<number>;
+  runAiTrack?: (start: number, end: number | null, quality: 'fast' | 'balanced' | 'max', onFrac?: (frac: number) => void) => Promise<number>;
   cancelAiTrack?: () => void;
   isRangeBaked?: (start: number, end: number | null) => boolean;
   getBakedPoseAt?: CanvasHandle['getBakedPoseAt'];
@@ -280,7 +280,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       const b = bakedRef.current;
       const fresh = b && b.start === s0 && b.end === e0 && b.quality === aSpeed.quality && (isRangeBaked?.(s0, e0) ?? true);
       if (!fresh) {
-        setProgress({ label: `Skeleton (AI Track, ${aSpeed.label})…`, frac: 0 });
+        const skeletonProgress = (frac: number) => setProgress({ label: `Skeleton (AI Track, ${aSpeed.label})…`, frac });
+        skeletonProgress(0);
         const onAbort = () => cancelAiTrack?.();
         signal.addEventListener('abort', onAbort);
         const watch = new FrozenPictureWatch();
@@ -289,7 +290,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
           if (s && watch.step(s)) { frozen = true; cancelAiTrack?.(); }
         }, 120);
         let kept = 0;
-        try { kept = await runAiTrack(s0, e0, aSpeed.quality); } finally { window.clearInterval(look); signal.removeEventListener('abort', onAbort); }
+        try { kept = await runAiTrack(s0, e0, aSpeed.quality, skeletonProgress); } finally { window.clearInterval(look); signal.removeEventListener('abort', onAbort); }
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
         if (!frozen && kept >= 2) {
           const ts: number[] = []; for (let t = s0; t <= (e0 ?? s0 + kept); t += 0.2) if (getBakedPoseAt(t)) ts.push(t);

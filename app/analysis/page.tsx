@@ -20,6 +20,7 @@ import {
   AI_TRACK_USE_LOCK, MAX_TRACK_POSES, TRACK_GAP_SPLIT_SEC, followStep, inSection, lockForPass, matchAtLock,
   passPlan, poseBox, startFollow, type FollowState,
 } from '@/lib/aiTrackLock';
+import { seekWaitOver, SEEK_PAINT_MS, SEEK_POLL_MS } from '@/lib/trackSeek';
 import { ERASER_SIZE_DEFAULT } from '@/lib/eraser';
 import ToolPalette, { type BallTrailMode, type WebcamPipMode } from '@/components/ToolPalette';
 import PreciseTimeline from '@/components/PreciseTimeline';
@@ -1749,7 +1750,7 @@ function Home() {
    * samples baked (0 = failed or cancelled — already-baked sections are left
    * untouched either way). Caller owns the precisionTrackState UI.
    */
-  const runPrecisionPass = useCallback(async (start: number, end: number, quality: TrackQuality = 'balanced', engineByAvailability = false): Promise<number> => {
+  const runPrecisionPass = useCallback(async (start: number, end: number, quality: TrackQuality = 'balanced', engineByAvailability = false, onFrac?: (frac: number) => void): Promise<number> => {
     const v = videoRef.current;
     if (!v) return 0;
     const originalRate = v.playbackRate || 1;
@@ -1781,6 +1782,7 @@ function Home() {
       // instead, an experiment for the phone: the two differ by up to a couple of frames (desktop: a
       // few ms to 33 ms, sign varies), and a tag that is early/late makes the skeleton lead/lag its
       // frame (KNOWN_ISSUES 076). The panel line `AI Track timing` reports the measured difference.
+      let givenUp = 0; // samples in a row whose picture never came
       const seekTo = (t: number) => new Promise<number | null>((resolve) => {
         const vv = videoRef.current;
         if (!vv) { resolve(null); return; }
@@ -1788,10 +1790,17 @@ function Home() {
         let done = false;
         const fin = (mediaTime?: number) => { if (!done) { done = true; vv.removeEventListener('seeked', onSeeked); resolve(typeof mediaTime === 'number' && Number.isFinite(mediaTime) ? mediaTime : null); } };
         const rvfc = (vv as unknown as { requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime?: number }) => void) => number }).requestVideoFrameCallback;
-        const onSeeked = () => { if (rvfc) rvfc.call(vv, (_now, meta) => fin(meta?.mediaTime)); else fin(); };
+        const onSeeked = () => { if (rvfc) rvfc.call(vv, (_now, meta) => fin(meta?.mediaTime)); else fin(); givenUp = 0; };
         vv.addEventListener('seeked', onSeeked, { once: true });
         vv.currentTime = t;
-        window.setTimeout(() => fin(), 300);
+        // Still seeking after 300 ms (slow device, few key frames): wait on, or this sample finds nobody (lib/trackSeek.ts).
+        const asked = performance.now();
+        const look = () => {
+          if (done) return;
+          if (precisionAbortRef.current || seekWaitOver(vv, performance.now() - asked, givenUp)) { givenUp = vv.seeking ? givenUp + 1 : 0; fin(); }
+          else window.setTimeout(look, SEEK_POLL_MS);
+        };
+        window.setTimeout(look, SEEK_PAINT_MS);
       });
       const tagLegacy = isLegacySkeleton();
       const tagPresented = tagPresentedOn() && !tagLegacy;
@@ -1919,6 +1928,7 @@ function Home() {
             done++;
             if (done % 10 === 0) poseDbg.event(`AI Track ${done}/${total} · ${Math.round((performance.now() - passT0) / done)} ms/frame`); // TEMP-DEBUG-POSE
             if (done % 3 === 0 || done === total - 1) {
+              onFrac?.((done + 1) / total);
               setProcessingStatus(`AI-tracking your locked player… ${Math.round(((done + 1) / total) * 100)}% (${params.speedLabel} · real feet)`);
             }
           }
@@ -1970,6 +1980,7 @@ function Home() {
         }
         if (k % 10 === 0) poseDbg.event(`AI Track ${k}/${total} · ${Math.round((performance.now() - passT0) / k)} ms/frame`); // TEMP-DEBUG-POSE
         if (k % 3 === 0 || k === total) {
+          onFrac?.(k / total);
           setProcessingStatus(`AI-tracking… ${Math.round((k / total) * 100)}% (${params.speedLabel}${useMediaPipe ? ' · real feet' : ''})`);
         }
       }
@@ -1998,11 +2009,11 @@ function Home() {
    * Metrics export's skeleton analysis both go through here (KNOWN_ISSUES 061).
    * Resolves to the poses kept (0 when cancelled or none were found).
    */
-  const runAiTrackRange = useCallback(async (start: number, end: number, quality: TrackQuality, engineByAvailability = false): Promise<number> => {
+  const runAiTrackRange = useCallback(async (start: number, end: number, quality: TrackQuality, engineByAvailability = false, onFrac?: (frac: number) => void): Promise<number> => {
     precisionAbortRef.current = false;
     setPrecisionTrackState('running');
     try {
-      const kept = await runPrecisionPass(start, end, quality, engineByAvailability);
+      const kept = await runPrecisionPass(start, end, quality, engineByAvailability, onFrac);
       // Foot Lines are part of the standard AI Track output: on when this baked track really carries foot
       // points (MediaPipe passes do; the MoveNet fallback bake does not). Draw-only flag, see aiTrackFootLines.
       if (!precisionAbortRef.current && kept >= 2
@@ -7400,12 +7411,12 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           title: 'Data Column',
         })}
         // AI Analytics' skeleton is AI Track's frame-exact pass (KNOWN_ISSUES 108): run through the same handler as the toolbar's.
-        runAiTrack={async (start, end, quality) => {
+        runAiTrack={async (start, end, quality, onFrac) => {
           const v = videoRef.current;
           const dur = v && Number.isFinite(v.duration) ? v.duration : 0;
           const e = Math.min(dur, end ?? dur), s0 = Math.max(0, start);
           if (e - s0 < 0.2) return 0;
-          return runAiTrackRange(s0, e, quality, true);
+          return runAiTrackRange(s0, e, quality, true, onFrac);
         }}
         cancelAiTrack={() => { precisionAbortRef.current = true; }}
         isRangeBaked={(start, end) => {
