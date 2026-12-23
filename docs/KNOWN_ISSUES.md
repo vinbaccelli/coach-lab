@@ -2851,10 +2851,24 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Open test findings (Rule 8), not edited, waiting for the user's written approval of the new expectations.** (1) `tests/fixBarArcs.test.ts` "rally arcs: the flight from one bounce to the next gets its own height" fails (it asserts the removed bounce-to-bounce height; `arcs` no longer exists, so tsc reports TS2339 there too). (2) `tests/crossingHeights.test.ts` "the user marks the other player's hit with the Fix bar…", its second assertion "player, player, player…" expects 0 crossings and gets 2: it pinned the first version's rule (a contact on the followed player's body is theirs), replaced by the swing rule above after the Chromium check.
 **Class of mistake.** Treating the time between two observed events as one free flight without checking that nothing (a hit) could have happened between them.
 
-## 113 — Hits not counted in IMG_6768; forehand/backhand has no backhand test data
+## 113 — Hits not counted from behind; backhands read as forehands (FIXED 2026-12-23, not checked on a phone)
 **Measured 2026-12-21 (Chromium, AI Analytics at 0.5x, AI Track skeleton, own clips; every detected swing labelled by eye from crops).**
 - Forehand/backhand: IMG_6705 5/5, IMG_6768 6/6, IMG_6664 16-26 s 2/2 forehands read correctly. All three clips are forehand-only, so the backhand misreads the user reported cannot be measured yet. Needs: a clip of the user's own play with backhands (and the Fix-bar FH/BH corrections as labels).
 - Hits counted: IMG_6768 has 6 real forehands but only 1 was confirmed by the ball (5 stayed "swing?", n = 0); IMG_6705 5/5 confirmed. Offline the incoming ball reaches the racket in a short piece (e.g. 5.33-5.48 s ending 41 px from the wrist at the 5.50 s swing), and the verifier drops the earlier part of the incoming flight (found only with the verifier off). In the app run no piece was there. Not fixed: needs a measured change to the verifier or to ballConfirm, checked on all clips.
+**2026-12-23, root cause and fix (part of the approved plan for 118).** The statement above that these clips are forehand-only was WRONG: looked at hit by hit, IMG_6768 has 5 forehands and 7 backhands, IMG_6705 has 6 forehands and 5 backhands.
+- **Why hits were missed:** a stroke needed a fast racket wrist in the skeleton (6 torso lengths per second). Filmed from behind the body hides the wrist at most hits (score 0.01-0.5, or 3-5 torso lengths per second), so no swing was seen.
+- **Fix** (`lib/analytics/shots.ts` `ballHits`): in real time, the ball turning at racket speed beside the player (`track.ts` `racket`), or a flight that starts there and leaves fast, is a stroke; a swing with the ball leaving right after it counts too. The side is where the ball was last seen coming in, against the body's middle and the HIPS' direction (the skeleton swapped the shoulders for 2.6 s on IMG_6768). The body's place is filled in across skeleton gaps up to 1.3 s.
+- **Landing** (`rally.ts`): a bounce on the hitter's own side later than 1.2 s is the other player's ball, not this shot's landing; a ball up to 2.5 m long that the player got back was in (far depth is right to about 1 m); a wide ball stays out.
+- **Speeds are off by default** (also on the stats card) until they are checked against a radar: more landings would have made them appear, one of them 6 km/h.
+- **Measured (skeleton from the app in Chromium, ball offline, every hit looked at):** 
+
+| Clip | Real strokes | Counted before -> now | Right side now | Counted twice / not a stroke |
+|---|---|---|---|---|
+| IMG_6768 (the rules were made on it) | 12 | 2 -> 12 | 12 of 12 | 0 |
+| IMG_6705 | 11 | 2 -> 9 | 9 of 9 | 0 |
+| IMG_6664 | 18 | 10 -> 15 | 14 of 15 | 0 |
+
+IMG_6705 and IMG_6664 were looked at after the first version and led to four corrections (where the ball was last seen coming in, only pieces that are the ball, a reach of 2.5 torso lengths, 0.9 s between two strokes), so they are not untouched tests either. Missed: the ball not seen around the hit. IMG_3904 not measured yet.
 
 ## 114 — Few heights between the players' strokes (back view)
 **Symptom (the user, 2026-12-22, generated IMG_6664 video).** Many crossings between the two players' strokes showed no height.

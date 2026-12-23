@@ -57,7 +57,7 @@ export interface AiOverlayOptions {
 export type AiEffectKey = { [K in keyof AiOverlayOptions]: AiOverlayOptions[K] extends boolean ? K : never }[keyof AiOverlayOptions];
 
 export const DEFAULT_AI_OVERLAY: AiOverlayOptions = {
-  skeleton: true, trail: true, shots: true, bounces: true, speeds: true, playerRing: true, courtLines: false, unconfirmed: false, raw: false,
+  skeleton: true, trail: true, shots: true, bounces: true, speeds: false, playerRing: true, courtLines: false, unconfirmed: false, raw: false,
   maxHeight: true, netClearance: false, placementMap: false, statsPanel: true, tailStyle: 'comet', ringStyle: 'spotlight',
 };
 
@@ -234,7 +234,7 @@ export function makeAnalyticsOverlay(
     if (o.maxHeight) for (const c of rally.crossings) drawHeightPill(ctx, c.apexM, c.apex, t, hold, px);
     if (o.netClearance) for (const s of rally.shots) drawNetClearance(ctx, s, t, hold, px);
     if (!onScreen && o.placementMap && court) drawPlacementMap(ctx, rally, t, a.w, a.h);
-    if (!onScreen && o.statsPanel && rally.shots.length) drawStatsCard(ctx, rally, t, a.w, a.h, o.placementMap && court ? placementMapWidth(a.w, a.h) : 0);
+    if (!onScreen && o.statsPanel && rally.shots.length) drawStatsCard(ctx, rally, t, a.w, a.h, o.placementMap && court ? placementMapWidth(a.w, a.h) : 0, o.speeds);
     ctx.restore();
   };
 }

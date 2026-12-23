@@ -73,6 +73,10 @@ const MAX_FLIGHT = 2.6;
 const HIT_NOT_BOUNCE_S = 0.12;
 /** A bounce placed further than this outside the singles court (m) is a wrong place, not shown on the map. */
 const OUT_M = 2.5;
+/** A bounce on the hitter's own side later than this (real seconds) is not this shot in the net: it is the other player's ball. */
+const OWN_SIDE_S = 1.2;
+/** The followed player hits again within this (real seconds): the ball came back, so the shot before was in. */
+const CAME_BACK_S = 4;
 
 export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null, slow = 1, manual: ManualBall = EMPTY_MANUAL, net: NetRef | null = null): RallyStats {
   const k = slow > 0 ? slow : 1;
@@ -85,7 +89,15 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     const limit = win[1];
     // What the user said wins over what the tracker found: a tapped bounce, or "no bounce in the video".
     const tapped = manualBounceFor(manual, win);
-    const bounce = tapped ? { t: tapped.t, x: tapped.x, y: tapped.y } : saidNoBounce(manual, s.t, k) ? null : bounces.find((b) => b.t > s.t + 0.08 * k && b.t < limit) ?? null;
+    // Which side the hitter is on: their feet on the court, else the near side (filmed from behind).
+    const feetOnCourt = s.feet && floor ? applyH(floor.toCourt, s.feet) : null;
+    const hitterNear = feetOnCourt ? feetOnCourt.y < NET_Y : true;
+    const othersBall = (b: { t: number; x: number; y: number }) => {
+      const c = floor && b.t - s.t > OWN_SIDE_S * k ? applyH(floor.toCourt, { x: b.x, y: b.y }) : null;
+      return !!c && (c.y < NET_Y) === hitterNear;
+    };
+    const first = bounces.find((b) => b.t > s.t + 0.08 * k && b.t < limit) ?? null;
+    const bounce = tapped ? { t: tapped.t, x: tapped.x, y: tapped.y } : saidNoBounce(manual, s.t, k) ? null : first && !othersBall(first) ? first : null;
     const flightEnd = bounce ? bounce.t : limit;
     const obs = flightPixels(a, s.t + SKIP_AFTER_CONTACT * k, flightEnd);
 
@@ -149,12 +161,13 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       const court = floor ? applyH(floor.toCourt, { x: bounce.x, y: bounce.y }) : null;
       let inside: boolean | null = null;
       if (court) {
-        // Which side the hitter is on: their feet on the court, else the near side (filmed from behind).
-        const feet = s.feet && floor ? applyH(floor.toCourt, s.feet) : null;
-        const hitterNear = feet ? feet.y < NET_Y : true;
         const inX = court.x >= 0 && court.x <= SINGLES_WIDTH;
         const inY = hitterNear ? court.y >= NET_Y && court.y <= COURT_LENGTH : court.y >= 0 && court.y <= NET_Y;
         inside = inX && inY;
+        // On the far court 2 px are over half a metre of DEPTH (sideways it is a few centimetres): a ball that looks a little long but was
+        // played back was in. A wide ball stays out.
+        const next = confirmed[i + 1];
+        if (!inside && inX && hitterNear && next && next.t - s.t < CAME_BACK_S * k && court.y > COURT_LENGTH && court.y < COURT_LENGTH + OUT_M) inside = true;
       }
       landing = { t: bounce.t, image: { x: bounce.x, y: bounce.y }, court, inside };
     }

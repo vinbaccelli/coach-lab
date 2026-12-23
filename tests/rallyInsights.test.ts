@@ -219,3 +219,22 @@ test('rally: a bounce of no shot of this player goes on the map as an extra dot;
   assert.deepEqual(st.otherBounces.map((b) => [b.t, +b.court.x.toFixed(2), +b.court.y.toFixed(2)]).filter(([t]) => t !== st.shots[1].landing?.t), [[3.2, 3, 4]]);
   assert.deepEqual(rallyInsights(a, null, 1).otherBounces, []);
 });
+
+test('rally: the other player\'s bounce on this player\'s side is not this shot\'s landing; a deep ball that came back was in (KNOWN_ISSUES 113)', () => {
+  const cal = calibrateCamera(MARKS)!, at = (x: number, y: number) => projectPoint(cal.P!, { x, y, z: 0 })!;
+  const only = (t: number, x: number, y: number, second = 3.5) => { const { a } = rally(1); a.shots[1].t = second; a.ball.events = [{ kind: 'bounce', t, ...at(x, y), angleDeg: 30 }]; return rallyInsights(a, cal, 1); };
+  const own = only(3.0, 3, 3); // 2 s after the shot, on the near side: the far bounce was missed
+  assert.equal(own.shots[0].landing, null);
+  assert.deepEqual(own.otherBounces.map((b) => b.t), [3.0], 'it still goes on the map, as the other player\'s ball');
+  assert.equal(only(1.6, 3, 10).shots[0].landing?.inside, false, 'soon after the shot on its own side: in the net');
+  assert.equal(only(1.95, 4, 25.2).shots[0].landing?.inside, true, '1.4 m long as measured, but the player hit the next ball');
+  assert.equal(only(1.95, 4, 25.2, 9).shots[0].landing?.inside, false, 'nobody played it back');
+});
+
+test('speeds stay out of the picture until asked for: off by default, and then not on the stats card either', () => {
+  assert.equal(DEFAULT_AI_OVERLAY.speeds, false);
+  const { a } = rally(1), cal = calibrateCamera(MARKS)!;
+  const texts = (speeds: boolean) => { const out: string[] = []; const ctx = new Proxy({} as Record<string, unknown>, { get: (o, k) => (k === 'fillText' || k === 'strokeText' ? (s: string) => { out.push(s); } : k === 'measureText' ? () => ({ width: 10 }) : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : k in o ? o[k as string] : () => {}), set: (o, k, v) => { o[k as string] = v; return true; } });
+    makeAnalyticsOverlay(a, { ...DEFAULT_AI_OVERLAY, speeds }, cal, 1, undefined, 'video')(ctx as unknown as CanvasRenderingContext2D, 1.5, { dx: 0, dy: 0, sx: 1, sy: 1 }); return out.join(' '); };
+  assert.match(texts(true), /km\/h/); assert.doesNotMatch(texts(false), /km\/h|SPEED/);
+});

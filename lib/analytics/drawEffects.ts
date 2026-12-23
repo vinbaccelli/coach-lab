@@ -252,9 +252,9 @@ export function placementMapWidth(vw: number, vh: number): number {
 }
 
 /** The stats card at its widest in this clip (px of a vw x vh picture), for the data column to keep clear of. Null `stats`: not analysed yet, the usual card. */
-export function statsCardRect(stats: RallyStats | null, vw: number, vh: number, rightReserve = 0): { x: number; y: number; w: number; h: number } {
+export function statsCardRect(stats: RallyStats | null, vw: number, vh: number, rightReserve = 0, speeds = true): { x: number; y: number; w: number; h: number } {
   const u = Math.min(vh, vw * 1.2) / 100, m = 2 * u;
-  const n = !stats ? 3 : 2 + (stats.topKmh !== null ? 2 : 0) + (stats.crossings.length ? 1 : 0) + (stats.shots.some((s) => s.clearanceCm !== null && s.clearanceCm >= 0) ? 1 : 0);
+  const n = !stats ? 3 : 2 + (speeds && stats.topKmh !== null ? 2 : 0) + (stats.crossings.length ? 1 : 0) + (stats.shots.some((s) => s.clearanceCm !== null && s.clearanceCm >= 0) ? 1 : 0);
   const w = Math.min(vw - 2 * m - rightReserve, 4 * u + n * 12.5 * u + Math.min(30 * u, Math.max(14 * u, (stats?.shots.length ?? 5) * 4 * u)));
   return w < 20 * u ? { x: m, y: m, w: 0, h: 0 } : { x: m, y: m, w, h: 13 * u };
 }
@@ -265,13 +265,14 @@ export function statsCardRect(stats: RallyStats | null, vw: number, vh: number, 
  * from behind, the player stands in the bottom third, and the top shows the far fence. `rightReserve` leaves room for
  * the placement map.
  */
-export function drawStatsCard(ctx: CanvasRenderingContext2D, stats: RallyStats, t: number, vw: number, vh: number, rightReserve = 0): void {
+export function drawStatsCard(ctx: CanvasRenderingContext2D, stats: RallyStats, t: number, vw: number, vh: number, rightReserve = 0, speeds = true): void {
   const so = stats.shots.filter((s) => s.t <= t);
   // Sized from the video HEIGHT (about 13% of it), so a 16:9 clip and a phone's 9:16 clip get the same card.
   const u = Math.min(vh, vw * 1.2) / 100;
   const m = 2 * u, H = 13 * u;
   const fh = so.filter((s) => s.kind === 'forehand').length, bh = so.filter((s) => s.kind === 'backhand').length;
-  const sp = so.map((s) => s.speedKmh).filter((v): v is number => v !== null);
+  const speedOf = (s: ShotInsight) => (speeds ? s.speedKmh : null); // speeds off: no numbers and no bars of them
+  const sp = so.map(speedOf).filter((v): v is number => v !== null);
   const cl = so.map((s) => s.clearanceCm).filter((v): v is number => v !== null && v >= 0);
   const top = sp.length ? Math.max(...sp) : null, avg = sp.length ? sp.reduce((a, b) => a + b, 0) / sp.length : null;
   const cards: Array<[string, string, string?]> = [['STROKES', String(so.length)], ['FH · BH', `${fh} · ${bh}`]];
@@ -322,16 +323,16 @@ export function drawStatsCard(ctx: CanvasRenderingContext2D, stats: RallyStats, 
     const all = stats.shots.length || 1;
     const slot = Math.min(rw / all, 4 * u), bw = Math.max(0.8 * u, slot * 0.6);
     const base = y0 + H - 3.4 * u, maxBar = H - 8.6 * u;
-    const vmax = Math.max(60, ...stats.shots.map((s) => s.speedKmh ?? 0));
+    const vmax = Math.max(60, ...stats.shots.map((s) => speedOf(s) ?? 0));
     so.forEach((s, i) => {
       const x = rx + i * slot;
-      const h = s.speedKmh !== null ? Math.max(0.8 * u, (s.speedKmh / vmax) * maxBar) : 0.8 * u;
+      const v = speedOf(s), h = v !== null ? Math.max(0.8 * u, (v / vmax) * maxBar) : 0.8 * u;
       const isNow = i === so.length - 1 && t - s.t < 1.5;
       ctx.fillStyle = kindColor(s.kind);
       ctx.globalAlpha = isNow ? 1 : 0.8;
       roundRect(ctx, x, base - h, bw, h, Math.min(bw / 2, 0.6 * u)); ctx.fill();
       ctx.globalAlpha = 1;
-      if (isNow && s.speedKmh !== null) { ctx.fillStyle = '#fff'; ctx.font = `800 ${1.8 * u}px ${FONT}`; ctx.fillText(`${Math.round(s.speedKmh)}`, x, base - h - 0.6 * u); }
+      if (isNow && v !== null) { ctx.fillStyle = '#fff'; ctx.font = `800 ${1.8 * u}px ${FONT}`; ctx.fillText(`${Math.round(v)}`, x, base - h - 0.6 * u); }
       ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = `700 ${1.5 * u}px ${FONT}`;
       ctx.fillText(kindShort(s.kind), x, base + 2.2 * u);
     });

@@ -217,11 +217,12 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     return n;
   }, [result, slow, st.manual]);
   // The data column on the picture is the one the video gets: same rows, same place (KNOWN_ISSUES 119).
+  const speedsOn = st.options.speeds;
   const mapOn = st.options.placementMap && !!cal, cardOn = st.options.statsPanel && (!stats || stats.shots.length > 0);
   const columnAvoid = useCallback((w: number, h: number): Rect[] => [
     ...(mapOn ? [placementMapRect(w, h)] : []),
-    ...(cardOn ? [statsCardRect(stats, w, h, mapOn ? placementMapWidth(w, h) : 0)] : []),
-  ], [mapOn, cardOn, stats]);
+    ...(cardOn ? [statsCardRect(stats, w, h, mapOn ? placementMapWidth(w, h) : 0, speedsOn)] : []),
+  ], [mapOn, cardOn, stats, speedsOn]);
   const columnShown = incColumn && st.options.skeleton;
   useEffect(() => { onColumnInVideo?.(columnShown ? { avoid: columnAvoid } : null); }, [columnShown, columnAvoid, onColumnInVideo]);
   useEffect(() => () => onColumnInVideo?.(null), [onColumnInVideo]);

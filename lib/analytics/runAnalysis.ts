@@ -332,7 +332,7 @@ export async function runAnalysis(
     // AI Track's poses are already repaired and smoothed (its own post-processing): used as they are.
     const poses: PoseSample[] = external ? seen.map((p) => ({ t: p.t, kps: p.kps })) : splitAtGaps(seen, TRACK_GAP_SPLIT_SEC).flatMap((run) => smoothBakedTrack(run));
     let k = 0;
-    const shots = detectShots(poses, ball).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
+    const shots = detectShots(poses, ball, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
     return {
       start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
       frames, poses, fps, w: vw, h: vh, ball, shots,

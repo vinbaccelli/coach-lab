@@ -61,6 +61,8 @@ export interface BallEvent {
   angleDeg: number;
   /** True when the USER marked this event (lib/analytics/manualBall.ts withManualBall), not the tracker. */
   manual?: boolean;
+  /** The ball left faster than it came, at real speed: a racket (never the ground). */
+  racket?: boolean;
   /** A small turn read from the measured places (far court): only trusted on a piece that is the ball (runAnalysis.ts). */
   small?: boolean;
 }
@@ -466,7 +468,7 @@ function eventBetween(a: BallSegment, b: BallSegment, bestT: number, o: Opts): (
   // A ball coming almost straight down the picture may drift a little to either side after the bounce.
   const offGround = turn && fall >= fast && rise <= fall && Math.max(Math.abs(va.x), Math.abs(vb.x)) <= 0.35 * fall;
   const kind: BallEventKind = turn && !offRacket && (offGround || (sameWay && va.y > 0 && vb.y < 0)) ? 'bounce' : 'deflection';
-  return { kind, t: bestT, x, y, angleDeg: ang, fast: turn && (kind === 'bounce' ? fall : rise) >= fast && Math.min(fall, rise) >= 0.02 * o.frameDiagPx };
+  return { kind, t: bestT, x, y, angleDeg: ang, ...(offRacket && kind === 'deflection' ? { racket: true } : null), fast: turn && (kind === 'bounce' ? fall : rise) >= fast && Math.min(fall, rise) >= 0.02 * o.frameDiagPx };
 }
 
 /**
@@ -585,8 +587,8 @@ export function trackBall(frames: BallFrame[], options: TrackOptions): BallTrack
     for (const v of beside) events.splice(events.indexOf(v), 1);
     // A second one at the same end of the court with nothing between them: the ground, then the racket.
     const before = events.filter((v) => v.t < e.t).sort((p, q) => q.t - p.t)[0];
-    const again = e.kind === 'bounce' && before?.kind === 'bounce' && e.t - before.t < 1.5 && Math.abs(e.y - before.y) < 0.07 * o.frameDiagPx;
-    events.push(again ? { ...e, kind: 'deflection' } : e);
+    const again = e.kind === 'bounce' && before?.kind === 'bounce' && e.t - before.t < 1.5 && Math.abs(e.y - before.y) < 0.07 * o.frameDiagPx && Math.abs(e.x - before.x) < 0.15 * o.frameDiagPx;
+    events.push(again ? { ...e, kind: 'deflection', racket: true } : e);
   }
   events.sort((a, b) => a.t - b.t);
   return { segments, events };
