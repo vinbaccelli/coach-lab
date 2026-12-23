@@ -317,6 +317,11 @@ export interface CanvasHandle {
   redo: () => void;
   getDetectedSwings: () => SwingSegment[];
   drawSwingFromSegment: (segment: SwingSegment, color: string) => void;
+  /**
+   * Add a finished swing path from points in VIDEO pixels and their video times (Auto swing path): the same stroke, in the
+   * current style, as the one the coach's own taps make. False when there is no picture to place it on.
+   */
+  addSwingPath: (pts: ReadonlyArray<{ x: number; y: number }>, times: readonly number[]) => boolean;
   setRacketTrail: (trail: RacketTrail | null) => void;
   getSkeletonFrames: () => Array<{ timeSeconds: number; keypoints: Array<{ x: number; y: number; score: number; name: string }> }>;
   /** Run pose detection ON DEMAND at a specific video time (for StroMotion
@@ -4031,6 +4036,29 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           spinning: circleSpinningRef.current || undefined,
         });
         pushHistory();
+      },
+      addSwingPath: (videoPts, times) => {
+        const v = videoRef.current, canvas = canvasRef.current;
+        if (!v || !canvas || !v.videoWidth || !v.videoHeight || videoPts.length < 2 || times.length !== videoPts.length) return false;
+        const box = letterboxRect(cssW(canvas), cssH(canvas), v.videoWidth, v.videoHeight);
+        const k = box.dw / v.videoWidth;
+        const opts = drawingOptsRef.current;
+        // The same stroke finishManualSwingPath makes.
+        strokesRef.current = [
+          ...strokesRef.current,
+          {
+            tool: 'manualSwing',
+            pts: videoPts.map((p) => ({ x: box.dx + p.x * k, y: box.dy + p.y * k })),
+            color: opts.color,
+            lw: opts.lineWidth,
+            dashed: opts.dashed ?? false,
+            arrowAtEnd: opts.arrowAtEnd === true,
+            spinning: circleSpinningRef.current || undefined,
+            times: [...times],
+          },
+        ];
+        pushHistory();
+        return true;
       },
       setRacketTrail: (trail: RacketTrail | null) => {
         racketTrailRef.current = trail;

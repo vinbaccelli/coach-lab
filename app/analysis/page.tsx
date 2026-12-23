@@ -44,7 +44,7 @@ import YouTubeEmbed from '@/components/YouTubeEmbed';
 import EmbedCapturePanel from '@/components/EmbedCapturePanel';
 import type { ToolType, DrawingOptions } from '@/lib/drawingTools';
 import { downloadDataURL, captureFrame } from '@/lib/drawingTools';
-import { ENABLE_GOOGLE_EXPORTS, ENABLE_YOUTUBE_UPLOAD, GOOGLE_EXPORT_SCOPES, REPORTS_IN_APP } from '@/lib/featureFlags';
+import { AUTO_SWING_PATH_DEMO, ENABLE_AUTO_SWING_PATH, ENABLE_GOOGLE_EXPORTS, ENABLE_YOUTUBE_UPLOAD, GOOGLE_EXPORT_SCOPES, REPORTS_IN_APP } from '@/lib/featureFlags';
 import { createPlayer, saveScreenshotToPlayer } from '@/lib/reports/saveScreenshot';
 import SavingNotice from '@/components/reports/SavingNotice';
 import { useYouTubeConnection } from '@/hooks/useYouTubeConnection';
@@ -75,6 +75,8 @@ import { useSessionDraft } from '@/hooks/useSessionDraft';
 import { defaultMeasurementName, plusAction, type LastMeasurement } from '@/lib/columnPrompt';
 import { footLineChecked, posesHaveFeet, sampleTimes } from '@/lib/aiTrackFootLines';
 import PrecisionTrackDialog from '@/components/PrecisionTrackDialog';
+import AutoSwingPathCard from '@/components/AutoSwingPathCard';
+import { useAutoSwingPath } from '@/hooks/useAutoSwingPath';
 import { poseScribble } from '@/lib/mediapipeSegmenter';
 import type { StroAutoFrameSpec } from '@/hooks/useStroMotion';
 import type { TrackQuality } from '@/lib/mediapipePose';
@@ -6113,6 +6115,18 @@ function Home() {
     canvasRef.current?.drawSwingFromSegment(swings[idx], '#FF8C00');
   }, [videoRef, youtubeVideoIdA]);
 
+  // ── Auto swing path ── the coach picks the section, the app draws the path as a normal swing path (hooks/useAutoSwingPath).
+  const autoSwingOffered = (ENABLE_AUTO_SWING_PATH || AUTO_SWING_PATH_DEMO) && stroMotionHtml5Only && !stroMotionActive;
+  const autoSwingPath = useAutoSwingPath({
+    videoSrc: autoSwingOffered ? videoSrc : null,
+    getVideo: () => videoRef.current,
+    section: selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration),
+    setSection: (r) => { setMetricsSectionStart(r.start); setMetricsSectionEnd(r.end); setMetricsTrimUserAdjusted(true); },
+    showHandles: () => setMetricsSectionOpened(true),
+    addSwingPath: (pts, times) => canvasRef.current?.addSwingPath(pts, times) ?? false,
+    onDone: setProcessingStatus,
+  });
+
   // ── Racket Multiplier ─────────────────────────────────────────────────────
   const handleRacketMultiplier = useCallback(async () => {
     const swings = canvasRef.current?.getDetectedSwings() ?? [];
@@ -7466,6 +7480,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     ballTrailMode,
     onBallTrailModeChange:           setBallTrailMode,
     onAutoSwing:                     handleAutoSwing,
+    onAutoSwingPath:                 autoSwingOffered ? autoSwingPath.toggle : undefined,
+    autoSwingPathActive:             autoSwingPath.open,
     onRacketMultiplier:              handleRacketMultiplier,
     circleSpinning,
     onCircleSpinningChange:          handleCircleSpinningChange,
@@ -8099,6 +8115,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           </button>
         </div>
       )}
+      <AutoSwingPathCard auto={autoSwingPath} />
       {precisionDialog && (
         <PrecisionTrackDialog
           sectionSec={precisionDialog.sectionSec}
