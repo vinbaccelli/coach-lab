@@ -1,6 +1,6 @@
 """Our own whole-picture ball detector, first version (2026-12-22): three pictures in, a map of where the ball in play is out
 (half resolution). Own architecture and weights, trained from zero only on our own footage and labels. PyTorch is tooling (BSD).
-HEAT=lite selects the light version, HEAT=deep the light one with a coarse level. BG=1460,6490 adds clips with no ball in play, INIT=net.pt LR=6e-4 goes on from a trained one, CLIPS=6664,...,cb the clips to use. Leave-one-clip-out: python heatmap.py <held-out clip> <minutes> <out.pt> [threads]      (data: scratch gt/hm_<clip>.npy)
+COURT=.6 SMALL=.4 train on recoloured courts and shrunk video (round 6). HEAT=lite selects the light version, HEAT=deep the light one with a coarse level. BG=1460,6490 adds clips with no ball in play, INIT=net.pt LR=6e-4 goes on from a trained one, CLIPS=6664,...,cb the clips to use. Leave-one-clip-out: python heatmap.py <held-out clip> <minutes> <out.pt> [threads]      (data: scratch gt/hm_<clip>.npy)
 """
 import os, sys, time, json, math
 import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
@@ -71,6 +71,27 @@ def load(c):
     return np.load(G + f'hm_{c}.npy', mmap_mode='r'), P, N
 
 
+COURTS = np.array([(.35, .52, .36), (.17, .33, .22), (.74, .43, .30), (.62, .36, .27), (.62, .63, .57), (.45, .47, .47), (.40, .34, .58), (.30, .45, .68), (.55, .60, .45)], np.float32)
+
+
+def other_court(c, rng):
+    """The same pictures on another court: blue ground (or red clay) takes a random court colour, keeping light, shadow and texture. Yellow balls stay."""
+    x = torch.from_numpy(c.transpose(0, 3, 1, 2).copy()); r, g, b = x[:, :1], x[:, 1:2], x[:, 2:]
+    d = torch.maximum((b - torch.maximum(r, .9 * g)), (r - 1.22 * g)).clamp(0, 1); top = F.max_pool2d(d, 9, 1, 4); w = d ** 4 + 1e-9
+    ground = F.avg_pool2d(x * w, 9, 1, 4) / F.avg_pool2d(w, 9, 1, 4)  # the plain court colour around each pixel
+    share = (d / (top + 1e-6)).clamp(0, 1) * ((top - .04) / .06).clamp(0, 1)  # how much of the pixel is court: an edge pixel of the ball is part court, part ball
+    t = torch.tensor(np.clip(COURTS[rng.integers(len(COURTS))] * rng.uniform(.85, 1.15, 3), .05, 1), dtype=torch.float32).view(1, 3, 1, 1)
+    new = ground.mean(1, keepdim=True) * t / t.mean() * rng.uniform(.8, 1.25)
+    return (x + share * (new - ground)).clamp(0, 1).numpy().transpose(0, 2, 3, 1) * np.float32(rng.uniform(.55, 1.2))  # evening light to sun
+
+
+def small_video(c, rng):
+    """As if the video had been 1.4 to 2.6 times smaller (360p, messaging apps), or a little noisy."""
+    n = c.shape[1]; x = torch.from_numpy(c.transpose(0, 3, 1, 2).copy()); k = max(24, int(n / rng.uniform(1.4, 2.6)))
+    x = F.interpolate(F.interpolate(x, size=(k, k), mode='area'), size=(n, n), mode='bicubic', align_corners=False).numpy().transpose(0, 2, 3, 1)
+    return np.clip(x + rng.normal(0, rng.uniform(0, .02), x.shape).astype(np.float32), 0, 1)
+
+
 def batches(data, neg, pal, rng, n=32 * 128 ** 2 // CROP ** 2, idle=None):
     """idle: [(pictures n x 3 x h x w x 3, per picture the places the detector wrongly liked)] from clips with no ball in play."""
     yy, xx = np.mgrid[0:CROP, 0:CROP].astype(np.float32)
@@ -93,6 +114,7 @@ def batches(data, neg, pal, rng, n=32 * 128 ** 2 // CROP ** 2, idle=None):
                 x0, y0 = int(np.clip(x0, 0, w - CROP)), int(np.clip(y0, 0, h - CROP)); c = np.asarray(Fm[k, :, y0:y0 + CROP, x0:x0 + CROP]).astype(np.float32)
                 if 0 <= bx - x0 < CROP and 0 <= by - y0 < CROP: balls.append((bx - x0, by - y0))
             c = c / 255.0
+            if rng.random() < float(os.environ.get('COURT', 0)): c = other_court(c, rng).astype(np.float32)  # COURT=.6: share of pictures moved to another court
             if not balls and rng.random() < 0.5:  # a synthetic ball we render: far (small) to near, moving, blurred, washed out
                 m = rng.uniform(1.5, 30); th = rng.uniform(0, 2 * math.pi); v = m * np.array([math.cos(th), math.sin(th)]); p = rng.uniform(10, CROP - 10, 2)
                 rad = rng.choice([rng.uniform(.8, 2.4), rng.uniform(2.4, 6)]); bl = rng.uniform(0, min(8, .4 * m)); col = pal[rng.integers(len(pal))] * rng.uniform(.8, 1.15); wash = rng.uniform(0, .45); al = rng.uniform(.6, 1)
@@ -102,6 +124,7 @@ def batches(data, neg, pal, rng, n=32 * 128 ** 2 // CROP ** 2, idle=None):
                     a = (a / 5 * al)[..., None]; bg = c[j, int(p[1]), int(p[0])]; c[j] = c[j] * (1 - a) + np.clip((1 - wash) * col + wash * bg, 0, 1) * a
                 balls.append(tuple(p))
             if rng.random() < .5: c = c[:, :, ::-1]; balls = [(CROP - 1 - x, y) for x, y in balls]
+            if rng.random() < float(os.environ.get('SMALL', 0)): c = small_video(c.astype(np.float32), rng)
             c = np.clip(c * rng.uniform(.7, 1.3) * rng.uniform(.93, 1.07, 3) + rng.uniform(-.06, .06), 0, 1)
             X.append(c.transpose(0, 3, 1, 2).reshape(9, CROP, CROP)); Y.append(target(balls))
         yield torch.from_numpy(np.ascontiguousarray(np.array(X, np.float32))), torch.from_numpy(np.array(Y))
