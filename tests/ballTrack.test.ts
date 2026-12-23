@@ -268,3 +268,19 @@ test('a small turn only counts on the piece that is the ball (a fan’s ball in 
   const r = { segments: [seg(0, 200, 0.9), seg(1, 1400, 0.2)], events: [{ kind: 'bounce' as const, t: 0.5, x: 320, y: 330, angleDeg: 90, small: true }, { kind: 'bounce' as const, t: 0.5, x: 1520, y: 330, angleDeg: 90, small: true }, { kind: 'deflection' as const, t: 0.2, x: 1448, y: 312, angleDeg: 90 }] };
   assert.deepEqual(ballTurnsOnly(r, W).events.map((e) => e.x), [320, 1448], 'fast turns are not touched');
 });
+
+test('a ball coming towards a high camera bounces without going up the picture (KNOWN_ISSUES 120)', () => {
+  // 1280x720 at 30 pictures a second: down the picture at 600 px/s, from the bounce at 1.0 s only at 200, seen for 6 more pictures.
+  const o = { fps: 30, frameDiagPx: Math.hypot(1280, 720) };
+  const at = (path: Path, t1: number, seed: number) => { const r = rng(seed); return Array.from({ length: Math.round((t1 - 0.6) * 30) + 1 }, (_, i) => { const t = 0.6 + i / 30, q = path(t); return { t, candidates: q ? [{ x: q.x + r(), y: q.y + r(), score: 0.9 }] : [] }; }); };
+  const bounce: Path = (t) => ({ x: 700 + 160 * (t - 1), y: 440 + (t < 1 ? 600 * (t - 1) + 400 * (t - 1) ** 2 : 200 * (t - 1)) });
+  for (let seed = 1; seed <= 20; seed++) {
+    const e = trackBall(at(bounce, 1.2, seed), o).events;
+    assert.deepEqual(e.map((q) => q.kind), ['bounce'], `seed ${seed}`);
+    assert.ok(Math.abs(e[0].t - 1) < 0.04 && Math.hypot(e[0].x - 700, e[0].y - 440) < 14, `seed ${seed}: ${JSON.stringify(e[0])}`);
+  }
+  // Never: the same ball still falling (it only gets faster), or a track that ends on a racket standing still.
+  const falling: Path = (t) => ({ x: 700 + 160 * (t - 1), y: 440 + 600 * (t - 1) + 400 * (t - 1) ** 2 });
+  const racket: Path = (t) => (t < 1 ? falling(t) : { x: 702, y: 446 });
+  for (let seed = 1; seed <= 20; seed++) for (const path of [falling, racket]) assert.equal(trackBall(at(path, 1.2, seed), o).events.filter((q) => q.kind === 'bounce').length, 0, `seed ${seed}`);
+});
