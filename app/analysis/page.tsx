@@ -1255,6 +1255,9 @@ function Home() {
    * FIX 2 removed that particular trigger; this gate makes the ownership
    * structural rather than dependent on no future caller repeating the mistake.
    */
+  // The column's + − × : small to look at (20 px), with a bigger invisible area around them for a finger (34 x 40 px).
+  const columnButton = { width: isMobile ? 34 : 24, height: isMobile ? 40 : 24, padding: isMobile ? '2px 0 0' : 0, border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: isMobile ? 'flex-start' : 'center' } as const;
+  const columnChip = { width: 20, height: 20, borderRadius: 10, display: 'grid', placeItems: 'center', fontSize: 14, fontWeight: 700, lineHeight: 1 } as const;
   const dataColumnVisible = (dataColumnActive && isNearActivePhase && !stroMotionActive);
   const videoColumnShown = analysisMode.kind === 'live' ? columnInVideo : null;
   const columnOnPicture = useMemo(() => (videoColumnShown ? measurementColumn.filter((m) => m.type !== 'skeleton-angle') : measurementColumn), [videoColumnShown, measurementColumn]);
@@ -8509,14 +8512,14 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   <div style={{
                     position: 'absolute',
                     left: measurementColumnRect.x,
-                    // The video's column is small: right under it these buttons took the touch meant for its resize corner (KNOWN_ISSUES 119).
-                    top: measurementColumnRect.y + measurementColumnRect.h + (videoColumnShown ? 30 : 4),
+                    // Under a narrow column these buttons took the touch meant for its resize corner: they start below the corner's 22 px (KNOWN_ISSUES 119).
+                    top: measurementColumnRect.y + measurementColumnRect.h + (isMobile && measurementColumnRect.w < 3 * 34 + 22 ? 22 : 4),
                     zIndex: 15,
                     pointerEvents: 'none',
                   }}>
                     {/* + and − toggle buttons — sit just under the column */}
                     <div style={{
-                      display: 'flex', gap: 4, pointerEvents: 'auto',
+                      display: 'flex', gap: isMobile ? 0 : 4, marginLeft: isMobile ? -6 : 0, pointerEvents: 'auto',
                     }}>
                       <button type="button" title={lastMeasurement ? 'Add your last drawing to the column' : 'Add a note to the column'} aria-label={lastMeasurement ? 'Add last drawing to the column' : 'Add a note to the column'} onClick={() => {
                         setColumnDeleteMode(false);
@@ -8527,22 +8530,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                         const val = valStr ? parseFloat(valStr) : 0;
                         const unit = valStr && !isNaN(val) ? (prompt('Unit (°, px, m):') ?? '') : '';
                         setMeasurementColumn(prev => [...prev, { id: `n-${Date.now()}`, label: label.trim(), value: isNaN(val) ? 0 : val, unit, type: 'note' }]);
-                      }} style={{
-                        width: 24, height: 24, minWidth: isMobile ? 44 : undefined, minHeight: isMobile ? 44 : undefined, borderRadius: 6, border: 'none',
-                        background: lastMeasurement ? '#007AFF' : 'rgba(255,255,255,0.2)', color: '#fff',
-                        fontSize: 16, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
-                      }}>+</button>
-                      <button type="button" onClick={() => setColumnDeleteMode(d => !d)} style={{
-                        width: 24, height: 24, minWidth: isMobile ? 44 : undefined, minHeight: isMobile ? 44 : undefined, borderRadius: 6, border: 'none',
-                        background: columnDeleteMode ? 'rgba(255,59,48,0.5)' : 'rgba(255,59,48,0.3)',
-                        color: '#FF3B30',
-                        fontSize: 16, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
-                      }}>−</button>
-                      <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); }} style={{
-                        width: 24, height: 24, borderRadius: 6, border: 'none',
-                        background: 'rgba(255,255,255,0.2)', color: '#fff',
-                        fontSize: 14, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
-                      }}>×</button>
+                      }} style={columnButton}><span style={{ ...columnChip, background: lastMeasurement ? '#007AFF' : 'rgba(0,0,0,0.6)', color: '#fff' }}>+</span></button>
+                      <button type="button" title="Remove a row" aria-label="Remove a row" aria-pressed={columnDeleteMode} onClick={() => setColumnDeleteMode(d => !d)} style={columnButton}><span style={{ ...columnChip, background: columnDeleteMode ? '#FF3B30' : 'rgba(0,0,0,0.6)', color: columnDeleteMode ? '#fff' : '#FF6961' }}>−</span></button>
+                      <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); }} style={columnButton}><span style={{ ...columnChip, background: 'rgba(0,0,0,0.6)', color: '#fff' }}>×</span></button>
                     </div>
                     {columnDeleteMode && (
                       <div style={{ marginTop: 4, fontSize: 10, color: '#FF9F9F', pointerEvents: 'none', whiteSpace: 'nowrap' }}>
