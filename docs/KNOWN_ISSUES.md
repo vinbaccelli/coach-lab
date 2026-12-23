@@ -2867,8 +2867,9 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 | IMG_6768 (the rules were made on it) | 12 | 2 -> 12 | 12 of 12 | 0 |
 | IMG_6705 | 11 | 2 -> 9 | 9 of 9 | 0 |
 | IMG_6664 | 18 | 10 -> 15 | 14 of 15 | 0 |
+| IMG_3904 (never looked at while making the rules) | 8 | 7 -> 8 | 8 of 8 | 0 (before: 1) |
 
-IMG_6705 and IMG_6664 were looked at after the first version and led to four corrections (where the ball was last seen coming in, only pieces that are the ball, a reach of 2.5 torso lengths, 0.9 s between two strokes), so they are not untouched tests either. Missed: the ball not seen around the hit. IMG_3904 not measured yet.
+IMG_6705 and IMG_6664 were looked at after the first version and led to four corrections (where the ball was last seen coming in, only pieces that are the ball, a reach of 2.5 torso lengths, 0.9 s between two strokes), so they are not untouched tests either. Missed: the ball not seen around the hit.  IMG_3904 is the one untouched test: only forehands, and the old rule already counted 7 of its 8; its one stroke counted twice (a bounce taken for the contact) was fixed after it.
 
 ## 114 — Few heights between the players' strokes (back view)
 **Symptom (the user, 2026-12-22, generated IMG_6664 video).** Many crossings between the two players' strokes showed no height.

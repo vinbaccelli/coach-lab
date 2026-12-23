@@ -47,3 +47,13 @@ test('a second without a skeleton, or swapped shoulders, does not lose the strok
   assert.deepEqual(strokes(player({ swap: [2, 4.6] }), ball([hit(3, 750)])), [[3, 'forehand']], 'IMG_6768 at 15.1 s');
   assert.deepEqual(strokes(player({ to: 2 }), ball([hit(6, 750)])), [], 'no player there at all');
 });
+
+test('the bounce just before the hit is not a stroke of its own', () => {
+  // As on IMG_3904: the racket hand moves fast twice, 0.75 s apart, first as the ball bounces beside it, then at the hit.
+  const p = player();
+  for (const q of p) { const w = q.kps!.find((k) => k.name === 'right_wrist')!; w.score = 0.9; for (const at of [2.6, 3.35]) if (Math.abs(q.t - at) < 0.12) w.x += (q.t - at) * 900; }
+  const incoming = { ...flight(2.1, 700, 300, -300), end: 2.6 };
+  incoming.points = incoming.points.filter((q) => q.t <= 2.6 + 1e-6);
+  const b = ball([{ kind: 'bounce', t: 2.6, x: 700, y: 450, angleDeg: 120 }, hit(3.35, 750)], [incoming]);
+  assert.deepEqual(strokes(p, b).filter(([t]) => (t as number) > 2), [[3.35, 'forehand']]);
+});

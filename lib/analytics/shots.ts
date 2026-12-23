@@ -363,8 +363,13 @@ export function detectShots(poses: PoseSample[], ball: BallTrackResult | null, o
   }
   // Real time: every hit the ball shows beside the player is a stroke, whether or not the wrist was seen swinging.
   if (ball && slow === 1) {
-    for (const h of ballHits(ball, pieces, torsoAt)) {
-      const own = shots.find((x) => x.ballConfirmed && Math.abs(x.t - h.t) < ONE_STROKE_S);
+    const hits = ballHits(ball, pieces, torsoAt);
+    // A "contact" at the moment the ball bounces, with the real hit right beside it (IMG_3904, 6.57 s and 6.89 s): one stroke, the hit.
+    const atBounce = (x: Shot) => ball.events.some((e) => e.kind === 'bounce' && Math.abs(e.t - x.t) < 0.08);
+    const real = [...hits.map((h) => h.t), ...shots.filter((x) => x.ballConfirmed && !atBounce(x)).map((x) => x.t)];
+    shots = shots.filter((x) => !(x.ballConfirmed && atBounce(x) && real.some((t) => Math.abs(t - x.t) < ONE_STROKE_S)));
+    for (const h of hits) {
+      const own = shots.filter((x) => x.ballConfirmed && Math.abs(x.t - h.t) < ONE_STROKE_S).sort((p, q) => Math.abs(p.t - h.t) - Math.abs(q.t - h.t))[0];
       const kind = sideOf(h.t, h.at);
       if (own) { if (kind && Math.abs(own.t - h.t) < 0.35 && own.kind !== 'overhead') own.kind = kind; continue; }
       let ni = -1, nd = 0.7;
