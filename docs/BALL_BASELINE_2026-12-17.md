@@ -178,3 +178,13 @@ The live update costs a little on blue courts (level on IMG_6705, 13 moments few
 **Averaging the weights** before and after the clay training (E7 with the gentle update): IMG_6705 209 right / 44 wrong, IMG_6768 264 / 34, judged the same way: about level with the live model, not better.
 **Labels from the blind checks:** 85 more ball places and 151 more wrong spots on IMG_6705 and IMG_6768 (`ml/ball/data/truth/`), many of them the mistakes above. Being trained on now. The "known balls" of these two clips are therefore not comparable with earlier numbers.
 **Round 4, with those labels: nothing to ship.** 50 more minutes from E7, the test clip left out, judged the same blind way: IMG_6705 216 right / 32 wrong (best so far; live 206 / 44), IMG_6768 252 / 47 (live 258 / 23, E7 271 / 17). Better on one clip, worse on the other; the other two runs were stopped. More training on the same few clips moves mistakes around instead of removing them. What is missing is other courts, players and stands.
+**Round 5, more practice pictures without hand labels: nothing to ship.** Where several of our own detectors, none trained on that clip, put the ball at the same place (within 6 px), that place was taken as a label (`ml/ball/agreed.py`): about 1,600 places, 140 of 140 looked at were real balls, plus about 2,300 places they wrongly liked. 65 minutes from E7, each test clip left out, judged the same blind way (E7 and round 4 judged again on the same pictures):
+
+| Left-out clip | E7 | Round 4 | Round 5 |
+|---|---|---|---|
+| IMG_6705 right / wrong, of 279 moments | 209 / 36 | 216 / 32 | 217 / 39 |
+| IMG_6768 right / wrong, of 319 | 272 / 16 | 252 / 47 | 254 / 31 |
+| IMG_6664 known balls on track, of 212 (not judged by eye) | 187 | not run | 182 |
+
+Five rounds, two network sizes and three kinds of extra labels all end at the same place, so the limit is the footage: six clips with a ball in play, two places.
+**Two rules without training, tried on those judged places and dropped:** "a spot that keeps coming back is not a ball" (real balls cross the same spots as often) and "a track that never comes down to the court is not a ball" (removes at most 8 of 39 wrong places, usually none, and costs right ones).

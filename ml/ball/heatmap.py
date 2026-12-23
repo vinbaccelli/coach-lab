@@ -74,7 +74,7 @@ def load(c):
 def batches(data, neg, pal, rng, n=32 * 128 ** 2 // CROP ** 2, idle=None):
     """idle: [(pictures n x 3 x h x w x 3, per picture the places the detector wrongly liked)] from clips with no ball in play."""
     yy, xx = np.mgrid[0:CROP, 0:CROP].astype(np.float32)
-    names = [c for c in CLIPS if c in data]; share = float(os.environ.get('IDLE', .3))  # a clip named twice in CLIPS is shown twice as often
+    names = [c for c in CLIPS if c in data]; share, negs = float(os.environ.get('IDLE', .3)), float(os.environ.get('NEG', .15))  # a clip named twice in CLIPS is shown twice as often
     while True:
         X, Y = [], []
         for _ in range(n):
@@ -84,11 +84,11 @@ def batches(data, neg, pal, rng, n=32 * 128 ** 2 // CROP ** 2, idle=None):
                 if liked[k] and rng.random() < 0.6: q = liked[k][rng.integers(len(liked[k]))]; x0, y0 = q[0] - rng.uniform(8, CROP - 8), q[1] - rng.uniform(8, CROP - 8)
                 else: x0, y0 = rng.uniform(0, w - CROP), rng.uniform(0, h - CROP)
                 x0, y0 = int(np.clip(x0, 0, w - CROP)), int(np.clip(y0, 0, h - CROP)); c = np.asarray(Fm[k, :, y0:y0 + CROP, x0:x0 + CROP]).astype(np.float32)
-            elif r < 0.15 and len(neg):
+            elif r < negs and len(neg):
                 q = neg[rng.integers(len(neg))]; ox, oy = rng.integers(0, 161 - CROP, 2); c = q[:, oy:oy + CROP, ox:ox + CROP].astype(np.float32)
             else:
                 Fm, P, _ = data[names[rng.integers(len(names))]]; k = rng.integers(len(P)); _, bx, by = P[k]; h, w = Fm.shape[2:4]
-                if r < 0.65: x0, y0 = bx - rng.uniform(8, CROP - 8), by - rng.uniform(8, CROP - 8)
+                if r < negs + 0.5: x0, y0 = bx - rng.uniform(8, CROP - 8), by - rng.uniform(8, CROP - 8)
                 else: x0, y0 = rng.uniform(0, w - CROP), rng.uniform(0, h - CROP)
                 x0, y0 = int(np.clip(x0, 0, w - CROP)), int(np.clip(y0, 0, h - CROP)); c = np.asarray(Fm[k, :, y0:y0 + CROP, x0:x0 + CROP]).astype(np.float32)
                 if 0 <= bx - x0 < CROP and 0 <= by - y0 < CROP: balls.append((bx - x0, by - y0))
