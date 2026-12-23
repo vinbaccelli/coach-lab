@@ -8,6 +8,8 @@ import json, math, os, subprocess, sys, time
 import numpy as np, torch, torch.nn as nn
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 ROOT = os.path.abspath(sys.argv[1]); WORK = os.path.join(ROOT, 'long'); os.makedirs(WORK, exist_ok=True)
+# Videos of other courts, for exams only: never trained on (not our footage). name: (filter to a 1280 x 720 court picture, pictures between the three that go in)
+EXAMS = {'exam_green': ('scale=1280:720:flags=lanczos', 2), 'exam_clay': ('crop=1024:576:128:0,scale=1280:720:flags=lanczos', 1)}
 STEPS, SAVE_EVERY, Z = int(os.environ.get('STEPS', 12000)), 100, 320
 CLIPS = {'6664': ('IMG_6664', 1280, 720, 60), '6705': ('IMG_6705', 1280, 720, 60), '6768': ('IMG_6768', 1280, 720, 60), '3904': ('IMG_3904', 884, 1280, 60000 / 1001),
          'cb': ('CLAY_back', 720, 1280, 60), 'cs': ('CLAY_side', 720, 1280, 60)}
@@ -120,6 +122,20 @@ def look(tag, held):
     with open(os.path.join(WORK, 'results.txt'), 'a') as g: g.write(line + '\n')
 
 
+def exam(tag, held):
+    """The places the model sees in the videos of <work folder>/exam: saved, and judged later by eye and against known landings."""
+    for name, (vf, L) in EXAMS.items():
+        v, out = os.path.join(ROOT, 'exam', name + '.mp4'), os.path.join(WORK, f'exam_{tag}_{held}_{name}.json')
+        if os.path.exists(out) or not os.path.exists(v): continue
+        net = H.make(); net.load_state_dict(torch.load(os.path.join(WORK, f'{tag}_{held}.pt'))); net.eval(); buf, R = [], []
+        p = subprocess.Popen([FF, '-nostdin', '-v', 'error', '-i', v, '-vf', vf, '-vsync', '0', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE)
+        while len(b := p.stdout.read(1280 * 720 * 3)) == 1280 * 720 * 3:
+            buf = (buf + [np.frombuffer(b, np.uint8).reshape(720, 1280, 3)])[-2 * L - 1:]
+            R.append([[round(x), round(y), round(q, 3)] for x, y, q in H.peaks(net, np.stack(buf[::L]), 5) if q >= .08] if len(buf) == 2 * L + 1 else [])
+            if len(R) % 500 == 0: say(f'exam {name}, {tag}: {len(R)} pictures')
+        json.dump(R, open(out + '.new', 'w')); os.replace(out + '.new', out); say(f'exam {name}, {tag}: done, {len(R)} pictures')
+
+
 if __name__ == '__main__':
     if os.name == 'nt':  # keep the computer awake while this window runs (ends with it)
         import ctypes; ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
@@ -128,6 +144,6 @@ if __name__ == '__main__':
     for tag, heat, court, small, seed in RECIPES:
         if tag == 'quiet' and not idle: say('no IMG_6490.mp4 in clips: recipe quiet left out'); continue
         os.environ.update(HEAT=heat, COURT=str(court), SMALL=str(small), NEG='.2')
-        for held in TESTS: train(tag, held, seed, idle if tag == 'quiet' else None); look(tag, held)
+        for held in TESTS: train(tag, held, seed, idle if tag == 'quiet' else None); look(tag, held); exam(tag, held) if held == 'cb' else None  # the model that saw no clay: both exam courts are new to it
         say('=== recipe', tag, 'done on all clips ===')
     say('ALL DONE')
