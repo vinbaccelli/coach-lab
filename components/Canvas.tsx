@@ -40,7 +40,7 @@ import { modeLabel, lookAheadDecodeOnly, lookAheadLeadOverride, liveEngineSwitch
 import { poseBox, splitAtGaps, type LockTarget } from '@/lib/aiTrackLock';
 import { liveGateStep, type LiveGateState } from '@/lib/liveLockGate';
 import { eraseUnderRing } from '@/lib/eraser';
-import { liveColumnRows, overlayTransform, type ColumnRow, type VideoBox } from '@/lib/exportOverlay';
+import { LIVE_ANGLE_ROWS, liveColumnRows, overlayTransform, placeColumn, type ColumnRow, type Rect, type VideoBox } from '@/lib/exportOverlay';
 import { HelpCircle, Hand, Crosshair } from 'lucide-react';
 import { renderStroMotionComposite, exportStroMotionVideo, pickStroVideoMime, canvasSupportsVideoExport, temporalGhostOpacity, hashCanvasContent, recordExportParity, setStroMotionPreviewHash, type StroMotionResult, type StroMotionSubjectBox } from '@/lib/stroMotion';
 import { recordStage } from '@/lib/restartBreadcrumb';
@@ -419,7 +419,7 @@ export interface CanvasHandle {
        * `ownRows` + the joint angles of the baked pose at that time (liveColumnRows), "—" where
        * there is none. Drawn where the coach placed it on screen, kept inside the video.
        */
-      dataColumn?: { ownRows: readonly ColumnRow[]; title: string } | null;
+      dataColumn?: { ownRows: readonly ColumnRow[]; title: string; /** What the column keeps clear of, for a w x h picture. */ avoid?: (w: number, h: number) => Rect[] } | null;
     },
   ) => ExportOverlayFrozen;
   /** Begin rubber-band region selection for StroMotion; callback receives region in video-normalized 0..1 coords, or null if cancelled/too small */
@@ -510,6 +510,11 @@ export interface CanvasProps {
   onMeasurementCommit?: (measurement: { type: 'angle' | 'ruler' | 'arrowAngle'; value: number; unit: string }) => void;
   /** Measurements to render in the right-side column overlay */
   measurementColumnItems?: Array<{ id: string; label: string; value: number | null; unit: string }> | null;
+  /**
+   * The column on the screen is the one AI Analytics puts in the generated video: it shows the video's rows (the coach's rows and the
+   * four joint angles), stays on the picture, and keeps clear of `avoid` (the map, the stats card). KNOWN_ISSUES 119.
+   */
+  columnInVideo?: { avoid: (w: number, h: number) => Rect[] } | null;
   /**
    * Header label for the data column. Reflects the locked owner: the phase
    * label in snapshot mode, "FRAME N" in frame mode, or "DATA COLUMN" when live.
@@ -1194,6 +1199,19 @@ function dataColumnSize(n: number, s: number): { w: number; h: number } {
   const w = Math.round(MC_BASE_W * s);
   const lineH = Math.round(22 * s);
   return { w, h: n > 0 ? n * lineH + Math.round(28 * s) : Math.round(48 * s) };
+}
+
+/** The smallest the coach can make it: 60 px, about a sixth of a phone's picture. */
+const MC_MIN_SCALE = 0.4;
+
+/** The column on the screen: its size for `own` rows and its top-left (logical canvas px). `inVideo`: see the prop columnInVideo. */
+function columnOnScreen(
+  pos: { x: number; y: number }, s: number, own: number, W: number, H: number,
+  inVideo: { avoid: (w: number, h: number) => Rect[] } | null, box: VideoBox,
+): { x: number; y: number; w: number; h: number } {
+  const { w, h } = dataColumnSize(own + (inVideo ? LIVE_ANGLE_ROWS.length : 0), s);
+  const at = { x: Math.min(pos.x * W, W - w - 4), y: Math.min(pos.y * H, H - h - 4) };
+  return { ...(inVideo && box.dw > 0 && box.dh > 0 ? placeColumn(at, { w, h }, box, inVideo.avoid(box.dw, box.dh)) : at), w, h };
 }
 
 /**
@@ -2413,6 +2431,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       showMeasurementOverlays = false,
       onMeasurementCommit,
       measurementColumnItems,
+      columnInVideo = null,
       measurementColumnTitle = 'DATA COLUMN',
       measurementColumnPos,
       onMeasurementColumnDrag,
@@ -2630,6 +2649,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // Column size multiplier (width + fonts scale together). Coach drags the
     // bottom-right corner to resize; in-session only.
     const mcScaleRef = useRef<number>(1);
+    const columnInVideoRef = useRef<typeof columnInVideo>(null);
+    /** The place and size of the video's column and of the Metrics column, while the other one is shown. */
+    const videoColumnRef = useRef<{ pos: { x: number; y: number }; scale: number } | null>(null);
+    const metricsColumnRef = useRef<{ pos: { x: number; y: number }; scale: number } | null>(null);
     const mcResizingRef = useRef<{ startX: number; startY: number; origScale: number } | null>(null);
     /** The column was pressed (its header): drag dots + resize grip show, and the corner resizes. Any other press clears it. */
     const mcSelectedRef = useRef(false);
@@ -4236,8 +4259,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const { w, h } = dataColumnSize(rows.length, col.scale);
           const sx = Math.round(Math.min(col.x * col.canvasW, col.canvasW - w - 4));
           const sy = Math.round(Math.min(col.y * col.canvasH, col.canvasH - h - 4));
-          const x = Math.max(box.dx, Math.min(sx, box.dx + box.dw - w));
-          const y = Math.max(box.dy, Math.min(sy, box.dy + box.dh - h));
+          // Inside the picture, and clear of the map and the stats card when the caller draws them.
+          const { x, y } = placeColumn({ x: sx, y: sy }, { w, h }, box, opts.dataColumn?.avoid?.(box.dw, box.dh));
           drawDataColumnBox(c, rows, title, x, y, col.scale, false);
         };
         if (ctx && opts.hold) {
@@ -6328,6 +6351,26 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     }, []);
 
     useEffect(() => { measurementColumnRef.current = measurementColumnItems ?? null; renderDirtyRef.current = true; }, [measurementColumnItems]);
+    // The video's column has its own place and size, kept while the page is open. First time: on the left (the stats card pushes it
+    // below; on a phone the zoom buttons cover the right edge and its resize corner), about a quarter of the picture wide.
+    useEffect(() => {
+      const was = !!columnInVideoRef.current, is = !!columnInVideo;
+      columnInVideoRef.current = columnInVideo;
+      renderDirtyRef.current = true;
+      if (was === is) return;
+      if (!is) {
+        videoColumnRef.current = { pos: mcPosRef.current, scale: mcScaleRef.current };
+        if (metricsColumnRef.current) { mcPosRef.current = metricsColumnRef.current.pos; mcScaleRef.current = metricsColumnRef.current.scale; }
+        return;
+      }
+      metricsColumnRef.current = { pos: mcPosRef.current, scale: mcScaleRef.current };
+      const box = videoBoundsRef.current, c = canvasRef.current, W = c ? cssW(c) : 0, H = c ? cssH(c) : 0;
+      if (videoColumnRef.current) { mcPosRef.current = videoColumnRef.current.pos; mcScaleRef.current = videoColumnRef.current.scale; }
+      else if (box.dw > 0 && W > 0 && H > 0) {
+        mcPosRef.current = { x: (box.dx + 0.015 * box.dw) / W, y: (box.dy + 0.015 * box.dw) / H };
+        mcScaleRef.current = Math.max(MC_MIN_SCALE, Math.min(1, (0.24 * box.dw) / MC_BASE_W));
+      }
+    }, [columnInVideo]);
     useEffect(() => { mcTitleRef.current = measurementColumnTitle; renderDirtyRef.current = true; }, [measurementColumnTitle]);
     useEffect(() => { if (measurementColumnPos) mcPosRef.current = measurementColumnPos; }, [measurementColumnPos]);
 
@@ -7829,12 +7872,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         }
 
         // ── Data column (draggable + resizable, persistent when active) ──
-        const mcItems = measurementColumnRef.current;
-        if (mcItems !== null) {
-          const s = mcScaleRef.current;
-          const { w: mcW, h: mcH } = dataColumnSize(mcItems.length, s);
-          const mcX = Math.round(Math.min(mcPosRef.current.x * W, W - mcW - 4));
-          const mcY = Math.round(Math.min(mcPosRef.current.y * H, H - mcH - 4));
+        const ownItems = measurementColumnRef.current;
+        if (ownItems !== null) {
+          const s = mcScaleRef.current, inVideo = columnInVideoRef.current;
+          const mcItems = inVideo ? liveColumnRows(ownItems, lookupBakedPose(videoRef.current?.currentTime ?? 0)) : ownItems;
+          const place = columnOnScreen(mcPosRef.current, s, ownItems.length, W, H, inVideo, videoBoundsRef.current);
+          const mcW = place.w, mcH = place.h, mcX = Math.round(place.x), mcY = Math.round(place.y);
           // Shared with the generated video (drawExportOverlay `dataColumn`): same look.
           drawDataColumnBox(ctx, mcItems, mcTitleRef.current || 'DATA COLUMN', mcX, mcY, s, mcSelectedRef.current);
 
@@ -8975,11 +9018,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (mcItemsNow === null || !canvas) return false;
       const cW = cssW(canvas), cH = cssH(canvas);
       const s = mcScaleRef.current;
-      const mW = Math.round(MC_BASE_W * s);
       const rowH = Math.round(22 * s);
-      const mH = mcItemsNow.length > 0 ? mcItemsNow.length * rowH + Math.round(28 * s) : Math.round(48 * s);
-      const mX = Math.min(mcPosRef.current.x * cW, cW - mW - 4);
-      const mY = Math.min(mcPosRef.current.y * cH, cH - mH - 4);
+      const { x: mX, y: mY, w: mW } = columnOnScreen(mcPosRef.current, s, mcItemsNow.length, cW, cH, columnInVideoRef.current, videoBoundsRef.current);
       if (mcItemsNow.length > 0) {
         // Rows render with the text BASELINE at mY + 28*s + i*rowH (fillText
         // draws UPWARD from the baseline, render at 5088). The old floor-from-
@@ -9155,11 +9195,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const posEarly = getPosFromPointerEvent(e);
           const cW = cssW(canvasEarly), cH = cssH(canvasEarly);
           const sc = mcScaleRef.current;
-          const mW = Math.round(MC_BASE_W * sc);
-          const rowH = Math.round(22 * sc);
-          const mH = mcItemsEarly.length > 0 ? mcItemsEarly.length * rowH + Math.round(28 * sc) : Math.round(48 * sc);
-          const mX = Math.min(mcPosRef.current.x * cW, cW - mW - 4);
-          const mY = Math.min(mcPosRef.current.y * cH, cH - mH - 4);
+          const { x: mX, y: mY, w: mW, h: mH } = columnOnScreen(mcPosRef.current, sc, mcItemsEarly.length, cW, cH, columnInVideoRef.current, videoBoundsRef.current);
           const hit = dataColumnHit(posEarly, { x: mX, y: mY, w: mW, h: mH }, {
             headerH: Math.round(26 * sc), touch: e.pointerType === 'touch', selected: mcSelectedRef.current, body: true,
           });
@@ -9169,7 +9205,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             mcSelectedRef.current = true;
             if (hit === 'resize') mcResizingRef.current = { startX: posEarly.x, startY: posEarly.y, origScale: sc };
             else {
-              mcDraggingRef.current = { startX: posEarly.x, startY: posEarly.y, origX: mcPosRef.current.x, origY: mcPosRef.current.y };
+              // In the video's column the drag starts from where it is shown (it may have been moved clear of the map).
+              mcDraggingRef.current = { startX: posEarly.x, startY: posEarly.y, ...(columnInVideoRef.current ? { origX: mX / cW, origY: mY / cH } : { origX: mcPosRef.current.x, origY: mcPosRef.current.y }) };
               // Anywhere on the body: a tap that does not move still presses the row (see onPointerUp).
               if (hit === 'body') mcTapRef.current = { x: posEarly.x, y: posEarly.y, moved: false };
             }
@@ -9900,9 +9937,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (mcResizingRef.current && isDraggingRef.current) {
         const r = mcResizingRef.current;
         const scr = getPosFromPointerEvent(e); // screen space, like the column itself
-        // Diagonal drag: right/down enlarges. Scale range 0.6×–2.5×.
+        // Diagonal drag: right/down enlarges. Scale range 0.4×–2.5×.
         const delta = ((scr.x - r.startX) + (scr.y - r.startY)) / 2;
-        mcScaleRef.current = Math.max(0.6, Math.min(2.5, r.origScale + delta / MC_BASE_W));
+        mcScaleRef.current = Math.max(MC_MIN_SCALE, Math.min(2.5, r.origScale + delta / MC_BASE_W));
         renderDirtyRef.current = true;
         return;
       }
@@ -9917,10 +9954,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           if (mcTapRef.current && Math.hypot(dx, dy) > 6) mcTapRef.current.moved = true;
           // Kept inside the canvas, black bars included (lib/drawingTools.ts clampColumnPos); the generated video keeps it inside the frame.
           const cW = cssW(canvas), cH = cssH(canvas);
-          const n = measurementColumnRef.current?.length ?? 0;
-          const sc = mcScaleRef.current;
-          const mW = Math.round(MC_BASE_W * sc);
-          const mH = n > 0 ? n * Math.round(22 * sc) + Math.round(28 * sc) : Math.round(48 * sc);
+          const { w: mW, h: mH } = dataColumnSize((measurementColumnRef.current?.length ?? 0) + (columnInVideoRef.current ? LIVE_ANGLE_ROWS.length : 0), mcScaleRef.current);
           mcPosRef.current = clampColumnPos(
             { x: mcDraggingRef.current.origX + dx / cW, y: mcDraggingRef.current.origY + dy / cH },
             { w: mW, h: mH }, { w: cW, h: cH }, videoBoundsRef.current,
@@ -10245,7 +10279,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         const tap = mcTapRef.current;
         mcTapRef.current = null;
         if (tap && !tap.moved) { columnRowPressRef.current({ x: tap.x, y: tap.y }); }
-        else onMeasurementColumnDrag?.(mcPosRef.current);
+        else if (!columnInVideoRef.current) onMeasurementColumnDrag?.(mcPosRef.current);
         try { (e.target as HTMLCanvasElement).releasePointerCapture(e.pointerId); } catch { /* noop */ }
         return;
       }

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
 import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiEffectKey, type AiOverlayDraw, type EffectInfo } from '@/lib/analytics/overlay';
-import { nextStyle, RING_STYLE_LABELS, RING_STYLES, TAIL_STYLE_LABELS, TAIL_STYLES } from '@/lib/analytics/drawEffects';
+import { nextStyle, placementMapRect, placementMapWidth, statsCardRect, RING_STYLE_LABELS, RING_STYLES, TAIL_STYLE_LABELS, TAIL_STYLES } from '@/lib/analytics/drawEffects';
 import { rallyInsights } from '@/lib/analytics/rally';
 import { netRefFromMarks } from '@/lib/analytics/netApprox';
 import type { CanvasHandle } from '@/components/Canvas';
@@ -31,7 +31,7 @@ import FixBallControls, { type FixMode } from '@/components/aiAnalytics/FixBallC
 import { drawFixOverlay } from '@/lib/analytics/drawFix';
 import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, manualBounceFor, type ManualBall } from '@/lib/analytics/manualBall';
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
-import { checkAnalyzedTrack, type ColumnRow } from '@/lib/exportOverlay';
+import { checkAnalyzedTrack, type ColumnRow, type Rect } from '@/lib/exportOverlay';
 import { FrozenPictureWatch, trackIsStill, type PictureSample } from '@/lib/analytics/frozenPicture';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
 import { forgetAllWork } from '@/lib/analytics/persist';
@@ -99,6 +99,8 @@ export interface AiAnalyticsPanelProps {
   dropAiTrack?: (start: number, end: number | null) => void;
   /** "Include the data column" switched: the page shows (or hides) the column on the picture, so it can be moved and sized first. */
   onIncludeColumn?: (on: boolean) => void;
+  /** While the column is included: what it must keep clear of in the video (the map, the stats card), so the screen shows it where the video will. */
+  onColumnInVideo?: (c: { avoid: (w: number, h: number) => Rect[] } | null) => void;
 }
 
 /** The analysis speeds the coach can choose, like AI Track's: the skeleton quality (AI Track) and the ball pass's reading speed. */
@@ -110,7 +112,7 @@ const ANALYZE_SPEEDS = [
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, onIncludeColumn }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, onIncludeColumn, onColumnInVideo }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   // Every video starts clean: no clicks, marks or fixes come back from an earlier session (the user asked for this on 2026-12-16:
@@ -214,6 +216,15 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     });
     return n;
   }, [result, slow, st.manual]);
+  // The data column on the picture is the one the video gets: same rows, same place (KNOWN_ISSUES 119).
+  const mapOn = st.options.placementMap && !!cal, cardOn = st.options.statsPanel && (!stats || stats.shots.length > 0);
+  const columnAvoid = useCallback((w: number, h: number): Rect[] => [
+    ...(mapOn ? [placementMapRect(w, h)] : []),
+    ...(cardOn ? [statsCardRect(stats, w, h, mapOn ? placementMapWidth(w, h) : 0)] : []),
+  ], [mapOn, cardOn, stats]);
+  const columnShown = incColumn && st.options.skeleton;
+  useEffect(() => { onColumnInVideo?.(columnShown ? { avoid: columnAvoid } : null); }, [columnShown, columnAvoid, onColumnInVideo]);
+  useEffect(() => () => onColumnInVideo?.(null), [onColumnInVideo]);
   const baseDraw = useMemo(() => (shown ? makeAnalyticsOverlay(shown, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [shown, st.options, cal, slow, stats]);
   // While the user fixes the ball, the ball track (green tracker, orange you), bounce rings and contact boxes are drawn on top.
   const draw = useMemo<AiOverlayDraw | null>(() => {
@@ -357,7 +368,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
             frozen,
             preferLivePose: true,
             livePose: (tt) => analyticsPoseAt(r!, tt),
-            ...(col ? { dataColumn: { ownRows: col.rows, title: col.title } } : null),
+            ...(col ? { dataColumn: { ownRows: col.rows, title: col.title, avoid: columnAvoid } } : null),
           });
           fx(ctx, t, { dx: 0, dy: 0, sx: w / r!.w, sy: h / r!.h });
           drawVideoWatermark(ctx, w, h);
@@ -525,7 +536,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         sub={busy && phase === 'rendering' ? `${Math.round(progress.frac * 100)}%` : `${section.start !== null && section.end !== null ? `${section.start.toFixed(1)}–${section.end.toFixed(1)} s` : 'whole video'} · ${result && sameSection(result) ? 'with the effects switched on' : 'analyzes first, then generates'}`}
         disabled={busy} onPress={() => void onGenerate()} />
       <AaRow sl={showLabels} testId="aa-inc-drawings" switchRole icon={<PenLine size={18} />} label="Include my drawings" active={incDrawings} onPress={() => setIncDrawings(!incDrawings)} />
-      <AaRow sl={showLabels} testId="aa-inc-column" switchRole icon={<Table size={18} />} label="Include the data column" sub={incColumn ? 'on the picture: drag it where you want it in the video' : 'needs the skeleton'} active={incColumn} onPress={() => { const next = !incColumn; setIncColumn(next); onIncludeColumn?.(next); }} />
+      <AaRow sl={showLabels} testId="aa-inc-column" switchRole icon={<Table size={18} />} label="Include the data column" sub={incColumn ? 'on the picture, as in the video: drag it, pull its corner to resize' : 'needs the skeleton'} active={incColumn} onPress={() => { const next = !incColumn; setIncColumn(next); onIncludeColumn?.(next); }} />
       <AaRow sl={showLabels} testId="aa-video-speed" icon={<Film size={18} />} label="Video speed" sub={`${speed}×`} disabled={busy} onPress={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])} />
       {showLabels && <div style={note}>The video is silent for now.</div>}
       {file && (

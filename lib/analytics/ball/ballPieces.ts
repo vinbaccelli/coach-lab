@@ -15,7 +15,7 @@
  * Measured on IMG_3904 (330 frames with the ball visible by colour, tolerance 14 px + 0.6 x blob pixels for the motion streak):
  * 96% of them on the chosen piece, against 86% for the old per-frame rule.
  */
-import type { BallSegment } from '@/lib/analytics/ball/track';
+import type { BallSegment, BallTrackResult } from '@/lib/analytics/ball/track';
 
 /** Pieces closer than this in time may touch (the ball changes piece at a hit). */
 export const PIECE_OVERLAP_S = 0.05;
@@ -66,4 +66,13 @@ export function trackerBallPieces<T extends BallSegment>(segments: readonly T[],
   const pieces = chooseBallPieces(segments.filter((g) => g.track < 100000), videoW);
   chosenCache.set(segments, { w: videoW, pieces });
   return pieces;
+}
+
+/** The track without the small turns (far bounces) of things that are not the ball: a fan's ball in the stands, a coach's racket. */
+export function ballTurnsOnly(r: BallTrackResult, videoW: number): BallTrackResult {
+  if (!r.events.some((e) => e.small)) return r;
+  const ball = chooseBallPieces(r.segments, videoW);
+  const on = (e: { t: number; x: number; y: number }) => ball.some((g) => e.t >= g.start - 0.2 && e.t <= g.end + 0.2
+    && g.points.some((p) => Math.abs(p.t - e.t) <= 0.2 && Math.hypot(p.x - e.x, p.y - e.y) <= 0.025 * videoW));
+  return { ...r, events: r.events.filter((e) => !e.small || on(e)) };
 }

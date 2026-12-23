@@ -195,8 +195,7 @@ export function drawHeightPill(ctx: CanvasRenderingContext2D, apexM: number, ape
  */
 export function drawPlacementMap(ctx: CanvasRenderingContext2D, stats: RallyStats, t: number, vw: number, vh: number): void {
   const landed = stats.shots.filter((s) => s.landing?.court && s.landing.t <= t);
-  const H = Math.min(vh * 0.42, vw * 0.5), W = H * (DOUBLES_WIDTH + 2) / (COURT_LENGTH + 2);
-  const m = Math.round(vh * 0.025), x0 = vw - W - m, y0 = m;
+  const { x: x0, y: y0, w: W, h: H } = placementMapRect(vw, vh);
   const u = H / (COURT_LENGTH + 2); // px per metre
   const cx = (x: number) => x0 + (x + (DOUBLES_WIDTH - SINGLES_WIDTH) / 2 + 1) * u;
   const cy = (y: number) => y0 + (COURT_LENGTH - y + 1) * u; // far baseline (y = L) at the top
@@ -214,17 +213,18 @@ export function drawPlacementMap(ctx: CanvasRenderingContext2D, stats: RallyStat
   line({ x: Wd / 2, y: net - SERVICE_LINE_FROM_NET }, { x: Wd / 2, y: net + SERVICE_LINE_FROM_NET });
   ctx.strokeStyle = 'rgba(255,255,255,1)'; ctx.lineWidth = Math.max(1.5, u * 0.22);
   line({ x: -dx - 0.4, y: net }, { x: Wd + dx + 0.4, y: net });
-  // Bounces of no shot of this player (the other player's balls): small white dots under the coloured ones.
+  // Bounces of no shot of this player (the other player's balls): white dots under the coloured ones, dark edge so they read on the court.
   for (const b of stats.otherBounces) {
     if (b.t > t) continue;
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
-    ctx.beginPath(); ctx.arc(cx(b.court.x), cy(b.court.y), u * 0.32, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath(); ctx.arc(cx(b.court.x), cy(b.court.y), u * 0.55, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = Math.max(1, u * 0.12); ctx.stroke();
   }
   const newest = landed[landed.length - 1];
   for (const s of landed) {
     const c = s.landing!.court!;
     const X = cx(Math.max(-dx - 0.8, Math.min(DOUBLES_WIDTH, c.x))), Y = cy(Math.max(-0.8, Math.min(L + 0.8, c.y)));
-    const r = u * 0.45;
+    const r = u * 0.7;
     ctx.fillStyle = kindColor(s.kind);
     ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = s.landing!.inside === false ? 'rgba(255,69,58,1)' : 'rgba(255,255,255,0.9)';
@@ -240,10 +240,23 @@ export function drawPlacementMap(ctx: CanvasRenderingContext2D, stats: RallyStat
 
 // ── B5: stats card ───────────────────────────────────────────────────────────
 
+/** Where the placement map is drawn (px of a vw x vh picture): the data column keeps clear of it. */
+export function placementMapRect(vw: number, vh: number): { x: number; y: number; w: number; h: number } {
+  const h = Math.min(vh * 0.42, vw * 0.5), w = h * (DOUBLES_WIDTH + 2) / (COURT_LENGTH + 2), m = Math.round(vh * 0.025);
+  return { x: vw - w - m, y: m, w, h };
+}
+
 /** Width the placement map takes at the top right (so the stats card can leave room for it). */
 export function placementMapWidth(vw: number, vh: number): number {
-  const H = Math.min(vh * 0.42, vw * 0.5);
-  return H * (DOUBLES_WIDTH + 2) / (COURT_LENGTH + 2) + Math.round(vh * 0.025);
+  return vw - placementMapRect(vw, vh).x;
+}
+
+/** The stats card at its widest in this clip (px of a vw x vh picture), for the data column to keep clear of. Null `stats`: not analysed yet, the usual card. */
+export function statsCardRect(stats: RallyStats | null, vw: number, vh: number, rightReserve = 0): { x: number; y: number; w: number; h: number } {
+  const u = Math.min(vh, vw * 1.2) / 100, m = 2 * u;
+  const n = !stats ? 3 : 2 + (stats.topKmh !== null ? 2 : 0) + (stats.crossings.length ? 1 : 0) + (stats.shots.some((s) => s.clearanceCm !== null && s.clearanceCm >= 0) ? 1 : 0);
+  const w = Math.min(vw - 2 * m - rightReserve, 4 * u + n * 12.5 * u + Math.min(30 * u, Math.max(14 * u, (stats?.shots.length ?? 5) * 4 * u)));
+  return w < 20 * u ? { x: m, y: m, w: 0, h: 0 } : { x: m, y: m, w, h: 13 * u };
 }
 
 /**

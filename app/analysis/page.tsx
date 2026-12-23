@@ -69,7 +69,7 @@ import { watchPassFrames } from '@/lib/analysisFrameLog';
 import { displayedSection, metricsSectionShown, motionSectionShown, selectedSection, type TrackScope } from '@/lib/aiTrackScope';
 import { overlayBottomInset, railOverlayWidth } from '@/lib/timelineView';
 import { FADE_MS, statusKind, statusLifetimeMs } from '@/lib/statusToast';
-import { analyzeForExport, toGrey } from '@/lib/exportOverlay';
+import { analyzeForExport, toGrey, type Rect } from '@/lib/exportOverlay';
 const SaveSessionModal = React.lazy(() => import('@/components/sessions/SaveSessionModal'));
 import { useSessionDraft } from '@/hooks/useSessionDraft';
 import { defaultMeasurementName, plusAction, type LastMeasurement } from '@/lib/columnPrompt';
@@ -1019,6 +1019,9 @@ function Home() {
     () => (snapshots.length ? toPhaseMarkers(snapshots) : null),
     [snapshots],
   );
+  // AI Analytics "Include the data column": the screen shows the video's column (Canvas columnInVideo). Only in live mode:
+  // a snapshot or a frame keeps its own column. Display only, the column's rows are not changed.
+  const [columnInVideo, setColumnInVideo] = useState<{ avoid: (w: number, h: number) => Rect[] } | null>(null);
   const [measurementColumnPos, setMeasurementColumnPos] = useState<{ x: number; y: number }>({ x: 0.68, y: 0.02 });
   // Live column rect (CSS px, relative to the canvas container) reported by
   // Canvas each frame so the +/- overlay buttons anchor to the exact drawn
@@ -1253,6 +1256,8 @@ function Home() {
    * structural rather than dependent on no future caller repeating the mistake.
    */
   const dataColumnVisible = (dataColumnActive && isNearActivePhase && !stroMotionActive);
+  const videoColumnShown = analysisMode.kind === 'live' ? columnInVideo : null;
+  const columnOnPicture = useMemo(() => (videoColumnShown ? measurementColumn.filter((m) => m.type !== 'skeleton-angle') : measurementColumn), [videoColumnShown, measurementColumn]);
   const ballTrailEnabled = activeTool === 'ballShadow';
 
   // Data column header reflects the locked owner (visual feedback only).
@@ -7422,6 +7427,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         }}
         // "Include the data column": the column shows on the picture at once, so the coach can move and size it before
         // generating (2026-12-20: it only existed in the video, at its default place). Off hides it only if this opened it.
+        onColumnInVideo={setColumnInVideo}
         onIncludeColumn={(on) => {
           if (on) { if (!dataColumnActive) aaOpenedColumnRef.current = true; columnOpenedBySkeletonRef.current = false; setDataColumnActive(true); }
           else if (aaOpenedColumnRef.current) { aaOpenedColumnRef.current = false; setDataColumnActive(false); }
@@ -8334,7 +8340,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   onSkeletonAnglesUpdate={handleSkeletonAnglesUpdate}
                   poseMode={analysisMode.kind}
                   showMeasurementOverlays={showMeasurementOverlays && isNearActivePhase}
-                  measurementColumnItems={dataColumnVisible ? measurementColumn : null}
+                  measurementColumnItems={dataColumnVisible ? columnOnPicture : null}
+                  columnInVideo={videoColumnShown}
                   measurementColumnTitle={measurementColumnTitle}
                   measurementColumnPos={measurementColumnPos}
                   onMeasurementColumnDrag={setMeasurementColumnPos}
@@ -8502,7 +8509,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   <div style={{
                     position: 'absolute',
                     left: measurementColumnRect.x,
-                    top: measurementColumnRect.y + measurementColumnRect.h + 4,
+                    // The video's column is small: right under it these buttons took the touch meant for its resize corner (KNOWN_ISSUES 119).
+                    top: measurementColumnRect.y + measurementColumnRect.h + (videoColumnShown ? 30 : 4),
                     zIndex: 15,
                     pointerEvents: 'none',
                   }}>

@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  columnValueText, dataColumnExportStatus, holdColumnRows, includesLabel, includesLabelWithHolds, liveColumnRows, LIVE_ANGLE_ROWS,
+  columnValueText, dataColumnExportStatus, holdColumnRows, includesLabel, includesLabelWithHolds, liveColumnRows, LIVE_ANGLE_ROWS, placeColumn,
 } from '../lib/exportOverlay';
+import { placementMapRect, placementMapWidth, statsCardRect } from '../lib/analytics/drawEffects';
 import { computeJointAngles } from '../lib/biomechanics/measurements';
 
 /** 17 COCO keypoints, all hidden (score 0) except the ones given. */
@@ -71,4 +72,27 @@ test('switch off = export unchanged: no dataColumn passed, Canvas draws the colu
   // One drawing function for the screen and the video.
   assert.match(canvas, /drawDataColumnBox\(ctx, mcItems, mcTitleRef\.current \|\| 'DATA COLUMN', mcX, mcY, s, mcSelectedRef\.current\)/);
   assert.match(exp, /drawDataColumnBox\(c, rows, title, x, y, col\.scale, false\)/);
+});
+
+test('the column keeps clear of the map and the stats card, on the screen and in the video (KNOWN_ISSUES 119)', () => {
+  const vw = 1280, vh = 720, box = { dx: 10, dy: 50, dw: vw, dh: vh }, map = placementMapRect(vw, vh), card = statsCardRect(null, vw, vh, placementMapWidth(vw, vh));
+  const size = { w: 461, h: 356 }, avoid = [map, card];
+  const hits = (p: { x: number; y: number }, r: typeof map) => p.x < box.dx + r.x + r.w && p.x + size.w > box.dx + r.x && p.y < box.dy + r.y + r.h && p.y + size.h > box.dy + r.y;
+  // Top right, as in the user's video: under the map before.
+  const p = placeColumn({ x: 9999, y: -50 }, size, box, avoid);
+  assert.ok(!hits(p, map) && !hits(p, card), JSON.stringify(p));
+  assert.ok(p.x >= box.dx && p.y >= box.dy && p.x + size.w <= box.dx + vw && p.y + size.h <= box.dy + vh, 'inside the picture');
+  // A free place is kept exactly; nothing to avoid = only kept inside, as before.
+  assert.deepEqual(placeColumn({ x: 60, y: 380 }, size, box, avoid), { x: 60, y: 380 });
+  assert.deepEqual(placeColumn({ x: 9999, y: -50 }, size, box), { x: box.dx + vw - size.w, y: box.dy });
+  // No room anywhere: inside the picture, never off it.
+  assert.deepEqual(placeColumn({ x: 0, y: 0 }, { w: 1200, h: 700 }, box, avoid), { x: 10, y: 50 });
+});
+
+test('AI Analytics: the column on the screen has the video’s rows and place (KNOWN_ISSUES 119)', () => {
+  const canvas = readFileSync('components/Canvas.tsx', 'utf8'), panel = readFileSync('components/aiAnalytics/AiAnalyticsPanel.tsx', 'utf8'), page = readFileSync('app/analysis/page.tsx', 'utf8');
+  assert.match(canvas, /const mcItems = inVideo \? liveColumnRows\(ownItems, lookupBakedPose\(/, 'same rows as the video');
+  assert.equal((canvas.match(/placeColumn\(/g) ?? []).length, 2, 'the screen and the video place it with one function');
+  assert.match(panel, /avoid: columnAvoid \} \}/);
+  assert.match(page, /const videoColumnShown = analysisMode\.kind === 'live' \? columnInVideo : null;/, 'a snapshot or a frame keeps its own column');
 });
