@@ -198,3 +198,21 @@ Five rounds, two network sizes and three kinds of extra labels all end at the sa
 | Comparison video, green court | live | 43 / 24 (64%) | 43 / 5 (90%) |
 
 IMG_6705 and IMG_6768 were trained on for the live model, so those rows show the checker, not the model. The mark is 95% on clips the model has not seen.
+
+**Round 6, recoloured courts and shrunk video (2026-12-23).** 65 minutes from E7. Judged by eye without knowing the model. Blue courts, each clip left out of training, before the checker:
+
+| Left-out clip | E7 | Round 6 | Both voting |
+|---|---|---|---|
+| IMG_6705 right / wrong, of 279 moments | 209 / 36 | 223 / 32 | 226 / 26 |
+| IMG_6768 right / wrong, of 319 | 272 / 16 | 250 / 37 | 268 / 29 |
+
+The comparison video (green court, never trained on by any model), after the checker, 150 moments, only the clear cases counted:
+
+| | Live (E8) | E7 | Round 6 | E7 and round 6 voting |
+|---|---|---|---|---|
+| Right / wrong | 37 / 3 | 46 / 6 | 57 / 11 | 58 / 5 |
+| Right in the upper part of the picture (far side) | 15 | 25 | 39 | 37 |
+| Far landings where the ball is seen, of 26 | 7 | 15 | 17 | 17 |
+
+Voting = the mean of the two models' certainty at a place, shown from 0.3. It needs twice the time per picture; merging the weights into one model is being tested.
+

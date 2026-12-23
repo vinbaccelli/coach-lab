@@ -510,6 +510,54 @@ function towardBounces(raw: TrackPoint[], o: Opts): BallEvent[] {
   return out.map((e) => ({ kind: e.kind, t: e.t, x: e.x, y: e.y, angleDeg: e.angleDeg, small: true }));
 }
 
+/** Few places are only a ball when it was seen in a good part of the pictures between them: noise is full of holes. */
+const dense = (q: TrackPoint[], o: Opts) => q.length >= 0.4 * ((q[q.length - 1].t - q[0].t) * o.fps + 1);
+
+/**
+ * A bounce that was not seen: on the far court the ball often disappears against the white line or the net as it lands. It came down, was
+ * lost for up to `maxGapS`, and goes up again; carried on in straight lines, both paths lead to the same place (`meet`, diagonals) at the
+ * same moment, and it goes on in the same direction. Each side is seen at least `minPoints` times over `minSpanS`.
+ */
+const LOST_TURN = { windowS: 0.27, minPoints: 4, minSpanS: 0.09, maxGapS: 0.3, meet: 0.008, cutS: 0.1 };
+
+function lostBounces(raws: readonly TrackPoint[][], o: Opts): BallEvent[] {
+  const runs: TrackPoint[][] = [], out: Array<BallEvent & { d: number }> = [];
+  for (const raw of raws) {
+    let from = 0;
+    for (let i = 1; i <= raw.length; i++) if (i === raw.length || raw[i].t - raw[i - 1].t > LOST_TURN.cutS) { if (i - from >= LOST_TURN.minPoints) runs.push(raw.slice(from, i)); from = i; }
+  }
+  const minV = SMALL_TURN.minSpeed * o.frameDiagPx, min = SMALL_TURN.minNoise * o.noisePx, tol = 1.5 * o.noisePx;
+  const side = (q: TrackPoint[]) => {
+    if (q.length < LOST_TURN.minPoints || q[q.length - 1].t - q[0].t < LOST_TURN.minSpanS || !dense(q, o)) return null;
+    const x = fitPoly(q.map((p) => p.t), q.map((p) => p.x), 1), y = fitPoly(q.map((p) => p.t), q.map((p) => p.y), 1), fall = q.length < 5 ? y : fitPoly(q.map((p) => p.t), q.map((p) => p.y), 2);
+    const off = Math.sqrt(q.reduce((v, p) => v + (evalPoly(x, p.t) - p.x) ** 2 + (evalPoly(y, p.t) - p.y) ** 2, 0) / q.length);
+    return { x, y, fall, off, vx: derivPoly(x, q[0].t), vy: derivPoly(y, q[0].t), moved: Math.abs(q[q.length - 1].y - q[0].y) };
+  };
+  for (const ra of runs) {
+    const end = ra[ra.length - 1], a = side(ra.filter((p) => end.t - p.t <= LOST_TURN.windowS));
+    if (!a || a.vy < minV || a.moved < min || a.off > 2 * tol) continue;
+    for (const rb of runs) {
+      const first = rb[0], gap = first.t - end.t;
+      if (gap <= 0 || gap > LOST_TURN.maxGapS) continue;
+      const b = side(rb.filter((p) => p.t - first.t <= LOST_TURN.windowS));
+      if (!b || -b.vy < minV || b.moved < min || b.off > 2 * tol) continue;
+      if (Math.sign(a.vx) !== Math.sign(b.vx) && Math.max(Math.abs(a.vx), Math.abs(b.vx)) > 0.5 * Math.max(a.vy, -b.vy)) continue; // sent back sideways: a racket
+      const meet = (p: Poly, r: Poly) => {
+        let t = end.t, d = Infinity;
+        for (let k = 0; k <= 40; k++) { const q = end.t + (gap * k) / 40, e = Math.hypot(evalPoly(a.x, q) - evalPoly(b.x, q), evalPoly(p, q) - evalPoly(r, q)); if (e < d) { d = e; t = q; } }
+        return { t, d, y: (evalPoly(p, t) + evalPoly(r, t)) / 2 };
+      };
+      // Lines find it. The ball falls faster and faster, so curves say better how low it came (lines: about 10 px too high in a 720p picture).
+      const line = meet(a.y, b.y), curve = meet(a.fall, b.fall), limit = LOST_TURN.meet * o.frameDiagPx, { t, d, y } = curve.d <= limit ? curve : line;
+      if (line.d > limit) continue;
+      out.push({ kind: 'bounce', t, x: (evalPoly(a.x, t) + evalPoly(b.x, t)) / 2, y, angleDeg: angleDeg(a.vx, a.vy, b.vx, b.vy), small: true, d });
+    }
+  }
+  // One bounce per moment: the one whose paths meet best.
+  return out.sort((p, q) => p.d - q.d).filter((e, i, all) => !all.slice(0, i).some((v) => Math.abs(v.t - e.t) < 0.25))
+    .map((e) => ({ kind: e.kind, t: e.t, x: e.x, y: e.y, angleDeg: e.angleDeg, small: true }));
+}
+
 /**
  * A small turn: within `windowS` the ball falls, then rises, at least `minNoise` detector-noise widths, each at `minSpeed` (diagonals per
  * second) or more. A far-court ball does 0.06-0.13; slow motion drifts at about 0.01.
@@ -524,12 +572,16 @@ const SMALL_TURN = { windowS: 0.25, minNoise: 4, minSpeed: 0.035, minPoints: 5, 
 function smallTurns(raw: TrackPoint[], o: Opts): BallEvent[] {
   const out: BallEvent[] = [];
   const min = SMALL_TURN.minNoise * o.noisePx, minV = SMALL_TURN.minSpeed * o.frameDiagPx;
+  // As long as five pictures at 60 a second: three at 30. So few make a line, not a curve.
+  const need = Math.max(3, Math.min(SMALL_TURN.minPoints, Math.ceil((SMALL_TURN.minPoints * o.fps) / 60)));
+  const curve = (q: TrackPoint[], k: 'x' | 'y', deg: 1 | 2) => fitPoly(q.map((p) => p.t), q.map((p) => p[k]), q.length < SMALL_TURN.minPoints ? 1 : deg);
   for (let i = 0; i < raw.length - 1; i++) {
     // The turn is somewhere between raw[i] and raw[i + 1] (on the far court the ball is often lost there: the white line, the net).
     const a = raw.slice(0, i + 1).filter((p) => raw[i].t - p.t <= SMALL_TURN.windowS), b = raw.slice(i + 1).filter((p) => p.t - raw[i + 1].t <= SMALL_TURN.windowS);
-    if (a.length < SMALL_TURN.minPoints || b.length < SMALL_TURN.minPoints) continue;
+    if (a.length < need || b.length < need) continue;
+    if ((a.length < SMALL_TURN.minPoints && !dense(a, o)) || (b.length < SMALL_TURN.minPoints && !dense(b, o))) continue;
     if (raw[i].y - a[0].y < min || raw[i + 1].y - b[b.length - 1].y < min) continue;
-    const ya = fitPoly(a.map((p) => p.t), a.map((p) => p.y), 2), yb = fitPoly(b.map((p) => p.t), b.map((p) => p.y), 2);
+    const ya = curve(a, 'y', 2), yb = curve(b, 'y', 2);
     const rms = (P: Poly, q: TrackPoint[]) => Math.sqrt(q.reduce((v, p) => v + (evalPoly(P, p.t) - p.y) ** 2, 0) / q.length);
     if (raw[i + 1].t - raw[i].t > SMALL_TURN.maxGapS || rms(ya, a) > 0.8 * o.noisePx || rms(yb, b) > 0.8 * o.noisePx) continue;
     // Where the two curves meet: the lowest point.
@@ -537,7 +589,9 @@ function smallTurns(raw: TrackPoint[], o: Opts): BallEvent[] {
     for (let k = 0; k <= 40; k++) { const q = raw[i].t + ((raw[i + 1].t - raw[i].t) * k) / 40, e = Math.abs(evalPoly(ya, q) - evalPoly(yb, q)); if (e < d) { d = e; t = q; } }
     if (d > 3 * o.noisePx) continue;
     const vy = derivPoly(ya, t), wy = derivPoly(yb, t);
-    if (vy < minV || -wy < minV) continue;
+    // Three or four places can be noise: then both sides must be fast.
+    const v = a.length < SMALL_TURN.minPoints || b.length < SMALL_TURN.minPoints ? 2 * minV : minV;
+    if (vy < v || -wy < v) continue;
     const xa = fitPoly(a.map((p) => p.t), a.map((p) => p.x), 1), xb = fitPoly(b.map((p) => p.t), b.map((p) => p.x), 1);
     const vx = derivPoly(xa, t), wx = derivPoly(xb, t);
     // Sent back sideways: a racket. A drift (less than the fall) may change side.
@@ -567,6 +621,7 @@ export function trackBall(frames: BallFrame[], options: TrackOptions): BallTrack
   // Too short to be a flight of its own, but long enough to be the fall just before a bounce, or the rise just after it.
   const scraps = stitched.filter((q) => !tracks.includes(q) && q.length >= SMALL_TURN.minPoints);
   for (const a of cleaned) small.push(...smallTurns(a, o), ...towardBounces(a, o));
+  small.push(...lostBounces([...cleaned, ...stitched.filter((q) => !tracks.includes(q))], o));
   // The ball is often lost for a moment as it lands: the turn is then between the end of one track and the start of another.
   for (const a of [...cleaned, ...scraps]) {
     const end = a[a.length - 1];
