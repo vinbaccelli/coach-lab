@@ -2951,7 +2951,8 @@ IMG_6705 and IMG_6664 were looked at after the first version and led to four cor
 **What.** On IMG_6490 most places shown while no ball was in play were the round badge on the player's sleeve; on IMG_6705 yellow shorts, on IMG_3904 a white shoe.
 **Why.** To a detector that looks at 40 pixels these are small bright round things that move, and the tracker saw a smooth path: the player's.
 **Fix (`lib/analytics/ball/ballPieces.ts`, `ridesOnBody`).** A piece that keeps its place next to one joint (within 5% of the player's height, at least 4 pictures with a skeleton) is not the ball. Hands and wrists are left out: a ball held or tossed is a ball.
-**Measured.** Pieces on the body stay within 1 to 4% of the height; real balls on the four own clips never below 7%. In the app on the whole IMG_6490: no piece on the body is left. IMG_6705 loses two pieces, both shorts; IMG_3904 one, a shoe; IMG_6664 and IMG_6768 none.
+**Measured.** Pieces on the body stay within 1 to 4% of the height; real balls on the four own clips never below 7%. IMG_6490 with the app's skeleton and the new network's places: 3 of 12 pieces are on the body, all three badges; the flights of real balls stay. Older ball finder: IMG_6705 loses two pieces, both shorts; IMG_3904 one, a shoe; IMG_6664 and IMG_6768 none.
+**How it was tested.** The test browser here has no graphics chip, so inside the app it uses the older ball finder (the new network would need more than 250 ms per picture). The new network was run outside the browser and its places joined with the app's own skeleton, tracker and checker.
 
 ## 125 — Ball training: labels one picture off (FIXED for the new models; training at home runs on the old labels until it is restarted)
 
