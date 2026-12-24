@@ -21,7 +21,8 @@ import {
   Map as MapIcon, Mountain, MousePointerClick, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
 } from 'lucide-react';
 import { tryFeature } from '@/lib/tryFeature';
-import { courtOfStillClip, isPlaced, isStale, rememberPlaced } from '@/lib/analytics/calibration/clipCourt';
+import { makeMovingCourtOverlay, movingInsights, steadyCalibration, sureShare } from '@/lib/analytics/calibration/steadyCourt';
+import { courtOfClip, followCourtInClip, isPlaced, isStale, rememberPlaced } from '@/lib/analytics/calibration/clipCourt';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
 import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiEffectKey, type AiOverlayDraw, type EffectInfo } from '@/lib/analytics/overlay';
 import { nextStyle, placementMapRect, placementMapWidth, statsCardRect, RING_STYLE_LABELS, RING_STYLES, TAIL_STYLE_LABELS, TAIL_STYLES } from '@/lib/analytics/drawEffects';
@@ -177,7 +178,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
   // Effects on the canvas while this panel is open; nothing once it closes.
   const court = st.court;
-  const cal = useMemo(() => calibrateCamera(court.marks), [court.marks]);
+  // A camera held by hand has a court per picture (?try=court). The coach's own marks always win: then all is as before.
+  const track = court.marks.length ? undefined : result?.courtTrack;
+  const cal = useMemo(() => (track ? steadyCalibration(track) : calibrateCamera(court.marks)), [court.marks, track]);
   // The marking dialog: closed, or open (for an effect that needs it, turned on once the marks allow it).
   // Undo history of Fix the ball / Contact and bounce: here, not in FixBallControls, which unmounts when both are off.
   const [fixPast, setFixPast] = useState<ManualBall[]>([]);
@@ -191,7 +194,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   useEffect(() => { tryFeature('sound'); }, []); // remembers ?try= before the address changes
   const cleaned = useMemo(() => (result ? { ...result, ball: { ...result.ball, segments: bodyCleanSegments(result.ball.segments, result.poses, result.shots.map((s) => s.t), slow) } } : null), [result, slow]);
   const shown = useMemo(() => (cleaned ? withManualBall(cleaned, st.manual, slow) : null), [cleaned, st.manual, slow]);
-  const stats = useMemo(() => (shown ? rallyInsights(shown, cal, slow, st.manual, netOnly) : null), [shown, cal, slow, st.manual, netOnly]);
+  const stats = useMemo(() => (shown ? (track ? movingInsights(shown, track, slow, st.manual) : rallyInsights(shown, cal, slow, st.manual, netOnly)) : null), [shown, cal, track, slow, st.manual, netOnly]);
   /** The "Fix the ball" toggles: off, or marking the ball, or marking contacts and bounces. */
   const [fixMode, setFixMode] = useState<FixMode | null>(null);
   // Which player the analysis follows (2026-12-16): by default the biggest person (nearest the camera); the coach can tap the
@@ -229,7 +232,13 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const columnShown = incColumn && st.options.skeleton;
   useEffect(() => { onColumnInVideo?.(columnShown ? { avoid: columnAvoid } : null); }, [columnShown, columnAvoid, onColumnInVideo]);
   useEffect(() => () => onColumnInVideo?.(null), [onColumnInVideo]);
-  const baseDraw = useMemo(() => (shown ? makeAnalyticsOverlay(shown, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null), [shown, st.options, cal, slow, stats]);
+  const baseDraw = useMemo(() => {
+    if (shown && track) {
+      const fx = makeAnalyticsOverlay(shown, { ...st.options, courtLines: false }, cal, slow, stats ?? undefined), lines = st.options.courtLines ? makeMovingCourtOverlay(track) : null;
+      return lines ? ((ctx, t, map) => { lines(ctx, t, map); fx(ctx, t, map); }) as AiOverlayDraw : fx;
+    }
+    return shown ? makeAnalyticsOverlay(shown, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null;
+  }, [shown, st.options, cal, track, slow, stats]);
   // While the user fixes the ball, the ball track (green tracker, orange you), bounce rings and contact boxes are drawn on top.
   const draw = useMemo<AiOverlayDraw | null>(() => {
     if (!fixMode || !shown || !result) return baseDraw;
@@ -278,9 +287,11 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
   const analyze = useCallback(async (signal: AbortSignal) => {
     if (!videoSrc) throw new Error('Load a video file first.');
+    let cameraMoves = false;
     if (tryFeature('court') && !getAiAnalytics().court.marks.length) {
       setProgress({ label: 'Looking for the court…', frac: 0 });
-      const marks = await courtOfStillClip(videoSrc, section, signal).catch(() => null);
+      const { marks, moves } = await courtOfClip(videoSrc, section, signal).catch(() => ({ marks: null, moves: false }));
+      cameraMoves = moves;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       const now = getAiAnalytics();
       if (marks && !now.court.marks.length && calibrateCamera(marks)) {
@@ -324,7 +335,16 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       signal, player: playerTap, rate: aSpeed.rate, poseAt, skeletonQuality: aSpeed.quality,
       onProgress: (p: AnalysisProgress) => setProgress({ label: `${p.stage === 'Analyzing' ? `Finding the ball${frozen ? ' and the skeleton' : ''} (${p.rate}× speed)` : p.stage}`, frac: p.frac }),
     });
-    const out = frozen ? { ...r, skeletonFromPlayback: true } : r;
+    const out: typeof r = frozen ? { ...r, skeletonFromPlayback: true } : r;
+    if (cameraMoves && !getAiAnalytics().court.marks.length) {
+      // Held by hand: the court of every moment that matters. Never longer than the ball took; what is not reached has no place.
+      const label = 'Following the court (the camera moves)…';
+      setProgress({ label, frac: 0 });
+      const moments = [...r.ball.events.map((e) => e.t), ...r.shots.map((s) => s.t)];
+      const found = await followCourtInClip(videoSrc, r.start, r.end, moments, Math.max(5000, r.ms), signal, (frac) => setProgress({ label, frac })).catch(() => null);
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      if (found) { out.courtTrack = found; const now = getAiAnalytics(); setAiAnalytics({ options: { ...now.options, placementMap: true } }); }
+    }
     setAiAnalytics({ result: out });
     return out;
   }, [videoSrc, section, playerTap, aSpeed, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack]);
@@ -363,7 +383,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       setPlaying(false); onPause();
       const manualNow = getAiAnalytics().manual;
       const rm = withManualBall(r, manualNow, slow);
-      const fx = makeAnalyticsOverlay(rm, { ...st.options, skeleton: false }, cal, slow, rallyInsights(rm, cal, slow, manualNow, netOnly), 'video');
+      const own = getAiAnalytics().court.marks.length ? undefined : r.courtTrack, lines = own && st.options.courtLines ? makeMovingCourtOverlay(own) : null;
+      const still = makeAnalyticsOverlay(rm, { ...st.options, skeleton: false, ...(own ? { courtLines: false } : {}) }, own ? steadyCalibration(own) : cal, slow, own ? movingInsights(rm, own, slow, manualNow) : rallyInsights(rm, cal, slow, manualNow, netOnly), 'video');
+      const fx: typeof still = lines ? (ctx, t, map) => { lines(ctx, t, map); still(ctx, t, map); } : still;
       // What of the user's work goes into this video (shown after Generate, so a mismatch is visible at once).
       const pieces = rm.ball.segments.filter((g) => g.track >= 100000);
       const yours = `${manualNow.points.length} ball click${manualNow.points.length === 1 ? '' : 's'} in ${pieces.length} piece${pieces.length === 1 ? '' : 's'}${pieces.length ? ` (${pieces.map((g) => `${g.start.toFixed(1)}–${g.end.toFixed(1)} s`).join(', ')})` : ''}, ${manualNow.bounces.length} bounce${manualNow.bounces.length === 1 ? '' : 's'}, ${manualNow.shots?.length ?? 0} added shot${(manualNow.shots?.length ?? 0) === 1 ? '' : 's'}, ${manualNow.contacts?.length ?? 0} corrected contact${(manualNow.contacts?.length ?? 0) === 1 ? '' : 's'}`;
@@ -535,8 +557,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
       {/* ── Court, net and camera ───────────────────────────────── */}
       <AaTitle sl={showLabels}>Court and camera</AaTitle>
-      <AaRow sl={showLabels} testId="aa-mark" icon={<Crosshair size={18} />} label={cal ? 'Court marked' : 'Mark court and net'} active={!!cal}
-        sub={!cal && netOnly ? 'net marked (taps saved) · tap to re-mark or add the court' : cal ? `${isPlaced(court.marks) ? 'found by the app, tap to check · ' : ''}${cal.floorMarks} floor${cal.P ? ` + ${cal.raisedMarks} net` : ', net not marked'} · ${cal.rmsPx.toFixed(1)} px${cal.worst.px > 4 ? ` · check ${MARK_LABELS[cal.worst.name]}` : ''}` : 'for net clearance, placement map, speed from behind'}
+      <AaRow sl={showLabels} testId="aa-mark" icon={<Crosshair size={18} />} label={track ? 'Court followed' : cal ? 'Court marked' : 'Mark court and net'} active={!!cal}
+        sub={track ? `the camera moves: court found on ${Math.round(100 * sureShare(track))}% of the pictures · no net clearance · tap to mark one picture by hand` : !cal && netOnly ? 'net marked (taps saved) · tap to re-mark or add the court' : cal ? `${isPlaced(court.marks) ? 'found by the app, tap to check · ' : ''}${cal.floorMarks} floor${cal.P ? ` + ${cal.raisedMarks} net` : ', net not marked'} · ${cal.rmsPx.toFixed(1)} px${cal.worst.px > 4 ? ` · check ${MARK_LABELS[cal.worst.name]}` : ''}` : 'for net clearance, placement map, speed from behind'}
         disabled={busy} onPress={() => setMarkFor({})} />
       {court.marks.length > 0 && showLabels && (
         <AaRow sl={showLabels} testId="aa-clear-marks" icon={<Trash2 size={18} />} label="Clear marks" destructive disabled={busy} onPress={() => setAiAnalytics({ court: { ...court, marks: [] } })} />

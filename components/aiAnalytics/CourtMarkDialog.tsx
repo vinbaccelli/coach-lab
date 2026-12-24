@@ -58,6 +58,20 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
   const ignoreIds = useRef<Set<number>>(new Set());
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const overRef = useRef<HTMLCanvasElement | null>(null);
+  // The picture as large as fits, in the video's own shape: width or height, whichever runs out first (KNOWN_ISSUES: it was stretched on an upright phone).
+  const roomRef = useRef<HTMLDivElement | null>(null);
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = roomRef.current;
+    if (!el || !frame) return;
+    const fit = () => {
+      const w = el.clientWidth - 16, h = el.clientHeight - 16, k = Math.min(w / frame.nativeW, h / frame.nativeH); // 16 = the padding of 8 on both sides
+      if (k > 0) setBox({ w: frame.nativeW * k, h: frame.nativeH * k });
+    };
+    fit();
+    const ro = new ResizeObserver(fit); ro.observe(el);
+    return () => ro.disconnect();
+  }, [frame]);
 
   const placed = useMemo(() => new Set(marks.map((m) => m.name)), [marks]);
   // The mark the next tap places: the one picked in the list (even an already placed one: it is placed again), else the next in order.
@@ -229,9 +243,9 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
           Blue = floor, orange = top of the net. Mark every point you can see: the nearest ones matter most. To move an earlier mark, press it in the list below. The camera must not move or zoom during the clip.
         </details>
       </div>
-      <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+      <div ref={roomRef} style={{ position: 'relative', flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 }}>
         {frame ? (
-          <div style={{ position: 'relative', maxWidth: '100%', maxHeight: '100%', aspectRatio: `${frame.nativeW} / ${frame.nativeH}`, height: '100%' }}>
+          <div style={{ position: 'relative', flex: '0 0 auto', width: box?.w ?? 0, height: box?.h ?? 0 }}>
             <canvas ref={baseRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
             <canvas ref={overRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none', cursor: 'crosshair' }} />

@@ -94,6 +94,7 @@ import { makeSnapshot, sortSnapshots, toPhaseMarkers, type Snapshot } from '@/li
 import { SKELETON_ANGLE_LABELS, hasAnyAngle, persistableRows } from '@/lib/skeletonAngles';
 import { isLegacySkeleton } from '@/lib/skeletonRefine';
 import { tagPresentedOn } from '@/lib/skeletonSwitches';
+import { tryFeature } from '@/lib/tryFeature';
 import { poseDbg } from '@/lib/tempDebugPose'; // TEMP-DEBUG-POSE
 import { percentFromStatus } from '@/lib/modelPrefetch';
 import SelectedItemDeleteBar from '@/components/metrics/SelectedItemDeleteBar';
@@ -1804,7 +1805,7 @@ function Home() {
         window.setTimeout(look, SEEK_PAINT_MS);
       });
       const tagLegacy = isLegacySkeleton();
-      const tagPresented = tagPresentedOn() && !tagLegacy;
+      const tagPresented = (tagPresentedOn() || tryFeature('live')) && !tagLegacy; // ?try=live draws by the presented picture's time too
       let noFrameTime = 0;
       /** Time to tag a sample with, and the offset (presented − asked, ms) kept for the panel summary. */
       const offsetsMs: number[] = [];

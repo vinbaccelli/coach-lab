@@ -35,6 +35,8 @@ import { PRECISION_HOLD_MS as _PRECISION_HOLD_MS, PRECISION_HOLD_SLOP_PX as _PRE
 import { getPoseDetector } from '@/lib/poseDetection';
 import { refineBakedTrack, isLegacySkeleton } from '@/lib/skeletonRefine';
 import { continuePose } from '@/lib/liveDisplay';
+import { LiveTrack, pictureOnScreen } from '@/lib/liveTrack';
+import { tryFeature } from '@/lib/tryFeature';
 import { AheadBuffer, LookAheadVideo, leadSeconds, lookAheadDisabled, sampleHiddenNow, coverageDegraded, type AheadKp } from '@/lib/lookAheadPose';
 import { modeLabel, lookAheadDecodeOnly, lookAheadLeadOverride, liveEngineSwitch } from '@/lib/skeletonSwitches';
 import { poseBox, splitAtGaps, type LockTarget } from '@/lib/aiTrackLock';
@@ -792,7 +794,7 @@ function skeletonJointRadius(w: number, h: number): number {
 
 function drawSkeletonOverlay(
   ctx: CanvasRenderingContext2D,
-  keypoints: Array<{ x: number; y: number; score: number; name: string }>,
+  keypoints: Array<{ x: number; y: number; score: number; name: string; a?: number }>,
   nativeW: number,
   nativeH: number,
   canvasW: number,
@@ -841,16 +843,20 @@ function drawSkeletonOverlay(
   ctx.strokeStyle = classicColors ? '#FFD700' : '#007AFF';
   ctx.lineWidth = 1;
 
+  const base = ctx.globalAlpha; // a joint may carry its own strength `a` while it fades (lib/liveTrack.ts)
   for (const [a, b] of [...LIMB_BONES, ...STRUCT_BONES]) {
     if (!isJointVisible(a, parts, keypoints[a]?.name) || !isJointVisible(b, parts, keypoints[b]?.name)) continue;
     const ka = keypoints[a];
     const kb = keypoints[b];
     if (!ka || !kb || ka.score < scoreThreshold || kb.score < scoreThreshold) continue;
+    ctx.globalAlpha = base * Math.min(ka.a ?? 1, kb.a ?? 1);
     ctx.beginPath();
     ctx.moveTo(ka.x * sx, ka.y * sy);
     ctx.lineTo(kb.x * sx, kb.y * sy);
     ctx.stroke();
   }
+
+  ctx.globalAlpha = base;
 
   // Central spine: dotted green line from midpoint of shoulders to midpoint of hips
   const lShoulder = keypoints[5], rShoulder = keypoints[6];
@@ -1015,6 +1021,7 @@ function drawSkeletonOverlay(
     if (!isJointVisible(i, parts, keypoints[i]?.name)) continue;
     const kp = keypoints[i];
     if (!kp || kp.score < scoreThreshold) continue;
+    ctx.globalAlpha = base * (kp.a ?? 1);
     ctx.beginPath();
     ctx.arc(kp.x * sx, kp.y * sy, jointRadius, 0, Math.PI * 2);
     if (classicColors) {
@@ -1031,6 +1038,7 @@ function drawSkeletonOverlay(
     ctx.lineWidth = SKELETON_JOINT_RIM_W;
     ctx.stroke();
   }
+  ctx.globalAlpha = base;
 
   if (showAngles) {
     const ANGLE_DEFS: { indices: [number, number, number]; label: string }[] = [
@@ -3003,6 +3011,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
      * track or a restored pose written by anything else is never judged by it.
      */
     const livePoseStampRef = useRef<{ kps: PoseKeypoint[]; t: number; reqAt?: number } | null>(null);
+    // ?try=live (OFF by default): the live skeleton is kept by media time and drawn for the picture on screen (lib/liveTrack.ts). null = off, everything as before.
+    const liveTrackRef = useRef<LiveTrack | null>(null);
+    const shownMediaRef = useRef<number | null>(null); // media time of the last presented picture
+    const pushedPoseRef = useRef<unknown>(null);       // a pose pushed by an edit (setSkeletonKeypoints): it stays while the picture is paused
+    const liveEmitAtRef = useRef(0);
+    useEffect(() => { if (tryFeature('live')) liveTrackRef.current = new LiveTrack(); }, []);
+    const pictureT = (v: HTMLVideoElement) => (liveTrackRef.current ? pictureOnScreen(shownMediaRef.current, v) : v.currentTime);
     const traceLastKpsRef = useRef<unknown>(null); // TEMP-DEBUG-POSE: the sample already counted as 'first drawn'
     // Temporary rollback switch (localStorage anglemotion:skeleton-legacy=1, read once at mount): previous live display blend.
     const legacyLiveDisplayRef = useRef(false);
@@ -4035,7 +4050,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       setRacketTrail: (trail: RacketTrail | null) => {
         racketTrailRef.current = trail;
       },
-      getSkeletonFrames: () => skeletonFramesRef.current,
+      getSkeletonFrames: () => (liveTrackRef.current?.size ? liveTrackRef.current.frames() : skeletonFramesRef.current),
       /**
        * Pose for exactly `timeSec`.
        *
@@ -4122,6 +4137,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       getSkeletonKeypoints: () => latestKeypointsRef.current ? [...latestKeypointsRef.current] : null,
       setSkeletonKeypoints: (kps, provenance) => {
         latestKeypointsRef.current = kps ? [...kps] : null;
+        pushedPoseRef.current = latestKeypointsRef.current;
         // Stamp ownership synchronously (caller's mode), so a seek fired right
         // after a restore can't let live/cache overwrite the restored pose.
         poseProvenanceRef.current = provenance ?? poseModeRef.current;
@@ -4962,6 +4978,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         },
       });
       poseBridgeRef.current = bridge;
+      if (liveTrackRef.current) bridge.pictureTime = pictureT;
       poseLoopActiveRef.current = true;
 
       bridge.onResult((keypoints, meta?: PoseResultMeta) => {
@@ -5037,6 +5054,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           // Capability gate: the live worker owns the displayed pose whenever
           // it can render — in every analysis mode, not just live.
           if (liveSkeletonActive()) {
+            if (meta?.pictureT !== undefined) liveTrackRef.current?.push(meta.pictureT, meta.raw ?? keypoints, meta.requestedAt < lastSeekAtRef.current ? -1 : undefined);
             posePrevSampleRef.current = poseLatestSampleRef.current;
             poseLatestSampleRef.current = { kps: keypoints, ts: performance.now() };
             latestKeypointsRef.current = keypoints;
@@ -5138,6 +5156,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (!video) return;
 
       poseLoopActiveRef.current = true;
+      liveTrackRef.current?.clear(); // skeleton off and on = start over (the way out when it followed somebody else)
 
       const cancelScheduled = () => {
         const v = videoRef.current;
@@ -5220,6 +5239,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         mpLiveBusyRef.current = true;
         try {
           const mp = await import('@/lib/mediapipePose');
+          const shotT = pictureT(v), shotRun = liveTrackRef.current?.runId;
           const res = await mp.detectPoseLive(v);
           if (!res) { revertMediaPipeLive('init-failed'); return; }
           // The video had no decodable frame this instant (mid-seek, buffering, a
@@ -5294,6 +5314,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             // prev+latest is what the render loop interpolates between, so a
             // 15 Hz detection still displays at full framerate.
             posePrevSampleRef.current = poseLatestSampleRef.current;
+            liveTrackRef.current?.push(shotT, kps, shotRun);
             poseLatestSampleRef.current = { kps, ts: performance.now() };
             latestKeypointsRef.current = kps;
             noteLivePoseForLock(kps);
@@ -5349,8 +5370,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           if (v.readyState < 2 || v.videoWidth < 16) return;
           const capAt = performance.now(), capT = v.currentTime;
           if (Math.abs(capT - R.lastT) > 0.5) { R.eng.reset(); R.smoother?.reset(); } // a seek / a jump: forget the old box and smoothing
+          const lt = liveTrackRef.current;
+          const hint = lt && !v.paused && Math.abs(capT - R.lastT) > 0.05 ? lt.near(pictureT(v)) : null;
+          if (hint) R.eng.seed(hint); // known pictures were skipped: look where the player was seen
           R.lastT = capT;
-          const raw = await R.eng.detect(v);
+          let shotT = capT, shotRun = lt?.runId;
+          const raw = await R.eng.detect(v, lt ? () => { shotT = pictureT(v); shotRun = lt.runId; } : undefined);
           R.errs = 0;
           const ms = performance.now() - capAt;
           if (!R.smoother) { const { OneEuroKeypointSmoother } = await import('@/lib/keypointSmooth'); R.smoother = new OneEuroKeypointSmoother(); }
@@ -5377,6 +5402,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           }
           if (liveSkeletonActive()) {
             posePrevSampleRef.current = poseLatestSampleRef.current;
+            lt?.push(shotT, raw, shotRun);
             poseLatestSampleRef.current = { kps, ts: performance.now() };
             latestKeypointsRef.current = kps;
             noteLivePoseForLock(kps);
@@ -5406,8 +5432,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           return;
         }
 
-        const id = v.requestVideoFrameCallback(() => {
+        const id = v.requestVideoFrameCallback((_now, meta) => {
           poseScheduleRef.current = null;
+          shownMediaRef.current = meta.mediaTime;
           sendFrame();
         });
         poseScheduleRef.current = { kind: 'rvfc', id };
@@ -5509,6 +5536,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         if (exactPoseLockRef.current) { scheduleNext(); return; }
         const bridge = poseBridgeRef.current;
         const v = videoRef.current;
+        // ?try=live: a picture seen before needs no detection; the time goes to the pictures not known yet.
+        if (v && !v.paused && !bakingRef.current && liveTrackRef.current?.knows(pictureT(v))) { scheduleNext(); return; }
         // EXPERIMENT: RTMPose owns the live pose (only with ?live=rtmpose-t|s).
         if (v && useRtmposeLive()) {
           void runRtmposeLive(v);
@@ -5592,7 +5621,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         poseDbg.event(`seek: requested pose for t=${v.currentTime.toFixed(2)}`); // TEMP-DEBUG-POSE
         detectStaticFrame();
       };
-      const onSeeking = () => { lastSeekAtRef.current = performance.now(); };
+      const onSeeking = () => { lastSeekAtRef.current = performance.now(); liveTrackRef.current?.jump(); };
       const onSeeked = () => {
         livePoseClockRef.current = performance.now();
         // A seek invalidates MediaPipe VIDEO mode's region of interest, so the next
@@ -5705,6 +5734,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       const onReload = () => {
         poseSmoothPrevRef.current = null;
         poseBridgeRef.current?.resetSmoothing();
+        liveTrackRef.current?.clear(); // another video
       };
       v.addEventListener('loadeddata', onReload);
       return () => v.removeEventListener('loadeddata', onReload);
@@ -5914,8 +5944,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       videoFrameRvfcActiveRef.current = true;
       let cancelled = false;
       let id = 0;
-      const loop = () => {
+      const loop = (_now?: number, meta?: { mediaTime: number }) => {
         if (cancelled) return;
+        if (meta) shownMediaRef.current = meta.mediaTime;
         videoFrameDirtyRef.current = true;
         id = v.requestVideoFrameCallback(loop);
       };
@@ -6279,6 +6310,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       // the previous clip means nothing on this one (KNOWN_ISSUES 030).
       pendingFocusRef.current = null;
       lockTargetRef.current = null;
+      liveTrackRef.current?.clear(); shownMediaRef.current = null;
       liveGateRef.current.s = null; // the live lock gate's memory of the player belongs to the previous clip too
       lockCapturePendingRef.current = 0;
       aiTrackFollowRef.current = null;
@@ -6458,6 +6490,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           skeletonEnabledRef.current &&
           poseModeRef.current === 'live' &&
           bakedCovers(video.currentTime);
+        // ?try=live: one drawing per presented picture, and while a joint still fades or eases.
+        const liveTrackActive =
+          !!liveTrackRef.current && !!video && skeletonEnabledRef.current && bakedTracksRef.current.length === 0 && liveSkeletonActive() &&
+          ((!video.paused && videoFrameDirtyRef.current) || liveTrackRef.current.settling);
 
         const needsRender =
           videoFrameChanged ||
@@ -6467,6 +6503,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           renderWaitersRef.current.length > 0 ||
           hasActiveInteraction ||
           bakedPlaybackActive ||
+          liveTrackActive ||
           webcamFrameDirtyRef.current ||
           (webcamActiveRef.current && webcamPipModeRef.current !== 'hidden');
 
@@ -6871,7 +6908,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         const bakedPose =
           skeletonAuthorised && skeletonDimsOk &&
           !exactPoseLockRef.current && poseModeRef.current === 'live' && video && !bakingRef.current
-            ? (lookupBakedPose(video.currentTime)
+            ? (lookupBakedPose(pictureT(video))
               // look-ahead: a pose detected for THIS video time, one round trip before the playhead got here
               ?? (!video.paused && aheadVideoRef.current?.ready && !aheadDecodeOnlyRef.current ? (() => {
                 const hit = aheadBufRef.current.lookup(video.currentTime);
@@ -6909,6 +6946,13 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           (!skeletonSuppressedRef.current || !!bakedPose) &&
           skeletonDimsOk
         ) {
+          // ?try=live: in LIVE mode, with no AI Track, the pose comes from the results kept by media time: the one of the picture on screen,
+          // or nothing. Same gate as every live display write (liveSkeletonActive); a pose pushed by an edit on a paused picture stays.
+          const liveTrack = liveTrackRef.current;
+          const liveOwns = !!liveTrack && !!video && !bakedPose && !bakingRef.current && bakedTracksRef.current.length === 0 && liveSkeletonActive()
+            && !(video.paused && !!latestKeypointsRef.current && latestKeypointsRef.current === pushedPoseRef.current);
+          const livePose = liveOwns ? liveTrack!.poseAt(pictureT(video!), performance.now()) as PoseKeypoint[] | null : null;
+          if (livePose) { latestKeypointsRef.current = livePose; livePoseStampRef.current = { kps: livePose, t: pictureT(video!) }; }
           // Once ANY section is tracked, the skeleton shows ONLY inside tracked
           // sections (per coach request) — outside them it hides instead of
           // falling back to live jitter. Track another section to extend.
@@ -6953,7 +6997,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             !bakedPose && !!video && video.paused && liveSkeletonActive() &&
             !!stamp && stamp.kps === latestKeypointsRef.current &&
             pausedDrift > PAUSED_POSE_MAX_DRIFT_S;
-          const hiddenAsStale = hiddenAsStalePlaying || hiddenAsStalePaused;
+          const hiddenAsStale = liveOwns ? !livePose && liveTrack!.size > 0 : hiddenAsStalePlaying || hiddenAsStalePaused;
           if (hiddenAsStale !== staleHiddenRef.current) { // TEMP-DEBUG-POSE
             staleHiddenRef.current = hiddenAsStale;
             poseDbg.event(hiddenAsStale
@@ -6963,7 +7007,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           // Look-ahead healthy and playing: the live pose is no longer updated, so with no look-ahead result near the
           // playhead the right thing is to draw NOTHING, never the stale live pose (it would sit off the player).
           const aheadOwnsDisplay = !bakedPose && !!video && !video.paused && !!aheadVideoRef.current?.ready && !aheadDecodeOnlyRef.current;
-          if (!hiddenByTrackScope && !hiddenAsStale && !aheadOwnsDisplay && (bakedPose || (latestKeypointsRef.current && latestKeypointsRef.current.length > 0)) && vW > 0 && vH > 0) {
+          if (!hiddenByTrackScope && !hiddenAsStale && !aheadOwnsDisplay && (!liveOwns || !!livePose) && (bakedPose || (latestKeypointsRef.current && latestKeypointsRef.current.length > 0)) && vW > 0 && vH > 0) {
             // Motion smoothing (live path): while PLAYING, INTERPOLATE the
             // displayed pose between the last two detections (prev → latest,
             // blended by sample age). Bounded — no overshoot, no stale-freeze
@@ -6974,7 +7018,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             const latestS = poseLatestSampleRef.current;
             const prevS = posePrevSampleRef.current;
             if (
-              !bakedPose &&
+              !bakedPose && !livePose &&
               video && !video.paused && latestS && prevS &&
               latestS.kps === latestKeypointsRef.current &&
               latestS.kps.length === prevS.kps.length
@@ -7029,7 +7073,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             // Angle emission follows the DISPLAYED pose (baked or live). Baked
             // playback emits on a ~10 Hz tick (page-side flush throttles further).
             const emitBaked = !!bakedPose && animTickRef.current % 6 === 0;
-            if (onSkeletonAnglesUpdateRef.current && (emitBaked || (!bakedPose && latestKeypointsRef.current !== lastEmittedKpsRef.current))) {
+            const emitLive = !!livePose && (video!.paused || performance.now() - liveEmitAtRef.current >= 100);
+            if (emitLive) liveEmitAtRef.current = performance.now();
+            if (onSkeletonAnglesUpdateRef.current && (emitBaked || emitLive || (!bakedPose && !livePose && latestKeypointsRef.current !== lastEmittedKpsRef.current))) {
               lastEmittedKpsRef.current = latestKeypointsRef.current;
               onSkeletonAnglesUpdateRef.current(computeSkeletonAngles(displayKps));
             }
@@ -9286,6 +9332,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         lockCapturePendingRef.current = 10;
         poseBridgeRef.current?.setFocusPoint({ x: normX, y: normY });
         poseBridgeRef.current?.resetSmoothing();
+        liveTrackRef.current?.clear(); // another player
         // Paused: re-run detection on this frame so the pose snaps immediately
         // (the play-loop is idle while paused, so the new focus would otherwise
         // not reach the worker until the next play/seek).

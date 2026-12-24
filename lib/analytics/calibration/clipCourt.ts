@@ -3,7 +3,9 @@
  * pictures spread over the clip, where the players are gone (only a still camera gives a sharp one: a moving one ends in "not sure").
  * Reads the clip with its own hidden <video>, so the one on screen does not move.
  */
-import { findCourt, medianPicture, type FoundCourt, type Picture } from '@/lib/analytics/calibration/findCourt';
+import { cameraPlace, findCourt, followCourt, medianPicture, type FoundCourt, type Picture } from '@/lib/analytics/calibration/findCourt';
+import type { CourtAt, CourtTrack } from '@/lib/analytics/calibration/steadyCourt';
+import type { Mat3 } from '@/lib/analytics/calibration/court';
 import type { Mark } from '@/lib/analytics/calibration/camera';
 
 const SIZE = 960, PICTURES = 15, SEEK_MS = 2500, TOTAL_MS = 15000;
@@ -75,12 +77,77 @@ export function agreedCourt(found: FoundCourt[]): FoundCourt | null {
   return best;
 }
 
-/** For the start of an analysis: the court of a clip whose camera stands still, only when it is very sure; else null (nothing is marked). */
-export async function courtOfStillClip(src: string, section: { start?: number | null; end?: number | null }, signal: AbortSignal): Promise<Mark[] | null> {
+/** A camera that moves shows the court at least this far apart (picture px, the middle mark) in two sure pictures: cameras that stand still give 0.15 at most. */
+const MOVED_PX = 2;
+/** Pure: at least three sure pictures, and the court clearly not in one place. */
+export function cameraMoved(found: FoundCourt[]): boolean {
+  const sure = found.filter((f) => f.sure);
+  if (sure.length < 3) return false;
+  return sure.some((f) => sure.some((g) => {
+    const d = f.marks.flatMap((m) => { const o = m.name.startsWith('net_') ? undefined : g.marks.find((q) => q.name === m.name); return o ? [Math.hypot(o.image.x - m.image.x, o.image.y - m.image.y)] : []; }).sort((a, b) => a - b);
+    return d.length >= 4 && d[d.length >> 1] > MOVED_PX;
+  }));
+}
+
+/** For the start of an analysis: the marks of a clip whose camera stands still, only when they are very sure; `moves`: the camera is held by hand. */
+export async function courtOfClip(src: string, section: { start?: number | null; end?: number | null }, signal: AbortSignal): Promise<{ marks: Mark[] | null; moves: boolean }> {
   const { pics, w, h } = await readPictures(src, [0.05, 0.28, 0.5, 0.72, 0.95], signal, section.start ?? 0, section.end ?? null), found: FoundCourt[] = [];
-  for (const p of pics) { if (signal.aborted) return null; found.push(findCourt(p)); await paint(); }
+  for (const p of pics) { if (signal.aborted) return { marks: null, moves: false }; found.push(findCourt(p)); await paint(); }
   const c = agreedCourt(found);
-  return c && marksInVideo(c, pics[0], w, h);
+  return { marks: c && marksInVideo(c, pics[0], w, h), moves: !c && cameraMoved(found) };
+}
+
+/** A phone in the hand turns, but does not zoom or walk far: a court seen from elsewhere (m) or with another lens is a wrong one. */
+const WALK_M = 1.5, ZOOM = 0.1;
+/** Pure: takes out the courts whose camera does not agree with the others'. */
+export function sameCamera(list: Array<{ found: FoundCourt | null; w: number; h: number }>): boolean[] {
+  const cams = list.map((l) => l.found && cameraPlace(l.found, l.w, l.h)), known = cams.filter((c): c is NonNullable<typeof c> => !!c);
+  const mid = (k: 'f' | 'x' | 'y' | 'z') => known.map((c) => c[k]).sort((a, b) => a - b)[known.length >> 1];
+  if (known.length < 3) return cams.map(() => false);
+  const m = { f: mid('f'), x: mid('x'), y: mid('y'), z: mid('z') };
+  return cams.map((c) => !!c && Math.abs(c.f / m.f - 1) < ZOOM && Math.hypot(c.x - m.x, c.y - m.y, c.z - m.z) < WALK_M);
+}
+
+/** Pictures this far apart (s) are enough: between them the court is where the two say (measured: docs/COURT_FINDER_2026-12-24.md). */
+const STEP_S = 0.25;
+
+/**
+ * The court on pictures all through a clip filmed by hand, and exactly on the moments in `moments` (bounces, hits). It follows the lines from
+ * picture to picture and looks anew where it lost them. Stops at `signal` or after `maxMs`: later moments then have no court, so no place.
+ */
+export async function followCourtInClip(src: string, from: number, to: number, moments: number[], maxMs: number, signal: AbortSignal, onProgress: (frac: number) => void): Promise<CourtTrack | null> {
+  const ts = moments.filter((t) => t >= from && t <= to), v = document.createElement('video'), t0 = performance.now();
+  for (let t = from; t <= to; t += STEP_S) ts.push(t);
+  ts.sort((a, b) => a - b);
+  const times = ts.filter((t, i) => i === 0 || t - ts[i - 1] > 0.001), list: Array<{ t: number; found: FoundCourt | null; w: number; h: number }> = [];
+  v.muted = true; v.playsInline = true; v.preload = 'auto';
+  const event = (name: string) => new Promise<boolean>((res) => {
+    const end = (ok: boolean) => { clearTimeout(timer); v.removeEventListener(name, yes); v.removeEventListener('error', no); signal.removeEventListener('abort', no); res(ok); };
+    const yes = () => end(true), no = () => end(false), timer = setTimeout(no, SEEK_MS);
+    v.addEventListener(name, yes); v.addEventListener('error', no); signal.addEventListener('abort', no);
+  });
+  try {
+    const ready = event('loadeddata'); v.src = src;
+    if (!(await ready) || !v.videoWidth) return null;
+    let last: FoundCourt | null = null, lastT = -9;
+    for (const t of times) {
+      if (signal.aborted) return null;
+      if (performance.now() - t0 > maxMs) break;
+      const done = event('seeked'); v.currentTime = Math.min(t, v.duration || t);
+      const pic: Picture | null = (await done) ? toPicture(v, v.videoWidth, v.videoHeight) : null;
+      let found: FoundCourt | null = null;
+      if (pic) {
+        if (last && t - lastT < 1) found = followCourt(pic, last);
+        if (!found) { const n = findCourt(pic); found = n.sure ? n : null; }
+        if (found) { last = found; lastT = t; }
+      }
+      list.push({ t, found, w: pic?.width ?? 1, h: pic?.height ?? 1 });
+      onProgress((t - from) / Math.max(0.1, to - from));
+    }
+    const ok = sameCamera(list);
+    const at: CourtAt[] = list.map((l, i) => { const H = ok[i] ? l.found?.toImage : null, k = v.videoWidth / l.w; return { t: l.t, H: H ? ([...H.slice(0, 6).map((x) => x * k), ...H.slice(6)] as Mat3) : null, bend: l.found?.bend ?? 0 }; });
+    return at.some((c) => c.H) ? { w: v.videoWidth, h: v.videoHeight, at } : null;
+  } finally { v.removeAttribute('src'); v.load(); }
 }
 
 /** A guess that is not sure is only shown when it has a net: without one it is mostly wrong, and moving 15 wrong dots is slower than placing them. */

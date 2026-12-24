@@ -32,7 +32,21 @@ Drawn courts never used for a choice, last version: 261 of 336 sure (camera behi
 
 **Time.** 0.3 s per picture; in the app 0.5 s from the press to the marks, 2.0 to 2.2 s with the processor slowed down four times. Not measured on a phone.
 
-**Still open.** Following the court from picture to picture in a hand-held clip: not built; the map and the net clearance use one camera for the whole clip, so they would need a camera per picture. Only one line across in sight (camera close to the baseline, looking low) ends in "not sure". The app's own calibration (`camera.ts`) does not know the bend of the lens: up to 9 cm on the near half of these clips.
+**A camera held by hand** (same switch). At the start of an analysis the five pictures tell a still camera (the middle mark shifts 0.15 px at most on three still clips) from one that moves (over 2 px). A still one gets marks as before, or nothing. For a moving one the court is found on four pictures a second and on every bounce and hit, after the ball pass: it follows the lines from the picture before (12 ms) and looks anew where it lost them (0.4 s). Balls, bounces and feet are carried to one steady picture (`steadyCourt.ts`), so the rules that read them are untouched. Where the court is not sure, or its camera would stand 1.5 m away from the others' or have another lens, there is no place. It can be cancelled and never takes longer than the ball pass; what is not reached has no place. The coach's own marks win: then all is as before. Not used for a moving camera: net clearance and the 3D speed (they need the net's height per picture).
+
+Measured on CLAY_back, marks set by eye on six pictures not used before (34 marks; every seventh picture followed, 356 of 359 sure):
+
+| | near half | far baseline |
+|---|---|---|
+| a court per picture | 3 cm, worst 7 | 20 cm, worst 30 (nearly all in depth, about 1 px) |
+| between two pictures 0.23 s apart on each side | 3 cm, worst 7 | 23 cm, worst 39 |
+| one court for the whole clip | 1.9 m, worst 4.7 | 8.7 m, worst 15.8 |
+
+The place of the camera, worked out anew on every picture, stays within 0.2 m over 42 s. Only one hand-held clip could be measured.
+
+**Low camera, one line across** (24 December, second version). The net stands in for the second line when its tape lies where the sidelines say (within 0.55 px) and at its known height (7%). On 384 new drawn scenes 46 showed one line; 15 of them are now sure, none wrong. The others stay "not sure".
+
+**Still open.** No net clearance and no 3D speed for a hand-held clip. A person who walks while filming gets no places once 1.5 m away. With one line across in sight two of three stay "not sure". The app's own calibration (`camera.ts`) does not know the bend of the lens: up to 9 cm on the near half of these clips.
 
 ## Checked again before joining, on clips the finder had never seen
 

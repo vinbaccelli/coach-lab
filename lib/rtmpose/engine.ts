@@ -109,9 +109,12 @@ export class RtmposeEngine {
 
   reset() { this.box = null; this.frameNo = 0; }
 
+  /** Look for the player where these joints are (pictures were skipped since the last detect). */
+  seed(kps: Kp[]) { this.box = boxFromKeypoints(kps) ?? this.box; }
+
 
   /** One pose for the CURRENT video frame, or null when no person was found. */
-  async detect(video: HTMLVideoElement): Promise<Kp[] | null> {
+  async detect(video: HTMLVideoElement, /** Called when the picture is read (after the person finder, when it runs). */ onCapture?: () => void): Promise<Kp[] | null> {
     this.lastDetMs = 0;
     const every = this.opts.detEvery ?? 0;
     if (!this.box || (every > 0 && this.frameNo % every === 0)) {
@@ -129,6 +132,7 @@ export class RtmposeEngine {
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, IN_W, IN_H);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.setTransform(a, 0, 0, d, -(c.cx - c.sw / 2) * a, -(c.cy - c.sh / 2) * d);
+    onCapture?.();
     ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const tensor = rgbaCropToTensor(ctx.getImageData(0, 0, IN_W, IN_H).data);

@@ -112,6 +112,8 @@ export interface AnalyticsResult {
   /** Every racket contact of both players and the rallies, when the sound could be used (SOUND_HITS_ON). */
   contacts?: Contact[];
   rallies?: Rally[];
+  /** The court picture by picture, for a camera held by hand (?try=court). Missing: the camera stands still, or nothing was found. */
+  courtTrack?: import('@/lib/analytics/calibration/steadyCourt').CourtTrack;
 }
 
 export interface AnalysisProgress { frac: number; rate: number; stage: string }

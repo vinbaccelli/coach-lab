@@ -2989,13 +2989,14 @@ without them the follow takes the biggest person again (lib/analytics/followPlay
 **What.** The placement map and the net clearance need the court and net marked by hand, point by point.
 **Fix.** `lib/analytics/calibration/findCourt.ts` proposes the marks, the coach checks them (docs/COURT_FINDER_2026-12-24.md). To try it: `/analysis?try=court`.
 **Measured.** 84 of 84 single pictures of the four clips it was made on, 0 wrong; the clip kept aside 0 of 21 sure on the blind try (right, but "not sure"), 18 of 21 after a rule for cropped clips.
-**Not checked** on a phone. Hand-held clips: the court is not followed when the camera moves.
+**Not checked** on a phone. Hand-held clips are followed since the second version, without net clearance.
 
-## 129 — Court marking: on an upright phone a wide clip is shown stretched (OPEN, found on the way)
+## 129 — Court marking: on an upright phone a wide clip is shown stretched (FIXED, not checked on a real phone)
 
-**What.** In `CourtMarkDialog.tsx` a 16:9 clip on a 390 px wide screen is drawn about 1.6 times too tall. Marks still land in the right place (both axes are scaled on their own), but the court looks wrong and the dots are ovals.
-**Why.** The picture's box has `height: 100%` with `maxWidth: 100%`: when the width is cut, the aspect ratio is given up.
-**Proposed fix.** Size the box by whichever side runs out first. Not done here: with the switch off the dialog had to stay as it was. Severity: low.
+**What.** In `CourtMarkDialog.tsx` a 16:9 clip on a 390 px wide screen was drawn about 1.6 times too tall. Marks landed in the right place (both axes were scaled on their own), but the court looked wrong.
+**Why.** The picture's box had `height: 100%` with `maxWidth: 100%`: when the width was cut, the aspect ratio was given up.
+**Fix.** The box is sized from the room there is, by whichever side runs out first, and again when the screen turns.
+**Measured** in Chromium at 375x812, 320x568 and 812x375, a wide and a tall clip, by touch and with Precision: shape right in all six, 36 of 36 marks placed, the farthest 0.03 screen px from where it was put. **Still small:** on a phone held sideways (812x375) the buttons leave the picture 135 px of height.
 ---
 
 ## 130 — AI Analytics: the sound of a long match is silently missing, and reading it copies the whole video into memory (FIXED behind the switch that is OFF, not checked on an iPhone)
@@ -3009,3 +3010,15 @@ was returned as `null` without a reason. Sections over 30 minutes were refused t
 
 **The class of mistake:** a blob address is not a file handle. Keep the File and `slice` it. The same pattern is still in the export
 (`lib/cropExport.ts`, the whole source is loaded to copy its sound; `AiAnalyticsPanel.tsx`, the source blob for the video with effects): not touched here.
+
+---
+
+## 131 — Live skeleton: late, frozen between results, worse again on every replay (FIXED behind a switch that is OFF, not checked on a phone)
+
+**What.** With AI Track off the skeleton trails the player. In the real app at 1x it stayed unchanged on 55% of the new pictures (86% with a detector 250 ms slower).
+**Why.** (1) A result is drawn when it arrives, by wall time, although it describes an older picture (`lib/liveDisplay.ts`). (2) An uploaded video lies under the canvas, so the canvas was redrawn only when a result arrived: the prediction between results was hardly ever drawn. (3) A replay started from nothing, although every picture had been measured the first time.
+**Fix (`lib/liveTrack.ts`, `/analysis?try=live`, `?try=none` forgets it).** Results are kept by the media time of their picture; the skeleton is drawn for the picture on screen: exact when known, between two known ones, else a short damped prediction. Known pictures are not detected again. Joints fade, a lone wrong place is ignored, left and right keep their places, nothing is continued across a seek. AI Track is drawn by the time of the presented picture too. Skeleton off and on starts over.
+**Measured** in the real app (Chromium, three own clips, mean distance of the drawn joints to the body in body heights, before -> after): 1x 0.040 -> 0.038, 0.5x 0.023 -> 0.015, 0.25x 0.013 -> 0.009, 0.1x 0.010 -> 0.007, 1x played again 0.027 -> 0.009. Detector 100 ms slower: 0.109 -> 0.103, 0.059 -> 0.046, 0.030 -> 0.020, 0.015 -> 0.011, again 0.076 -> 0.017. "The body" = the detector's own track, smoothed around each picture: the detector's own mistakes are not in these numbers.
+**Limits.** The FIRST play at 1x is smoother but hardly closer: over 100 ms and more a tennis stroke cannot be predicted (the best linear predictor fitted on our clips gains 10 to 30%). For that: play it once slowly, play it again, or AI Track.
+**Cost.** The canvas is drawn for every picture instead of for every result: about 30 instead of 20 ms of page time per second; on a test machine without a graphics chip 2.8% instead of 0.7% of the pictures dropped at 1x. To check on an iPhone.
+**Still open.** The live detector picks the biggest or surest person: at the start of IMG_6705 that is not the player.

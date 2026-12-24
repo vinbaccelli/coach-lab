@@ -687,7 +687,9 @@ export function findCourt(pic: Picture): FoundCourt {
 
 /** What speaks against being sure ('' = nothing). */
 function doubt(i: FindInfo): string {
-  if (i.acrossSeen < 2 || i.alongSeen < 2 || i.seen < 5) return 'too few court lines seen';
+  // Low behind the baseline often only one line across shows. Then the net must stand in for the second: its tape where the lines say, at its known height.
+  const byNet = i.acrossSeen === 1 && i.alongSeen >= 4 && i.support > 0.6 && i.tape > 0.85 && i.tapeRmsPx < 0.55 && Math.abs(i.netHeight - 1) < 0.07 && i.aspect < 0.05 && i.rival < 0.85;
+  if (!byNet && (i.acrossSeen < 2 || i.alongSeen < 2 || i.seen < 5)) return 'too few court lines seen';
   // With the net's tape plainly there, more may be missing (people, wear) or added (dirt, other courts' lines).
   const net = i.tape > 0.8 && i.tapeRmsPx < 0.7;
   // It is on the camera's side of the net, so it must show.
@@ -739,4 +741,57 @@ export function medianPicture(pics: Picture[]): Picture {
     out[i] = v[half];
   }
   return { data: out, width, height };
+}
+
+/* ---------------------------------------------------------------- following a camera that moves */
+
+/** How far the picture moved since the last court (px): the shift that puts the most white under the court's lines. */
+function shiftOf(H: Mat3, bend: number, at: Sample, w: number, h: number, reach: number): Pt {
+  const pts: Array<[Pt, Pt]> = []; // place, and the direction across the line
+  for (const l of LINES) {
+    const v = visiblePart(H, l, w, h, 4); if (!v) continue;
+    const dx = v.q.x - v.p.x, dy = v.q.y - v.p.y, len = Math.hypot(dx, dy); if (len < 20) continue;
+    for (let i = 0; i < 10; i++) { const k = (i + 0.5) / 10; pts.push([bendPoint({ x: v.p.x + k * dx, y: v.p.y + k * dy }, bend, w, h), { x: (-dy / len) * 4, y: (dx / len) * 4 }]); }
+  }
+  let best = -Infinity, out: Pt = { x: 0, y: 0 };
+  const worth = (sx: number, sy: number) => {
+    let s = 0;
+    for (const [p, n] of pts) { const x = p.x + sx, y = p.y + sy; if (x < 5 || y < 5 || x > w - 5 || y > h - 5) continue; const c = at(x, y) - Math.max(at(x + n.x, y + n.y), at(x - n.x, y - n.y)); if (c > 0) s += Math.min(25, c); }
+    return s * (1 - 0.15 * Math.hypot(sx, sy) / reach);
+  };
+  for (let sx = -reach; sx <= reach; sx += 2) for (let sy = -reach; sy <= reach; sy += 2) { const s = worth(sx, sy); if (s > best) { best = s; out = { x: sx, y: sy }; } }
+  return out;
+}
+
+/** The camera of a found court: its focal length (of the picture's longer side) and where it stands (m). */
+export function cameraPlace(f: FoundCourt, w: number, h: number): { f: number; x: number; y: number; z: number } | null {
+  const c = f.toImage && cameraOf(f.toImage, w, h);
+  return c ? { f: c.f / Math.max(w, h), x: c.x, y: c.y, z: c.z } : null;
+}
+
+/**
+ * The court in the next picture of a clip, from the court of a picture shortly before: the lines are looked for near where they were
+ * and refined as in findCourt, about twenty times faster. The same doubts apply; null when it is not sure (then look with findCourt).
+ */
+export function followCourt(pic: Picture, last: FoundCourt, reach = 24): FoundCourt | null {
+  const w = pic.width, h = pic.height, size = Math.max(w, h);
+  if (!last.toImage) return null;
+  const at = sampler(whiteness(pic), w, h), s = shiftOf(last.toImage, last.bend, at, w, h, reach);
+  let H = mul([1, 0, s.x, 0, 1, s.y, 0, 0, 1], last.toImage), bend = last.bend, cam = cameraOf(H, w, h), shaky: Fit['shaky'] = () => 99;
+  if (!possible(cam)) return null;
+  const hide = (c: Cam) => behindTape(c.P, w, h, 2.5);
+  for (const [r, soft, per] of [[5, 3, 20], [3, 1.5, 24], [1.8, 0.8, 40], [1.8, 0.8, 40]]) {
+    const n = improve(H, bend, look(H, bend, at, w, h, r, per, hide(cam)), w, h, soft, true), c: Cam | null = n && cameraOf(n.H, w, h);
+    if (!n || !possible(c)) return null;
+    H = n.H; bend = n.bend; cam = c; shaky = n.shaky;
+  }
+  const j = judge(H, bend, cam, look(H, bend, at, w, h, 1.8, 40, hide(cam)), w, h, 1.2), tape = findTape(cam, H, bend, at, w, h);
+  const info: FindInfo = {
+    ...last.info, seen: j.seen, acrossSeen: j.acrossSeen, alongSeen: j.alongSeen, support: j.support, rmsPx: j.rms, past: runOn(H, bend, cam, j.contrast, at, w, h), service: j.share[1] ?? 1,
+    aspect: cam.aspect, tape: tape?.share ?? 0, tapeRmsPx: tape?.rms ?? 0, netHeight: tape?.height ?? 0, focal: cam.f / size, bend, why: '',
+  };
+  info.why = doubt(info);
+  const marks = marksOf(H, bend, tape, shaky, w, h);
+  if (info.why || marks.filter((m) => markWorld(m.name).z === 0).length < 5) return null;
+  return { sure: true, marks, toImage: H, bend, P: tape?.P ?? null, info };
 }
