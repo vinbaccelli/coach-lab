@@ -2996,3 +2996,16 @@ without them the follow takes the biggest person again (lib/analytics/followPlay
 **What.** In `CourtMarkDialog.tsx` a 16:9 clip on a 390 px wide screen is drawn about 1.6 times too tall. Marks still land in the right place (both axes are scaled on their own), but the court looks wrong and the dots are ovals.
 **Why.** The picture's box has `height: 100%` with `maxWidth: 100%`: when the width is cut, the aspect ratio is given up.
 **Proposed fix.** Size the box by whichever side runs out first. Not done here: with the switch off the dialog had to stay as it was. Severity: low.
+---
+
+## 130 — AI Analytics: the sound of a long match is silently missing, and reading it copies the whole video into memory (FIXED behind the switch that is OFF, not checked on an iPhone)
+
+**Found:** 2026-12-24, by the work on the match page.
+
+**Root cause.** `readSound` used `fetch(blobUrl).blob()`, which copies the whole file; on a phone that fails for a file of a few GB, and every failure
+was returned as `null` without a reason. Sections over 30 minutes were refused the same silent way.
+
+**Fix.** Only the needed bytes are read, in pieces, with a reason when it cannot be done (docs/SOUND_HITS_2026-12-24.md, part 3; `lib/localFiles.ts`).
+
+**The class of mistake:** a blob address is not a file handle. Keep the File and `slice` it. The same pattern is still in the export
+(`lib/cropExport.ts`, the whole source is loaded to copy its sound; `AiAnalyticsPanel.tsx`, the source blob for the video with effects): not touched here.

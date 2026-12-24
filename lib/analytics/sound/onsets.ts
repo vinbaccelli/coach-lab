@@ -40,20 +40,22 @@ function fft(re: Float64Array, im: Float64Array) {
   }
 }
 
-const steps = (x: Float32Array) => Math.max(0, Math.floor((x.length - WIN) / HOP) + 1);
-/** Power per band every 4 ms (`N_BANDS` numbers per step), for the steps a..b-1. */
-function bandPower(x: Float32Array, p: Float32Array, a: number, b: number): void {
-  const re = new Float64Array(WIN), im = new Float64Array(WIN);
-  const of = new Int8Array(WIN / 2).fill(-1);
-  for (let k = 1; k < WIN / 2; k++) { const f = (k * SOUND_RATE) / WIN; for (let b = 0; b < N_BANDS; b++) if (f >= BANDS[b] && f < BANDS[b + 1]) of[k] = b; }
-  for (let i = a; i < b; i++) {
-    for (let j = 0; j < WIN; j++) { re[rev[j]] = x[i * HOP + j] * hann[j]; im[j] = 0; }
-    fft(re, im);
-    for (let k = 1; k < WIN / 2; k++) if (of[k] >= 0) p[i * N_BANDS + of[k]] += re[k] * re[k] + im[k] * im[k];
-  }
-}
+/** Which band each of the FFT's lines belongs to; -1: none. */
+const bandOf = new Int8Array(WIN / 2).fill(-1);
+for (let k = 1; k < WIN / 2; k++) { const f = (k * SOUND_RATE) / WIN; for (let b = 0; b < N_BANDS; b++) if (f >= BANDS[b] && f < BANDS[b + 1]) bandOf[k] = b; }
 
 const quantile = (a: Float32Array | number[], q: number) => { const s = Float32Array.from(a).sort(); return s.length ? s[Math.floor(q * (s.length - 1))] : 0; };
+/** The same number without sorting everything: a match has over a million steps. Reorders `a`. */
+function pick(a: Float32Array, q: number): number {
+  if (!a.length) return 0;
+  const k = Math.floor(q * (a.length - 1));
+  for (let lo = 0, hi = a.length - 1; lo < hi;) {
+    const v = a[(lo + hi) >> 1]; let i = lo, j = hi;
+    while (i <= j) { while (a[i] < v) i++; while (a[j] > v) j--; if (i <= j) { const s = a[i]; a[i++] = a[j]; a[j--] = s; } }
+    if (k <= j) hi = j; else if (k >= i) lo = i; else break;
+  }
+  return a[k];
+}
 const FLOOR = 1e-9;
 const db = (p: number) => 10 * Math.log10(p + FLOOR);
 /** First band of the 1-8 kHz part. */
@@ -61,59 +63,117 @@ const HI = 2;
 
 export interface OnsetOptions { /** dB over the sound around it. */ minRise?: number; /** Two sounds closer than this are one (s). */ gap?: number }
 
+/** Middle value over +-0.2 s, measured every 40 ms: the sound around. */
+const HALF = Math.round(0.2 / HOP_S), EVERY = 10;
+/** A step is only judged when this many steps after it are known. */
+const AHEAD = HALF + 3 * EVERY;
+
+/**
+ * Finds the clicks while the sound arrives in pieces of any length, so a whole match never has to be in memory: of the samples only the last
+ * part is kept, of each 4 ms step 9 numbers (90 minutes: about 50 MB). The answer is the same whatever the pieces are.
+ */
+export class OnsetFinder {
+  private readonly minRise: number;
+  private readonly g: number;
+  /** Samples not needed any more are dropped: x[0] is sample `x0`. */
+  private x = new Float32Array(0); private x0 = 0;
+  private p: Float32Array; private hi: Float32Array; private n = 0;
+  private marks: number[] = [];
+  /** Next step to judge. */
+  private at = 1;
+  private found: { i: number; rise: number; t: number }[] = [];
+  /** `samples`: how many are expected (saves copying; more or fewer is fine). */
+  constructor(samples = 0, o: OnsetOptions = {}) {
+    this.minRise = o.minRise ?? 6; this.g = Math.round((o.gap ?? 0.05) / HOP_S);
+    const n = Math.max(64, Math.floor(samples / HOP) + 1);
+    this.p = new Float32Array(n * N_BANDS); this.hi = new Float32Array(n);
+  }
+
+  push(piece: Float32Array): void {
+    const x = new Float32Array(this.x.length + piece.length); x.set(this.x); x.set(piece, this.x.length); this.x = x;
+    const n = Math.max(0, Math.floor((this.x0 + x.length - WIN) / HOP) + 1);
+    if (n > this.hi.length) { const m = Math.max(n, Math.ceil(this.hi.length * 1.5)), p = new Float32Array(m * N_BANDS), hi = new Float32Array(m); p.set(this.p); hi.set(this.hi); this.p = p; this.hi = hi; }
+    const re = new Float64Array(WIN), im = new Float64Array(WIN), p = this.p;
+    for (let i = this.n; i < n; i++) {
+      const o = i * HOP - this.x0;
+      for (let j = 0; j < WIN; j++) { re[rev[j]] = x[o + j] * hann[j]; im[j] = 0; }
+      fft(re, im);
+      for (let k = 1; k < WIN / 2; k++) if (bandOf[k] >= 0) p[i * N_BANDS + bandOf[k]] += re[k] * re[k] + im[k] * im[k];
+      let s = 0; for (let b = HI; b < N_BANDS; b++) s += p[i * N_BANDS + b];
+      this.hi[i] = db(s);
+    }
+    this.n = n;
+    this.judge(n - AHEAD);
+    // What a click still to be judged needs: 40 ms before it (startOf), and the next step's own samples.
+    const keep = Math.max(this.x0, Math.min(n, Math.max(0, this.at - 20)) * HOP);
+    if (keep > this.x0) { this.x = this.x.slice(keep - this.x0); this.x0 = keep; }
+  }
+
+  private judge(end: number): void {
+    const { hi, n, g } = this;
+    for (let i = this.at; i < end; i++) {
+      const k = Math.floor(i / EVERY), f = (i % EVERY) / EVERY;
+      while (this.marks.length < k + 2) { const c = Math.min(n - 1, this.marks.length * EVERY); this.marks.push(quantile(hi.subarray(Math.max(0, c - HALF), Math.min(n, this.marks.length * EVERY + HALF + 1)), 0.5)); }
+      const rise = hi[i] - Math.fround(this.marks[k] * (1 - f) + this.marks[k + 1] * f);
+      if (rise >= this.minRise) {
+        let top = true;
+        for (let j = Math.max(0, i - g); j <= Math.min(n - 1, i + g) && top; j++) if (hi[j] > hi[i] || (hi[j] === hi[i] && j < i)) top = false;
+        if (top) this.found.push({ i, rise, t: startOf(this.x, i * HOP + WIN / 2, this.x0) });
+      }
+      this.at = i + 1;
+    }
+  }
+
+  /** The end of the sound: judges the rest and compares every click with the whole recording. Stops for a moment at each `yield`. */
+  *finish(): Generator<void, Onset[]> {
+    const { hi, p } = this, n = this.n;
+    if (n < 30) return [];
+    this.judge(n - 1);
+    yield;
+    const base = pick(hi.slice(0, n), 0.3), baseBand: number[] = [];
+    for (let b = 0; b < N_BANDS; b++) { const s = new Float32Array(n); for (let i = 0; i < n; i++) { s[i] = db(p[i * N_BANDS + b]); if (i % 300000 === 0) yield; } yield; baseBand.push(pick(s, 0.3)); }
+    return this.found.map(({ i, rise, t }) => {
+      const at = (ms: number) => hi[Math.min(n - 1, i + Math.round(ms / 1000 / HOP_S))];
+      let sum = 0, m = 0; for (let j = Math.max(0, i - 8); j <= Math.min(n - 1, i + 7); j++) { sum += 10 ** (hi[j] / 10); m++; }
+      return {
+        t, rise, loud: hi[i] - base,
+        bands: baseBand.map((b, k) => db(p[i * N_BANDS + k]) - b),
+        decay: [12, 28, 60, 120].map((ms) => hi[i] - at(ms)),
+        attack: Math.max(0, (i * HOP + WIN / 2) / SOUND_RATE - t) * 1000,
+        crest: hi[i] - db(sum / m),
+      };
+    });
+  }
+}
+
+/** Lets the page breathe. */
+export const breathe = () => new Promise<void>((r) => setTimeout(r, 0));
+/** The rest of the work with a breath at each stop. Null when cancelled. */
+export async function finishSlowly(f: OnsetFinder, signal?: AbortSignal): Promise<Onset[] | null> {
+  const g = f.finish();
+  for (;;) { if (signal?.aborted) return null; const s = g.next(); if (s.done) return s.value; await breathe(); }
+}
+
 /** Every short sharp sound. `minRise` low = many candidates; the sorting into hits is done later. */
 export function findOnsets(x: Float32Array, o: OnsetOptions = {}): Onset[] {
-  const p = new Float32Array(steps(x) * N_BANDS);
-  bandPower(x, p, 0, steps(x));
-  return onsetsIn(x, p, o);
+  const f = new OnsetFinder(x.length, o); f.push(x);
+  const g = f.finish(); for (;;) { const s = g.next(); if (s.done) return s.value; }
 }
 /** The same, letting the page breathe every 10 s of sound (about 25 ms of work on a computer). Null when cancelled. */
 export async function findOnsetsSlowly(x: Float32Array, signal?: AbortSignal, o: OnsetOptions = {}): Promise<Onset[] | null> {
-  const n = steps(x), p = new Float32Array(n * N_BANDS), piece = Math.round(10 / HOP_S);
-  for (let a = 0; a < n; a += piece) {
+  const f = new OnsetFinder(x.length, o), piece = 10 * SOUND_RATE;
+  for (let a = 0; a < x.length; a += piece) {
     if (signal?.aborted) return null;
-    bandPower(x, p, a, Math.min(n, a + piece));
-    await new Promise((r) => setTimeout(r, 0));
+    f.push(x.subarray(a, a + piece));
+    await breathe();
   }
-  return onsetsIn(x, p, o);
-}
-function onsetsIn(x: Float32Array, p: Float32Array, o: OnsetOptions): Onset[] {
-  const minRise = o.minRise ?? 6, gap = o.gap ?? 0.05, n = steps(x);
-  if (n < 30) return [];
-  const hi = new Float32Array(n);
-  for (let i = 0; i < n; i++) { let s = 0; for (let b = HI; b < N_BANDS; b++) s += p[i * N_BANDS + b]; hi[i] = db(s); }
-  // The sound around: the middle value over 0.4 s, measured every 40 ms.
-  const half = Math.round(0.2 / HOP_S), every = 10, around = new Float32Array(n);
-  const marks: number[] = [];
-  for (let i = 0; i < n + every; i += every) marks.push(quantile(hi.subarray(Math.max(0, Math.min(n - 1, i) - half), Math.min(n, i + half + 1)), 0.5));
-  for (let i = 0; i < n; i++) { const k = Math.floor(i / every), f = (i % every) / every; around[i] = marks[k] * (1 - f) + marks[k + 1] * f; }
-  const base = quantile(hi, 0.3), baseBand = Array.from({ length: N_BANDS }, (_, b) => { const s = new Float32Array(n); for (let i = 0; i < n; i++) s[i] = db(p[i * N_BANDS + b]); return quantile(s, 0.3); });
-
-  const out: Onset[] = [], g = Math.round(gap / HOP_S);
-  for (let i = 1; i < n - 1; i++) {
-    const rise = hi[i] - around[i];
-    if (rise < minRise) continue;
-    let top = true;
-    for (let j = Math.max(0, i - g); j <= Math.min(n - 1, i + g) && top; j++) if (hi[j] > hi[i] || (hi[j] === hi[i] && j < i)) top = false;
-    if (!top) continue;
-    const t = startOf(x, i * HOP + WIN / 2);
-    const at = (ms: number) => hi[Math.min(n - 1, i + Math.round(ms / 1000 / HOP_S))];
-    let sum = 0, m = 0; for (let j = Math.max(0, i - 8); j <= Math.min(n - 1, i + 7); j++) { sum += 10 ** (hi[j] / 10); m++; }
-    out.push({
-      t, rise, loud: hi[i] - base,
-      bands: baseBand.map((b, k) => db(p[i * N_BANDS + k]) - b),
-      decay: [12, 28, 60, 120].map((ms) => hi[i] - at(ms)),
-      attack: Math.max(0, (i * HOP + WIN / 2) / SOUND_RATE - t) * 1000,
-      crest: hi[i] - db(sum / m),
-    });
-  }
-  return out;
+  return finishSlowly(f, signal);
 }
 
-/** The start of a click to about a millisecond: walk back from its loudest millisecond to where it had not begun yet. */
-function startOf(x: Float32Array, centre: number): number {
+/** The start of a click to about a millisecond (x[0] is sample `x0`): walk back from its loudest millisecond to where it had not begun yet. */
+function startOf(x: Float32Array, centre: number, x0: number): number {
   const MS = SOUND_RATE / 1000;
-  const env = (k: number) => { let e = 0; for (let j = k * MS; j < (k + 1) * MS; j++) { const d = (x[j] ?? 0) - 0.9 * (x[j - 1] ?? 0); e += d * d; } return Math.sqrt(e / MS); };
+  const env = (k: number) => { let e = 0; for (let j = k * MS; j < (k + 1) * MS; j++) { const d = (x[j - x0] ?? 0) - 0.9 * (x[j - x0 - 1] ?? 0); e += d * d; } return Math.sqrt(e / MS); };
   const c = Math.round(centre / MS), e: number[] = [];
   for (let k = c - 40; k <= c + 14; k++) e.push(k >= 0 ? env(k) : 0);
   let top = 24; for (let k = 24; k < e.length; k++) if (e[k] > e[top]) top = k;

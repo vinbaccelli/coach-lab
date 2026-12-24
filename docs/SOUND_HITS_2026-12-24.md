@@ -125,3 +125,32 @@ The comparison video (green court, 640x360, 30 pictures a second), first 70 s: t
 - One wrong landing (8 m off, in truth a racket contact) is removed. No missing landing is added: 34 landings shown, 25 of the 50 known ones found (26 before; the one lost was that wrong place, counted because only its time fitted).
 - So on far, low-resolution film at 30 pictures a second the sound cleans up but does not yet find more. On our own clips at 60 a second it does.
 
+# Part 3: reading the sound of long videos (2026-12-24)
+
+**What was wrong.** `readSound` asked the video's blob address for its file (`fetch(src).blob()`): the whole video was copied into memory each time,
+and sections over 30 minutes were refused. Every failure gave the same silent "no sound".
+
+**Now.** `listen` (readSound.ts) reads with `slice` from the File itself: the page tells `lib/localFiles.ts` which File an address belongs to
+(weakly held). An address nobody told us about is read in ranges; a browser that ignores ranges is stopped before a large file arrives. Of an MP4 / MOV
+only the box headers, the sound track's index and the sound's own bytes are read. Each 20 s piece is turned into clicks and let go
+(`OnsetFinder`), so sections up to 3 hours work. Cancelling takes effect at once, also while the browser decodes. No network request is made.
+When there is no sound, `noSound` in the analysis result says why in plain words (`WHY`: no sound track, unknown format, fragmented file, broken
+index, too big to read whole, decoder, file gone, outside the section, ...). Nothing on screen shows it yet.
+
+**Measured** in Chromium on a computer (all its processes together, memory above the idle page):
+
+| file, section | before | now, from the File | now, by ranges |
+|---|---|---|---|
+| 15 MB, 46 s | +47 MB, 0.4 s | +30 MB, 0.4 s | +40 MB, 0.5 s |
+| 100 MB, 5 min | +278 MB, 5.0 s | +201 MB, 5.9 s | +184 MB, 9.9 s |
+| 1.8 GB, first 29 min | +2005 MB, 48 s | +184 MB, 30 s | not measured |
+| 1.8 GB, all 90 min | +1745 MB, then **no sound** | +394 MB, 103 s | +1496 MB, 210 s |
+
+Of the 1.8 GB file 119 MB were read, never more than 2 MB at once; the page never stood still longer than 80 ms. The long files are our own clips
+repeated by ffmpeg, which cuts the sound into 47 slices a second, so a real phone file needs far fewer reads. By ranges Chromium itself holds on to
+memory with that many requests: hand over the File (`listen(..., { file })`) for long matches.
+The clicks, their hit scores and their times are **identical to the last digit** (hash of all numbers): six clips and both long files where the old code
+gave a result, and pieces of 100 / 7,777 / 320,000 samples on eight sound tracks.
+**Not tested on an iPhone or in Safari**, where the failure was seen: WebKit cannot run here.
+
+**Still whole:** WebM (up to 60 MB) and MP4 files with an unknown sound format or in fragments.

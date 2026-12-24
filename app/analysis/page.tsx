@@ -65,6 +65,7 @@ import MetricsExportPanel from '@/components/metrics/MetricsExportPanel';
 import VideoDebugBox from '@/components/VideoDebugBox';
 import { ensureFirstFrame, firstFrameLog, firstFrameState, ignoreLoadError, tapHintVisible, videoDetailText, videoStateText } from '@/lib/firstFrame';
 import FirstFrameTapHint from '@/components/FirstFrameTapHint';
+import { rememberLocalFile } from '@/lib/localFiles';
 import { recoveryPlan, reloadSameSource, shouldRestartFromStart, watchStuckPlayback } from '@/lib/seekWait';
 import { watchPassFrames } from '@/lib/analysisFrameLog';
 import { displayedSection, metricsSectionShown, motionSectionShown, selectedSection, type TrackScope } from '@/lib/aiTrackScope';
@@ -4952,6 +4953,7 @@ function Home() {
   ) => {
     revokeBlobUrl(target === 'A' ? lastBlobUrlARef.current : lastBlobUrlBRef.current);
     const url = URL.createObjectURL(file);
+    rememberLocalFile(url, file);
     if (target === 'A') {
       lastBlobUrlARef.current = url;
       videoFileARef.current = file;

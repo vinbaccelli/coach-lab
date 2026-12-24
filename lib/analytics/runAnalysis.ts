@@ -35,8 +35,7 @@ import { detectLockedPose, detectLockedPoseInCrop, poseCropBox, TRACK_QUALITY, t
 
 import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
 import { tryFeature } from '@/lib/tryFeature';
-import { readSound } from '@/lib/analytics/sound/readSound';
-import { findOnsetsSlowly } from '@/lib/analytics/sound/onsets';
+import { listen, WHY } from '@/lib/analytics/sound/readSound';
 import { hearHits } from '@/lib/analytics/sound/hitSound';
 import { groundClicks, heardLandings, notAtHits } from '@/lib/analytics/sound/heardLandings';
 import type { Contact, Rally } from '@/lib/analytics/sound/joinHits';
@@ -108,6 +107,8 @@ export interface AnalyticsResult {
   heatMs?: number | null;
   /** True when AI Track read a frozen picture (KNOWN_ISSUES 116) and the skeleton was taken in the ball pass instead. */
   skeletonFromPlayback?: boolean;
+  /** Why the clip's sound could not be read, in plain words (SOUND_HITS_ON). */
+  noSound?: string;
   /** Every racket contact of both players and the rallies, when the sound could be used (SOUND_HITS_ON). */
   contacts?: Contact[];
   rallies?: Rally[];
@@ -351,13 +352,14 @@ export async function runAnalysis(
     let ball = sureBall(tracked, { fps, w: vw, h: vh, poses });
     let k = 0;
     let shots = detectShots(poses, tracked, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
-    let heard: { contacts: Contact[]; rallies: Rally[] } | null = null;
+    let heard: { contacts: Contact[]; rallies: Rally[] } | null = null, noSound: string | null = null;
     if (SOUND_HITS_ON || tryFeature('sound')) {
       report({ frac: 1, rate: RATES[rateIdx], stage: 'Listening for the hits…' });
-      const sound = await readSound(src, secStart, stoppedEarly ? lastT : secEnd, opts.signal);
-      const clicks = sound ? await findOnsetsSlowly(sound.x, opts.signal) : null;
+      const sound = await listen(src, secStart, stoppedEarly ? lastT : secEnd, { signal: opts.signal });
+      const clicks = 'why' in sound ? null : sound.clicks, soundFrom = 'why' in sound ? 0 : sound.start;
+      if ('why' in sound) noSound = WHY[sound.why];
       if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-      const at = <T extends { t: number }>(q: T[]): T[] => q.map((c) => ({ ...c, t: c.t + (sound?.start ?? 0) }));
+      const at = <T extends { t: number }>(q: T[]): T[] => q.map((c) => ({ ...c, t: c.t + soundFrom }));
       const ground = at(groundClicks(clicks ?? []));
       // Serves come from the skeleton, so they are also found without any sound.
       const { joined, shots: better } = joinSound({ clicks: clicks ? at(hearHits(clicks)) : null, shots, poses, ball: tracked, ground });
@@ -376,6 +378,7 @@ export async function runAnalysis(
       cuts: [...cutFinder.cuts],
       ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly, heatMs: heat ? Math.round(heatMs) : null,
       ...(heard ? { contacts: heard.contacts, rallies: heard.rallies } : {}),
+      ...(noSound ? { noSound } : {}),
     };
   } finally {
     heat?.dispose();

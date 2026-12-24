@@ -12,10 +12,13 @@ export function clickFeatures(all: readonly Onset[]): number[][] {
   if (!all.length) return [];
   const louds = all.map((o) => o.loud).sort((a, b) => b - a), k = Math.min(louds.length, Math.max(3, Math.floor(all.length / 8)));
   const top = louds.slice(0, k).reduce((s, v) => s + v, 0) / k;
-  return all.map((o) => {
+  // The clicks near each one are found by walking outwards in time, not by looking at all (a match has thousands).
+  const order = all.map((_, i) => i).sort((a, b) => all[a].t - all[b].t), place = new Int32Array(all.length);
+  order.forEach((i, r) => { place[i] = r; });
+  return all.map((o, i) => {
     const mean = o.bands.reduce((s, v) => s + v, 0) / N_BANDS;
     let next = 0;
-    for (const q of all) if (q !== o && Math.abs(q.t - o.t) < 0.3 && q.rise > next) next = q.rise;
+    for (const step of [-1, 1]) for (let r = place[i] + step; r >= 0 && r < order.length; r += step) { const q = all[order[r]]; if (!(Math.abs(q.t - o.t) < 0.3)) break; if (q.rise > next) next = q.rise; }
     return [o.rise, o.loud, o.loud - top, ...o.bands.map((b) => b - mean), ...o.decay, Math.min(o.attack, 20), o.crest, next - o.rise];
   });
 }

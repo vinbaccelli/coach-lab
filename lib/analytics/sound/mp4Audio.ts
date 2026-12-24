@@ -1,7 +1,7 @@
 /**
  * AI Analytics — only the SOUND of an MP4 / MOV, without loading the video (a 5 minute phone clip is up to 2 GB; its sound is about 5 MB).
  * Our own small reader: it walks the box headers, reads the index (`moov`) and then only the bytes of the AAC sound. The sound comes back as
- * short pieces the browser's decodeAudioData accepts (AAC with ADTS headers). Anything unusual (fragmented files, other codecs) = null.
+ * short pieces the browser's decodeAudioData accepts (AAC with ADTS headers). Anything unusual (fragmented files, other codecs) = no track, with the reason.
  */
 import { mp4BoxHeader } from '@/lib/exportSpeed';
 
@@ -98,34 +98,78 @@ export function parseMoov(moov: Uint8Array): AacTrack | null {
   return null;
 }
 
-/** Finds and reads the index of an MP4 / MOV; null when there is no AAC sound this reader understands. `none`: the file surely has no sound. */
-export async function readAacTrack(file: Bytes): Promise<AacTrack | null> {
-  for (let off = 0, k = 0; off + 8 <= file.size && k < 1000; k++) {
-    const h = mp4BoxHeader(new Uint8Array(await file.slice(off, off + 16).arrayBuffer()));
-    if (!h) return null;
-    const size = h.size === 0 ? file.size - off : h.size;
-    if (size < h.header) return null;
-    if (h.type === 'moov') return size > MAX_MOOV ? null : parseMoov(new Uint8Array(await file.slice(off + h.header, off + size).arrayBuffer()));
-    off += size;
+/** Why there is no AAC sound track to read. `other`: not an MP4 / MOV at all. */
+export type NoTrack = 'no-track' | 'codec' | 'fragmented' | 'broken' | 'other';
+type Head = { type: string; at: number; from: number; to: number };
+/** The box headers between two places of the file (16 bytes read for each). Null: this is not a row of boxes. */
+async function heads(file: Bytes, from: number, to: number, stop?: string): Promise<Head[] | null> {
+  const out: Head[] = [];
+  for (let at = from; at + 8 <= to && out.length < 20000;) {
+    const h = mp4BoxHeader(new Uint8Array(await file.slice(at, Math.min(to, at + 16)).arrayBuffer()));
+    if (!h) return out.length ? out : null;
+    const size = h.size === 0 ? to - at : h.size;
+    if (size < h.header || at + size > to) return out.length ? out : null;
+    out.push({ type: h.type, at, from: at + h.header, to: at + size });
+    if (h.type === stop) break;
+    at += size;
   }
-  return null;
+  return out;
 }
+const TOP = ['ftyp', 'moov', 'mdat', 'free', 'skip', 'wide', 'moof', 'styp', 'sidx', 'uuid', 'pnot', 'udta', 'meta'];
 
+/**
+ * Finds and reads the index of an MP4 / MOV: of the index only the film's own header and the sound tracks, not the picture's (the larger part).
+ * A word instead of a track says why there is none.
+ */
+export async function findAacTrack(file: Bytes, signal?: AbortSignal): Promise<AacTrack | NoTrack> {
+  const top = await heads(file, 0, file.size, 'moov');
+  if (!top?.length || !TOP.includes(top[0].type)) return 'other';
+  const moov = top.find((b) => b.type === 'moov');
+  if (!moov) return top.some((b) => b.type === 'moof') ? 'fragmented' : 'broken';
+  const parts: Uint8Array[] = []; let sound = false, fragmented = false, total = 0;
+  for (const b of (await heads(file, moov.from, moov.to)) ?? []) {
+    if (signal?.aborted) return 'broken';
+    if (b.type === 'mvex') fragmented = true;
+    if (b.type === 'trak') {
+      const mdia = (await heads(file, b.from, b.to, 'mdia'))?.find((c) => c.type === 'mdia'), hdlr = mdia && (await heads(file, mdia.from, mdia.to, 'hdlr'))?.find((c) => c.type === 'hdlr');
+      if (!hdlr || String.fromCharCode(...new Uint8Array(await file.slice(hdlr.from + 8, hdlr.from + 12).arrayBuffer())) !== 'soun') continue;
+      sound = true;
+    } else if (b.type !== 'mvhd') continue;
+    if ((total += b.to - b.at) > MAX_MOOV) return 'broken';
+    parts.push(new Uint8Array(await file.slice(b.at, b.to).arrayBuffer()));
+  }
+  if (!sound) return 'no-track';
+  const index = new Uint8Array(total); let o = 0; for (const q of parts) { index.set(q, o); o += q.length; }
+  return parseMoov(index) ?? (fragmented ? 'fragmented' : 'codec');
+}
+/** The same; null when there is no AAC sound this reader understands. */
+export async function readAacTrack(file: Bytes): Promise<AacTrack | null> { const t = await findAacTrack(file); return typeof t === 'string' ? null : t; }
+
+/** Reads at the same time: a phone's video has a slice of sound every half second, each its own small read. */
+const TOGETHER = 8;
 /** Frames a..b-1 as an ADTS stream. Neighbouring frames are read together. */
 export async function adtsOf(file: Bytes, t: AacTrack, a: number, b: number): Promise<Uint8Array> {
-  let total = 0; for (let i = a; i < b; i++) total += t.sizes[i] + 7;
-  const out = new Uint8Array(total);
-  let o = 0;
+  const runs: { i: number; j: number; o: number }[] = [];
+  let total = 0;
   for (let i = a; i < b;) {
-    let j = i + 1; while (j < b && t.offsets[j] === t.offsets[j - 1] + t.sizes[j - 1]) j++;
-    const data = new Uint8Array(await file.slice(t.offsets[i], t.offsets[j - 1] + t.sizes[j - 1]).arrayBuffer());
-    let p = 0;
-    for (; i < j; i++) {
-      const len = t.sizes[i] + 7;
-      out.set([0xff, 0xf1, (t.profile << 6) | (t.freqIndex << 2) | (t.channels >> 2), ((t.channels & 3) << 6) | (len >> 11), (len >> 3) & 0xff, ((len & 7) << 5) | 0x1f, 0xfc], o);
-      out.set(data.subarray(p, p + t.sizes[i]), o + 7);
-      p += t.sizes[i]; o += len;
-    }
+    let j = i + 1, len = t.sizes[i] + 7; while (j < b && t.offsets[j] === t.offsets[j - 1] + t.sizes[j - 1]) len += t.sizes[j++] + 7;
+    runs.push({ i, j, o: total }); total += len; i = j;
   }
+  const out = new Uint8Array(total);
+  let next = 0;
+  const reader = async () => {
+    while (next < runs.length) {
+      const { i: from, j, o: place } = runs[next++], end = t.offsets[j - 1] + t.sizes[j - 1];
+      const data = new Uint8Array(await file.slice(t.offsets[from], end).arrayBuffer());
+      if (data.length < end - t.offsets[from]) throw new Error('The file ends before its sound does.');
+      for (let i = from, o = place, p = 0; i < j; i++) {
+        const len = t.sizes[i] + 7;
+        out.set([0xff, 0xf1, (t.profile << 6) | (t.freqIndex << 2) | (t.channels >> 2), ((t.channels & 3) << 6) | (len >> 11), (len >> 3) & 0xff, ((len & 7) << 5) | 0x1f, 0xfc], o);
+        out.set(data.subarray(p, p + t.sizes[i]), o + 7);
+        p += t.sizes[i]; o += len;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(TOGETHER, runs.length) }, reader));
   return out;
 }
