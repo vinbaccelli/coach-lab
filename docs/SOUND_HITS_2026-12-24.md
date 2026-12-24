@@ -37,9 +37,17 @@ model was too slow on that computer, so the older finders were used and almost n
 | forehand / backhand | - | 8/9 | 9/9 |
 | largest time error | - | 19 ms | 19 ms |
 
-The two fixes: a new stroke needs the player in view, and is refused when the arm is seen all the time and stands still; left and right are read
+The two fixes: where the skeleton has a hole a new stroke needs a very sure sound, and it is refused when the arm is seen all the time and stands still; left and right are read
 from the hands only when the player is seen from behind or from the front. The other player is out of the picture: 11 hits were heard, 8 of
 them fit the rhythm between two strokes, 3 fall in the pause (10.0, 13.1, 16.8 s). They cannot be checked by eye.
+
+### Two more clips, skeleton and ball from the app in Chromium
+| clip | today | with sound |
+|---|---|---|
+| CLAY_side, 10 forehands | 2 confirmed | first try 8/10, none wrong; after two fixes made because of it 10/10, none wrong, side 9/10 (one unknown: no skeleton there) |
+| CLAY_back, 7 serves | 0 confirmed | **0/7: the sound is not used** (see the limits) |
+
+IMG_1460 is the same recording as CLAY_side from 10.8 s on (identical sound), so it is not counted.
 
 ## When the sound is no use
 | case | result |
@@ -62,6 +70,8 @@ the side of the stroke stays as read today" failed. Corrected with the owner's a
 right-hander's hand comes from the right and crosses the body after the hit. What the test expects did not change.
 
 ## Known limits
+- **Serves:** the wrist is fastest 0.2-0.3 s before the contact and the ball was not found there, so the sound does not line up with the swings seen
+  and is not trusted: the result is as today. The sound model itself hears the 7 serves. A rule for serves needs more than this one clip to be tested.
 - A soft slice or stop shot of the far player is no louder than the background: not heard. If the ball came back it is still counted, at a guessed
   moment (`sound`, `arm`, `ball` all false).
 - Any racket on the far side counts as "far": a coach's feed too.

@@ -43,6 +43,8 @@ export const RALLY_GAP_S = 3.2;
 const OPEN_MIN = 0.2;
 /** A racket arm seen slower than this did not hit (torso lengths / s; real hits 10-16). */
 const ARM_STILL = 3;
+/** Where the skeleton has a hole (up to a second), the sound must be this sure to be a stroke on its own. */
+const SURE_ALONE = 0.9;
 /** Below this top wrist speed (torso lengths / s) the clip is slow motion (shots.ts). */
 const REAL_TIME_PEAK = 6;
 
@@ -155,12 +157,14 @@ export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: r
     const said = clamp(Math.log(c.p / (1 - c.p)), -4, 4), louder = clamp((c.loud - usual) / 8, -0.7, 0.7);
     const tn = c.t - delay, tf = tn - ACROSS_S;
     const arm = armAt(tn), dn = ballAt(tn), df = ballAt(tf), own = taken.get(c);
-    const swing = arm === null ? 0 : clamp((arm - 5) / 2, -1.5, 1.5);
+    // A swing found today without its ball (its top speed within 0.15 s of the sound) says more than a fast arm.
+    const swung = shots.some((s) => !s.ballConfirmed && Math.abs(s.t - tn) <= 0.15) ? 1 : 0;
+    const swing = swung + (arm === null ? 0 : clamp((arm - 5) / 2, -1.5, 1.5));
     const beside = dn === null ? 0 : dn <= 2.5 ? 1 : dn >= 4 ? -1.5 : 0;
     const away = df === null ? 0 : df >= 4 ? 1 : df <= 2 ? -1.5 : 0;
-    // Two of the three: a new stroke needs more than its sound. With no ball beside the player: not when the player is not seen at all, nor when
+    // Two of the three: a new stroke needs more than its sound. With no ball beside the player: when the skeleton has a hole there, only a sure hit counts; and never when
     // the arm is seen all the time and stands still. (Seen from behind the body hides the wrist at many real hits: a hidden arm says nothing.)
-    const idle = own === undefined && beside <= 0 && (seen(tn) === 0 || (seen(tn) >= 0.8 && arm !== null && arm < ARM_STILL));
+    const idle = own === undefined && beside <= 0 && ((seen(tn) === 0 && c.p < SURE_ALONE) || (seen(tn) >= 0.8 && arm !== null && arm < ARM_STILL));
     if (!idle) cands.push({ t: tn, click: c, shot: own ?? null, who: 'near', score: said + louder + swing + beside + 0.3 + (own === undefined ? 0 : FORCED), arm: swing > 0.5, ball: beside > 0 });
     if (own === undefined && tf >= 0) cands.push({ t: tf, click: c, shot: null, who: 'far', score: said - louder - swing + away, arm: false, ball: away > 0 });
   }
