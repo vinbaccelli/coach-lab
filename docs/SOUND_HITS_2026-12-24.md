@@ -121,7 +121,7 @@ The ball hand stays up a torso length above the shoulder with the racket hand lo
 
 The comparison video (green court, 640x360, 30 pictures a second), first 70 s: the skeleton from a run of the whole app in a browser, the ball places of the shipped network from the offline run.
 
-- 41 hits heard, near and far player in turn with three exceptions (two of them across a long pause). Each hit has not been checked by eye yet.
+- 41 hits heard, near and far player in turn with three exceptions (two of them across a long pause). The first 21 s were then checked by eye: the serves are at 2.98 and 20.06 s, and five of the clicks before them (0.53, 2.28, 17.04, 18.06, 19.21 s) are the server bouncing the ball, counted as hits of both players. The app says "longest rally 18 hits" where the rally had about 10. **Not solved; the switch stays off.**
 - One wrong landing (8 m off, in truth a racket contact) is removed. No missing landing is added: 34 landings shown, 25 of the 50 known ones found (26 before; the one lost was that wrong place, counted because only its time fitted).
 - So on far, low-resolution film at 30 pictures a second the sound cleans up but does not yet find more. On our own clips at 60 a second it does.
 
