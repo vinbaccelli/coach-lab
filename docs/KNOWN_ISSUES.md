@@ -2967,4 +2967,19 @@ IMG_6705 and IMG_6664 were looked at after the first version and led to four cor
 **Why.** The moment comes from the end of a ball flight or from the wrist's top speed: both are uncertain when the ball is lost on the racket or the body hides the wrist. The sound track, which holds every hit, was not used.
 **Fix.** `lib/analytics/sound/` (docs/SOUND_HITS_2026-12-24.md), switch `SOUND_HITS_ON`, off until checked on real devices; to try it: `/analysis?try=sound` (`lib/tryFeature.ts`, remembered until the tab is closed, `?try=none` forgets it).
 **Measured.** 50 of 50 with none wrong, forehand / backhand 50 of 50, middle error 12 ms; the other player 46 of 48 with 3 wrong. The rules were written while looking at these four clips; on a clip never heard before, 9 of 9 on the first try with one wrong. CLAY_side 8 of 10 on the first try, 10 of 10 after two fixes. In the whole app in a browser on IMG_6705: 11 of 11 strokes, 10 hits of the other player, one rally of 21.
-**Still open.** Serves: 0 of 7 on CLAY_back, as without sound.
+**Still open.** Serves: 5 of 7 on CLAY_back (0 before), tuned on that one clip (docs/SOUND_HITS_2026-12-24.md, part 2).
+
+---
+
+## 127 — AI Analytics: the skeleton follows a spectator in front of the camera instead of the server (NOT FIXED)
+
+**Found:** 2026-12-24, on CLAY_back, while looking for serves.
+
+**Symptom.** In 2 of 7 scenes the skeleton sits on a spectator's head at the bottom of the picture, also when the coach tapped the server. No serve can be read there.
+
+**Likely root cause (measured on the output, not yet traced in the code).** The server is small (torso 45 px of 1280) and is lost for a moment; after a second
+without them the follow takes the biggest person again (lib/analytics/followPlayer.ts), who is the spectator (torso 90 px).
+
+**Proposed fix.** After a tap, never go to a person of a very different size or far from the last place; stay empty instead.
+
+**Severity:** medium — wrong player followed on clips filmed from the stands.

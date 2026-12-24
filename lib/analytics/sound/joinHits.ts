@@ -3,14 +3,15 @@
  *
  * Each click in the sound that may be a hit, and each stroke found today, is a candidate. The best chain of candidates is chosen (one pass,
  * dynamic programming) from: how much the click sounds like a hit, whether the followed player's racket arm moves fast at that moment, whether
- * the ball is beside the player or far away, and that the two players take turns. RULE: a stroke found today is never removed, only timed better.
+ * the ball is beside the player or far away, and that the two players take turns. RULE: a missing sound never removes a stroke found today; it only gives way to a surer one
+ * less than 1.2 s away, which cannot be a second stroke of the same player.
  *
  * Time: a sound arrives about 3 ms late per metre. The followed player's delay is measured on the clip itself (the sound against the strokes
  * seen); the other player stands a court length further, about 70 ms more.
  * Pure and unit-tested. Real-time clips only: in slow motion the sound is stretched or missing, and nothing is changed.
  */
 import { guessHand, strokeAt, wristSpeeds, type PoseSample, type Shot, type StrokeKind } from '@/lib/analytics/shots';
-import type { BallTrackResult } from '@/lib/analytics/ball/track';
+import type { BallEvent, BallTrackResult } from '@/lib/analytics/ball/track';
 import type { HeardClick } from '@/lib/analytics/sound/hitSound';
 
 export interface Contact {
@@ -37,12 +38,20 @@ const SAME_MIN_S = 1.2, ACROSS_MIN_S = 0.55;
 const ACROSS_FROM_S = 0.85, ACROSS_TO_S = 2.4;
 /** A better moment for a stroke found today is looked for this far away; further than 0.25 s only for a click that is surely a hit. */
 const OWN_S = 0.25, OWN_FAR_S = 0.45;
+/** Within this the click and the stroke are surely the same (s). */
+const LOCK_S = 0.12;
 /** Longer than this between two hits: the rally is over. */
 export const RALLY_GAP_S = 3.2;
 /** The hips look at least this wide (torso lengths) from behind or from the front. Side-on the hands say nothing about left and right. */
 const OPEN_MIN = 0.2;
 /** A racket arm seen slower than this did not hit (torso lengths / s; real hits 10-16). */
 const ARM_STILL = 3;
+/** What that costs: only a sure sound in its turn between two hits of the other player outweighs it (a hidden wrist can be drawn standing still). */
+const IDLE = 3;
+/** A ball this far above the middle of the body (torso lengths) is over the head: in the picture that is the other half of the court. */
+const ABOVE = 1.2;
+/** What a stroke found today counts without a sound of its own: it only gives way to a surer stroke too close to be a second one. */
+const BARE = 5;
 /** Where the skeleton has a hole (up to a second), the sound must be this sure to be a stroke on its own. */
 const SURE_ALONE = 0.9;
 /** Below this top wrist speed (torso lengths / s) the clip is slow motion (shots.ts). */
@@ -51,7 +60,28 @@ const REAL_TIME_PEAK = 6;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
 
-export function soundDelay(clicks: readonly HeardClick[], shots: readonly Shot[]): number {
+/** A sound that may be the ball on the ground: when, how far above the sound around it (dB), how much it sounds like the ground (0-1). */
+export interface GroundClick { t: number; rise: number; ground: number }
+/** The ground sounds about this much later than the racket of the same player (measured 0-12 ms). */
+export const GROUND_LATER_S = 0.005;
+
+/**
+ * How late the ground sounds on this clip, from the landings the tracker saw itself just before `hits` of the followed player; null with
+ * fewer than `min`. A landing is timed better by eye than a hit: nothing hides the ball there (measured within 12 ms, hits within 21 ms).
+ */
+export function groundDelay(events: readonly BallEvent[], hits: readonly number[], ground: readonly GroundClick[], min = 4): number | null {
+  const d: number[] = [];
+  for (const e of events) {
+    if (e.kind !== 'bounce' || !hits.some((t) => t - e.t > 0.04 && t - e.t < 0.9)) continue;
+    const k = ground.filter((q) => q.ground >= 0.5 && q.t - e.t > -0.03 && q.t - e.t < 0.16).sort((p, q) => q.ground - p.ground)[0];
+    if (k) d.push(k.t - e.t);
+  }
+  return d.length >= min ? median(d) : null;
+}
+
+export function soundDelay(clicks: readonly HeardClick[], shots: readonly Shot[], ball: BallTrackResult | null = null, ground: readonly GroundClick[] = []): number {
+  const g = ball ? groundDelay(ball.events, shots.filter((s) => s.ballConfirmed).map((s) => s.t), ground) : null;
+  if (g !== null) return clamp(g - GROUND_LATER_S, MIN_DELAY, MAX_DELAY);
   const d: number[] = [];
   for (const s of shots) {
     if (!s.ballConfirmed) continue;
@@ -91,7 +121,7 @@ export function ralliesOf(contacts: readonly Pick<Contact, 't' | 'who'>[], newBa
 
 interface Cand { t: number; click: HeardClick | null; shot: number | null; who: 'near' | 'far'; score: number; arm: boolean; ball: boolean }
 
-export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: readonly Shot[]; poses: readonly PoseSample[]; ball: BallTrackResult | null }): JoinResult {
+export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: readonly Shot[]; poses: readonly PoseSample[]; ball: BallTrackResult | null; ground?: readonly GroundClick[]; /** The sound is known to fit (serves.ts). */ fits?: boolean }): JoinResult {
   const { shots } = input;
   const today = (why: JoinResult['why']): JoinResult => {
     const contacts = shots.flatMap((s, i): Contact[] => (s.ballConfirmed ? [{ t: s.t, who: 'near', kind: s.kind, sound: false, arm: true, ball: true, sure: 0.8, shot: i }] : []));
@@ -103,10 +133,10 @@ export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: r
   const top = speeds.reduce<number>((m, v) => (v !== null && v > m ? v : m), 0);
   if (!input.clicks?.length) return today('no sound');
   if (!clicks.some((c) => c.p > 0.5)) return today('no hits heard');
-  if (poses.length > 0 && top < REAL_TIME_PEAK) return today('slow motion');
-  if (!soundFits(clicks, shots)) return today('not this video');
+  if (poses.length > 0 && top < REAL_TIME_PEAK && !input.fits) return today('slow motion');
+  if (!input.fits && !soundFits(clicks, shots)) return today('not this video');
 
-  const delay = soundDelay(clicks, shots);
+  const delay = soundDelay(clicks, shots, input.ball, input.ground);
   const body = poses.flatMap((p) => {
     const k = (n: string) => p.kps?.find((q) => q.name === n && q.score >= 0.3);
     const a = k('left_shoulder'), b = k('right_shoulder'), c = k('left_hip'), d = k('right_hip');
@@ -138,7 +168,7 @@ export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: r
     const b = body.reduce<(typeof body)[number] | null>((q, v) => (!q || Math.abs(v.t - t) < Math.abs(q.t - t) ? v : q), null);
     if (!b || Math.abs(b.t - t) > 0.7) return null;
     let best: number | null = null;
-    for (const s of input.ball?.segments ?? []) for (const p of s.points) { if (p.interpolated || Math.abs(p.t - t) > 0.07) continue; const d = Math.hypot(p.x - b.x, p.y - b.y) / b.len; if (best === null || d < best) best = d; }
+    for (const s of input.ball?.segments ?? []) for (const p of s.points) { if (p.interpolated || Math.abs(p.t - t) > 0.07) continue; const d = Math.hypot(p.x - b.x, p.y - b.y) / b.len + (b.y - p.y > ABOVE * b.len ? 10 : 0); if (best === null || d < best) best = d; }
     return best;
   };
   const confirmed = shots.flatMap((s, i) => (s.ballConfirmed ? [{ s, i }] : []));
@@ -151,8 +181,9 @@ export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: r
     const own = clicks.filter((c) => { const d = Math.abs(c.t - delay - s.t); return !taken.has(c) && (d <= OWN_S ? c.p > 0.2 : d <= OWN_FAR_S && c.p > 0.8); }).sort((a, b) => (b.p - 1.5 * Math.abs(b.t - delay - s.t)) - (a.p - 1.5 * Math.abs(a.t - delay - s.t)))[0];
     if (own) taken.set(own, i); else bare.push(i);
   }
-  const FORCED = 50;
-  const cands: Cand[] = bare.map((i) => ({ t: shots[i].t, click: null, shot: i, who: 'near', score: FORCED, arm: true, ball: true }));
+  // At its own moment the click IS the stroke. Further off it may be the other player's: then it only counts for the stroke.
+  const FORCED = 50, locked = (c: HeardClick, i: number) => Math.abs(c.t - delay - shots[i].t) <= LOCK_S;
+  const cands: Cand[] = bare.map((i) => ({ t: shots[i].t, click: null, shot: i, who: 'near', score: BARE, arm: true, ball: true }));
   for (const c of clicks) {
     const said = clamp(Math.log(c.p / (1 - c.p)), -4, 4), louder = clamp((c.loud - usual) / 8, -0.7, 0.7);
     const tn = c.t - delay, tf = tn - ACROSS_S;
@@ -162,11 +193,11 @@ export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: r
     const swing = swung + (arm === null ? 0 : clamp((arm - 5) / 2, -1.5, 1.5));
     const beside = dn === null ? 0 : dn <= 2.5 ? 1 : dn >= 4 ? -1.5 : 0;
     const away = df === null ? 0 : df >= 4 ? 1 : df <= 2 ? -1.5 : 0;
-    // Two of the three: a new stroke needs more than its sound. With no ball beside the player: when the skeleton has a hole there, only a sure hit counts; and never when
+    // Two of the three: a new stroke needs more than its sound. With no ball beside the player: when the skeleton has a hole there, only a sure hit counts; and hardly when
     // the arm is seen all the time and stands still. (Seen from behind the body hides the wrist at many real hits: a hidden arm says nothing.)
     const idle = own === undefined && beside <= 0 && ((seen(tn) === 0 && c.p < SURE_ALONE) || (seen(tn) >= 0.8 && arm !== null && arm < ARM_STILL));
-    if (!idle) cands.push({ t: tn, click: c, shot: own ?? null, who: 'near', score: said + louder + swing + beside + 0.3 + (own === undefined ? 0 : FORCED), arm: swing > 0.5, ball: beside > 0 });
-    if (own === undefined && tf >= 0) cands.push({ t: tf, click: c, shot: null, who: 'far', score: said - louder - swing + away, arm: false, ball: away > 0 });
+    cands.push({ t: tn, click: c, shot: own ?? null, who: 'near', score: said + louder + swing + beside + 0.3 - (idle ? IDLE : 0) + (own === undefined ? 0 : locked(c, own) ? FORCED : BARE), arm: swing > 0.5, ball: beside > 0 });
+    if ((own === undefined || !locked(c, own)) && tf >= 0) cands.push({ t: tf, click: c, shot: null, who: 'far', score: said - louder - swing + away, arm: false, ball: away > 0 });
   }
   cands.sort((a, b) => a.t - b.t);
 
@@ -195,7 +226,7 @@ export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: r
     const swung = shots.find((s) => !s.ballConfirmed && Math.abs(s.t - c.t) < 0.3);
     const read = c.who === 'near' ? own?.kind ?? swung?.kind ?? strokeAt(poses, c.t)?.kind ?? 'unknown' : 'unknown';
     const kind: StrokeKind = c.who === 'far' || read === 'overhead' ? read : sideAt(c.t) ?? read;
-    return { t: c.t, who: c.who, kind, sound: !!c.click, arm: c.arm, ball: c.ball, sure: 1 / (1 + Math.exp(-(c.score > 25 ? 3 : c.score) / 2)), shot: c.shot };
+    return { t: c.t, who: c.who, kind, sound: !!c.click, arm: c.arm, ball: c.ball, sure: 1 / (1 + Math.exp(-(c.shot !== null ? 3 : c.score) / 2)), shot: c.shot };
   });
   // The followed player hit twice, as far apart as there and back, and the other's hit was too soft to hear: the ball came back, so it was hit.
   for (let i = contacts.length - 1; i > 0; i--) {
@@ -225,7 +256,7 @@ export function strokesWithSound(shots: readonly Shot[], joined: JoinResult, pos
     if (!own) { const v = wristSpeeds(sorted, now?.hand ?? 'right'); sorted.forEach((p, i) => { if (Math.abs(p.t - c.t) <= 0.35 && (v[i] ?? 0) > peak) peak = v[i]!; }); }
     return {
       n: 0, t: c.t, kind: c.kind, hand: own?.hand ?? now?.hand ?? 'right', wrist, contact: at ?? own?.contact ?? wrist,
-      feet: now?.feet ?? own?.feet ?? null, ballConfirmed: true, peakWristSpeed: peak, contactHeight: now?.contactHeight ?? own?.contactHeight ?? null,
+      feet: now?.feet ?? own?.feet ?? null, ballConfirmed: true, peakWristSpeed: peak, contactHeight: now?.contactHeight ?? own?.contactHeight ?? null, ...(own?.serve ? { serve: true } : null),
     };
   });
   for (const s of shots) if (!s.ballConfirmed && !out.some((o) => Math.abs(o.t - s.t) < 0.9)) out.push({ ...s });

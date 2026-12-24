@@ -39,6 +39,8 @@ export interface Shot {
   peakWristSpeed: number;
   /** Contact height in the body: 0 = hips, 1 = shoulders (can be <0 or >1). */
   contactHeight: number | null;
+  /** A serve, read from the skeleton (lib/analytics/sound/serves.ts); its kind is 'overhead'. */
+  serve?: boolean;
 }
 
 export interface ShotOptions {

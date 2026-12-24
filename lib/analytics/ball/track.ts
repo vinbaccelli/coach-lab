@@ -65,6 +65,8 @@ export interface BallEvent {
   racket?: boolean;
   /** Read from few places (a small turn on the far court, a slowdown towards the camera): only trusted on a piece that is the ball (ballTurnsOnly). */
   small?: boolean;
+  /** Not seen by the tracker: found between two hits heard in the sound (lib/analytics/sound/heardLandings.ts); how sure, 0-1. */
+  heard?: number;
 }
 
 export interface BallTrackResult { segments: BallSegment[]; events: BallEvent[] }

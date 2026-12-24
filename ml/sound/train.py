@@ -1,4 +1,4 @@
-"""The racket-hit sound model (lib/analytics/sound/hitModel.ts), trained from zero: logistic regression on 18 numbers per click.
+"""The racket-hit and the ground sound models (lib/analytics/sound/hitModel.ts), trained from zero: logistic regression on 18 numbers per click.
 
   python3 ml/sound/train.py <folder>
 
@@ -63,20 +63,30 @@ def fit(X, y, l2=3., steps=60):
 
 def main(folder):
     clicks, truth = (json.load(open(f'{folder}/{n}.json')) for n in ('clicks', 'truth'))
-    clips = [c for c in clicks if truth.get(c, {}).get('hits')]
-    X = {c: features(clicks[c]) for c in clips}
-    Y = {c: labels(clicks[c], truth[c]) for c in clips}
-    pick = lambda cs: (np.concatenate([X[c][Y[c] != SKIP] for c in cs]), np.concatenate([(Y[c][Y[c] != SKIP] == HIT) * 1. for c in cs]))
-    for c in clips:
-        mean, std, b = fit(*pick([k for k in clips if k != c]))
-        p = 1 / (1 + np.exp(-(np.c_[(X[c] - mean) / std, np.ones(len(X[c]))] @ b)))
-        y = Y[c]
-        print(f'{c}: hits heard {int((p[y == HIT] > .5).sum())}/{int((y == HIT).sum())}, bounces taken for hits {int((p[y == BOUNCE] > .5).sum())}/{int((y == BOUNCE).sum())}, other sounds {int((p[y == OTHER] > .5).sum())}/{int((y == OTHER).sum())}')
-    mean, std, b = fit(*pick(clips))
+    X = {c: features(clicks[c]) for c in clicks if truth.get(c, {}).get('hits')}
+    Y = {c: labels(clicks[c], truth[c]) for c in X}
+
+    def model(what, against, clips, l2):
+        """`what` against the sounds in `against`: a test that leaves one clip out at a time, then the model on all of them."""
+        use = {c: np.isin(Y[c], [what, *against]) for c in clips}
+        pick = lambda cs: (np.concatenate([X[c][use[c]] for c in cs]), np.concatenate([(Y[c][use[c]] == what) * 1. for c in cs]))
+        for c in clips:
+            mean, std, b = fit(*pick([k for k in clips if k != c]), l2)
+            p = 1 / (1 + np.exp(-(np.c_[(X[c] - mean) / std, np.ones(len(X[c]))] @ b))) > .5
+            print(f'  {c}: ' + ', '.join(f'{n} {int(p[Y[c] == v].sum())}/{int((Y[c] == v).sum())}' for n, v in (('hits', HIT), ('landings', BOUNCE), ('other sounds', OTHER))))
+        return fit(*pick(clips), l2)
+
+    print('taken for a racket hit:')
+    hit = model(HIT, [BOUNCE, OTHER], list(X), 3.)
+    print('taken for the ground (hits are left out: they are known by then):')
+    ground = model(BOUNCE, [OTHER], [c for c in X if (Y[c] == BOUNCE).any()], 6.)
     r = lambda v: '[' + ', '.join(f'{q:.4g}' for q in v) + ']'
+    body = lambda m: f'{{\n  mean: {r(m[0])},\n  std: {r(m[1])},\n  w: {r(m[2][:-1])},\n  b: {m[2][-1]:.4g},\n}};\n'
     with open('lib/analytics/sound/hitModel.ts', 'w') as f:
         f.write("/** Written by ml/sound/train.py from the owner's clips; do not edit by hand. */\nimport type { HitModel } from '@/lib/analytics/sound/hitSound';\n"
-                f'export const HIT_MODEL: HitModel = {{\n  mean: {r(mean)},\n  std: {r(std)},\n  w: {r(b[:-1])},\n  b: {b[-1]:.4g},\n}};\n')
+                f'export const HIT_MODEL: HitModel = {body(hit)}'
+                '/** The ball on the ground against the other sounds (footsteps, neighbours). */\n'
+                f'export const GROUND_MODEL: HitModel = {body(ground)}')
 
 
 if __name__ == '__main__':

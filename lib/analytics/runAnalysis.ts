@@ -38,7 +38,9 @@ import { tryFeature } from '@/lib/tryFeature';
 import { readSound } from '@/lib/analytics/sound/readSound';
 import { findOnsetsSlowly } from '@/lib/analytics/sound/onsets';
 import { hearHits } from '@/lib/analytics/sound/hitSound';
-import { joinHits, strokesWithSound, type Contact, type Rally } from '@/lib/analytics/sound/joinHits';
+import { groundClicks, heardLandings, notAtHits } from '@/lib/analytics/sound/heardLandings';
+import type { Contact, Rally } from '@/lib/analytics/sound/joinHits';
+import { joinSound } from '@/lib/analytics/sound/serves';
 
 export const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
@@ -346,7 +348,7 @@ export async function runAnalysis(
     // AI Track's poses are already repaired and smoothed (its own post-processing): used as they are.
     const poses: PoseSample[] = external ? seen.map((p) => ({ t: p.t, kps: p.kps })) : splitAtGaps(seen, TRACK_GAP_SPLIT_SEC).flatMap((run) => smoothBakedTrack(run));
     // Strokes are read from everything the tracker found; only what is surely the ball is shown (ballPieces.ts).
-    const ball = sureBall(tracked, { fps, w: vw, h: vh, poses });
+    let ball = sureBall(tracked, { fps, w: vw, h: vh, poses });
     let k = 0;
     let shots = detectShots(poses, tracked, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
     let heard: { contacts: Contact[]; rallies: Rally[] } | null = null;
@@ -355,8 +357,18 @@ export async function runAnalysis(
       const sound = await readSound(src, secStart, stoppedEarly ? lastT : secEnd, opts.signal);
       const clicks = sound ? await findOnsetsSlowly(sound.x, opts.signal) : null;
       if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-      const joined = sound && clicks ? joinHits({ clicks: hearHits(clicks).map((c) => ({ ...c, t: c.t + sound.start })), shots, poses, ball: tracked }) : null;
-      if (joined && joined.delay !== null) { shots = strokesWithSound(shots, joined, poses, tracked); heard = joined; }
+      const at = <T extends { t: number }>(q: T[]): T[] => q.map((c) => ({ ...c, t: c.t + (sound?.start ?? 0) }));
+      const ground = at(groundClicks(clicks ?? []));
+      // Serves come from the skeleton, so they are also found without any sound.
+      const { joined, shots: better } = joinSound({ clicks: clicks ? at(hearHits(clicks)) : null, shots, poses, ball: tracked, ground });
+      shots = better;
+      if (joined.delay !== null) {
+        heard = joined;
+        // The hits are known: the landings between them that the tracker could not tell from a racket.
+        const more = heardLandings({ frames, events: ball.events, contacts: joined.contacts, clicks: ground, delay: joined.delay, diag: Math.hypot(vw, vh), poses });
+        const events = [...notAtHits(ball.events, joined.contacts), ...more.map((e) => ({ kind: 'bounce' as const, t: e.t, x: e.x, y: e.y, angleDeg: 0, heard: e.sure }))].sort((p, q) => p.t - q.t);
+        ball = { ...ball, events };
+      }
     }
     return {
       start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),

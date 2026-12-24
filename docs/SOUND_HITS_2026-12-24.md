@@ -76,3 +76,43 @@ right-hander's hand comes from the right and crosses the body after the hit. Wha
   moment (`sound`, `arm`, `ball` all false).
 - Any racket on the far side counts as "far": a coach's feed too.
 - Nothing on screen shows `contacts` and `rallies` yet.
+
+# Part 2 (2026-12-24, later): landings and serves, same switch
+
+## Landings that the tracker missed (`lib/analytics/sound/heardLandings.ts`)
+Between two hits of a rally the ball lands once, and nothing else makes it fall and then rise. So once the hits are known:
+- a fall and a rise that lead to one place are the landing, even when that moment was not seen (no sound of it needed; a click makes it surer);
+- a fall alone is enough on the near side when a sound of the ground comes within 0.12 s. A second small model of our own (`GROUND_MODEL`) hears it;
+- a rise alone is never enough; nothing is carried on for more than 0.12 s; a landing the tracker has is not touched;
+- a "landing" of the tracker right on a racket contact that was heard becomes that contact (`notAtHits`).
+New ones are bounce events with `heard` = how sure (0.95 seen both sides and heard, 0.85 seen both sides, 0.6 fall and sound).
+
+Truth: 96 landings on the four hard-court clips, by eye with the detector's mark drawn in; 51 with a checked pixel. **The new ball network was trained
+on these clips**, so it sees the ball better here than on a new court: the rows with the ball hidden are the honest ones. The rules were written on
+these clips too; the sound model never heard the clip under test.
+
+| ball hidden around every landing | near today | near now | far today | far now | new ones off, middle (worst tenth) |
+|---|---|---|---|---|---|
+| not hidden | 38/48 | **48/48** | 34/48 | 37/48 | 3 px (3) |
+| 0.05 s before to 0.05 s after | 25 | **42** | 31 | 33 | 6 px (9) |
+| 0.1 s before to 0.1 s after | 3 | **31** | 23 | 24 | 9 px (17) |
+| 30 pictures a second, not hidden | 33 | **41** | 24 | 24 | 4 px |
+| 30 pictures a second, 0.05 s each side | 19 | **36** | 25 | 25 | 11 px (largest 37) |
+
+- Of 133 landings added in all hiding tests, 131 were real. On the clips as they are: all 13 added are real, and wrong ones go from 2 to 1.
+- Is it the sound? With the clicks moved to wrong times a fall alone finds 2 or 3 instead of 34. The ones seen from both sides come from knowing the hits.
+- On the two clips filmed from the side the ball lands outside the picture: nothing is added, as it should be.
+- **Far landings gain little.** Only 8 of 47 can be heard at all: they are too soft for this distance.
+
+## Hits again, with the new ball network
+It made the join worse at first (5 false strokes): the far ball over the player's head was taken for a ball beside them, and a doubtful stroke of today's could
+take the other player's click. Both fixed: near player 69/69 on six clips, none wrong, with the old and the new network; side 67/69; far 46/48.
+The sound's delay now comes from the landings the tracker saw (within 12 ms), so the contact is timed better (IMG_6705: 12 ms off before, now 3).
+
+## Serves (`lib/analytics/sound/serves.ts`): TUNED ON ONE CLIP, not a blind result
+The ball hand stays up a torso length above the shoulder with the racket hand low, then the racket hand goes up. The click gives the moment.
+- CLAY_back: 0 of 7 strokes before. Now 5 of 7 within 12 ms as filmed (3 marked as serves), 6 of 7 with the server tapped in each scene (3 marked).
+- Every serve where the app's skeleton stays on the server is recognised (5 different ones). In the other two it follows a spectator in
+  front, even after a tap: that is the skeleton's problem, not solved here.
+- Still wrong there: 3 clicks given to the wrong player; the 3 returns are not found.
+- No serve is added on the six other clips.
