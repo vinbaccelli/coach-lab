@@ -72,8 +72,7 @@ test('service changes every game, ends after every odd game, also across sets', 
 
 test('correcting the first point replays everything after it', () => {
   const f = F('bo3'), w = pts('ABBBAAAA AAAA');
-  assert.deepEqual(at(f, w).games, [1, 0]);
-  assert.deepEqual(at(f, w).points, [4 - 0, 0].map((v, i) => at(f, w).points[i]));
+  assert.deepEqual(at(f, w).games, [2, 0]); // 15-40, deuce, game; then a game to love
   const fixed: Side[] = ['B', ...w.slice(1)];
   assert.deepEqual(at(f, fixed).games, [2, 1]);
 });
