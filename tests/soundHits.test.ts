@@ -42,12 +42,12 @@ test('the hit model has one weight per number, and always answers between 0 and 
   assert.deepEqual(hearHits([]), []);
 });
 
-/** A rally filmed from behind: the followed player swings at `swings`, right wrist to the right of the body. */
+/** A rally filmed from behind: a right-hander's hand comes from the right of the body and crosses it after the hit (`swings`). */
 function player(to: number, swings: number[]): PoseSample[] {
   const out: PoseSample[] = [];
   for (let i = 0; i <= to * 30; i++) {
     const t = i / 30, s = swings.find((v) => Math.abs(t - v) < 0.17), k = (name: string, x: number, y: number) => ({ name, x, y, score: 0.9 });
-    out.push({ t, kps: [k('nose', 640, 400), k('left_shoulder', 620, 430), k('right_shoulder', 660, 430), k('left_hip', 628, 500), k('right_hip', 652, 500), k('left_wrist', 630, 480), k('right_wrist', 690 + (s === undefined ? 0 : (t - s) * 700), 480), k('left_ankle', 625, 600), k('right_ankle', 655, 600)] });
+    out.push({ t, kps: [k('nose', 640, 400), k('left_shoulder', 620, 430), k('right_shoulder', 660, 430), k('left_hip', 628, 500), k('right_hip', 652, 500), k('left_wrist', 630, 480), k('right_wrist', 690 + (s === undefined ? 0 : (s - t) * 700), 480), k('left_ankle', 625, 600), k('right_ankle', 655, 600)] });
   }
   return out;
 }
