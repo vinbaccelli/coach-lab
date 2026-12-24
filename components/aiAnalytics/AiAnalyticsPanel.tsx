@@ -20,6 +20,7 @@ import {
   Activity, ArrowUpFromLine, BarChart3, Circle, CircleDot, Clapperboard, Crosshair, Download, Film, Gauge, LayoutGrid, Loader2,
   Map as MapIcon, Mountain, MousePointerClick, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
 } from 'lucide-react';
+import { tryFeature } from '@/lib/tryFeature';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
 import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiEffectKey, type AiOverlayDraw, type EffectInfo } from '@/lib/analytics/overlay';
 import { nextStyle, placementMapRect, placementMapWidth, statsCardRect, RING_STYLE_LABELS, RING_STYLES, TAIL_STYLE_LABELS, TAIL_STYLES } from '@/lib/analytics/drawEffects';
@@ -186,6 +187,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // The analysis plus the ball positions the user placed where the tracker lost it.
   // The tracker's pieces that move with the player (sock, shoe, wristband, hand) are left out first (lib/analytics/bodyFilter.ts),
   // so the Fix view's guess and the one-click follow never start from them (KNOWN_ISSUES 099).
+  useEffect(() => { tryFeature('sound'); }, []); // remembers ?try= before the address changes
   const cleaned = useMemo(() => (result ? { ...result, ball: { ...result.ball, segments: bodyCleanSegments(result.ball.segments, result.poses, result.shots.map((s) => s.t), slow) } } : null), [result, slow]);
   const shown = useMemo(() => (cleaned ? withManualBall(cleaned, st.manual, slow) : null), [cleaned, st.manual, slow]);
   const stats = useMemo(() => (shown ? rallyInsights(shown, cal, slow, st.manual, netOnly) : null), [shown, cal, slow, st.manual, netOnly]);
@@ -474,6 +476,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       {result?.stoppedEarly && showLabels && <p role="alert" style={{ ...note, color: '#c62828' }}>This device stopped delivering video frames at {result.end.toFixed(1)} s, so only the part up to there was analysed. Try again, or select a shorter section.</p>}
       {result && showLabels && (
         <div style={note}>{shots.length} shots · {result.ball.segments.length} ball flights · {result.ball.events.filter((e) => e.kind === 'bounce').length} bounces · skeleton on {result.frames.length ? Math.round(100 * Math.min(1, result.poses.length / result.frames.length)) : 0}% of frames</div>
+      )}
+      {result?.contacts && result.rallies && showLabels && (
+        <p role="status" data-testid="aa-heard" style={note}>With the sound: {result.contacts.filter((c) => c.who === 'near').length} hits of this player, {result.contacts.filter((c) => c.who === 'far').length} of the other · longest rally {Math.max(0, ...result.rallies.map((r) => r.hits))} hits</p>
       )}
       {/* The skeleton came out on few frames (2026-12-20: on a phone it showed one frozen pose): say so instead of drawing it wrong. */}
       {result && showLabels && result.frames.length > 30 && result.poses.length < 0.5 * result.frames.length && (

@@ -1,0 +1,68 @@
+# Racket contacts of both players from the sound (2026-12-24)
+
+Switch: `SOUND_HITS_ON` in `lib/analytics/runAnalysis.ts`. **OFF.** To try it on one device: `/analysis?try=sound`. While off, nothing is read and every result is as before.
+
+## What it does
+1. `lib/analytics/sound/readSound.ts`: the clip's own sound, 16 kHz mono, from the local `blob:` file only (no network request). MP4 / MOV: our
+   own reader (`mp4Audio.ts`) takes only the sound's bytes and decodes them in 20 s pieces. Other files are decoded whole, up to 60 MB.
+2. `onsets.ts`: every short sharp sound, its start to 2 ms, and its shape. No speech is read or kept.
+3. `hitSound.ts` + `hitModel.ts`: racket hit or not. Our own 18-number logistic model, trained from zero (`ml/sound/train.py`).
+4. `joinHits.ts`: the best chain of hits, from the sound, the racket arm, the ball and the two players taking turns.
+   A stroke found today is never removed. The sound's travel (3 ms a metre) is measured on the clip; the far player gets 70 ms more.
+5. Result: today's strokes at a better moment and side, strokes the pictures missed, and (new, optional) `contacts` of both players and `rallies`.
+
+## Measured
+Truth: 98 contacts read picture by picture on four clips filmed from behind. The clip under test was never in the model's training.
+The chaining rules were written while looking at these four clips, so only the "unseen clip" lines below are a blind test.
+
+| clip | near today (0.2 s) | near today (0.1 s) | near with sound (0.1 s) | far with sound (0.1 s) | far wrong |
+|---|---|---|---|---|---|
+| IMG_6768 | 12/13 | 12/13 | 13/13 | 12/12 | 1 (a coach's feed) |
+| IMG_6705 | 9/11 | 9/11 | 11/11 | 9/11 | 0 (one inferred hit is 0.17 s off) |
+| IMG_6664 | 13/18, 2 late | 9/18 | 18/18 | 18/18 | 1 (first 0.1 s of the clip) |
+| IMG_3904 | 8/8 | 8/8 | 8/8 | 7/7 | 0 |
+
+- Near strokes with sound: none wrong, middle time error 6-12 ms, largest 30 ms (today: middle up to 78 ms, largest 196 ms).
+- Forehand / backhand of the near player: 50/50 with sound (today 41 of the 42 it finds). The far player's side is not read.
+- Bounces taken for hits by the sound model alone: 2 of 43.
+
+### The unseen clip (clay, filmed from the side, 30 pictures a second, only one player in the picture)
+Rules and model were frozen before its pictures were looked at. Its skeleton and ball came from the app itself in Chromium (the whole-picture ball
+model was too slow on that computer, so the older finders were used and almost no ball was found).
+
+| | today | sound, first try (blind) | sound, after two fixes made because of it |
+|---|---|---|---|
+| strokes confirmed (0.1 s) | 0/9 (9 swings seen, no ball) | 9/9 | 9/9 |
+| wrong | 0 | 1 (nobody in view: a man walked past the camera) | 0 |
+| forehand / backhand | - | 8/9 | 9/9 |
+| largest time error | - | 19 ms | 19 ms |
+
+The two fixes: a new stroke needs the player in view, and is refused when the arm is seen all the time and stands still; left and right are read
+from the hands only when the player is seen from behind or from the front. The other player is out of the picture: 11 hits were heard, 8 of
+them fit the rhythm between two strokes, 3 fall in the pause (10.0, 13.1, 16.8 s). They cannot be checked by eye.
+
+## When the sound is no use
+| case | result |
+|---|---|
+| no sound track, silent track, music only | as today |
+| music, another clip's sound or late sound laid over the video | the sound does not fit the strokes seen: as today |
+| slow motion | as today (the sound is stretched) |
+| wind, hiss at a third of a hit's loudness | near unchanged; far 44 of 48 or better |
+| applause nearly as loud as the hits | near 49/50 with 1 wrong; far 42/48 with 9 wrong |
+| fewer than 2 strokes seen | as today |
+
+## Cost
+5 minutes of MP4 (101 MB) in Chromium on a computer: 7 MB read, at most 0.5 MB at once, 8 s (busy machine); listening 1.1 s, never more than
+90 ms without a pause. Kept in memory during the step: 19 MB. **Not checked on a phone** (Safari's decoder may cut the first frames of a piece;
+the code allows for it, but that was only tested with a pretend decoder).
+
+## The made-up player of the tests
+Its hand first swept across the whole body from the wrong side before the hit, so forehand or backhand was truly unclear and "filmed from the side,
+the side of the stroke stays as read today" failed. Corrected with the owner's approval on 2026-12-24 (V1_FREEZE rule 8): seen from behind, a
+right-hander's hand comes from the right and crosses the body after the hit. What the test expects did not change.
+
+## Known limits
+- A soft slice or stop shot of the far player is no louder than the background: not heard. If the ball came back it is still counted, at a guessed
+  moment (`sound`, `arm`, `ball` all false).
+- Any racket on the far side counts as "far": a coach's feed too.
+- Nothing on screen shows `contacts` and `rallies` yet.

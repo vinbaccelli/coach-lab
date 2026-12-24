@@ -2960,3 +2960,10 @@ IMG_6705 and IMG_6664 were looked at after the first version and led to four cor
 **Why.** Labels carry a time; the picture number was worked out as `time x 60`, but iPhone clips have a slightly uneven frame rate.
 **Fix.** Use the clip's real frame times. **The class of mistake:** never turn time into a picture number by multiplying.
 **Measured.** The same network trained from zero on corrected labels beats every earlier one (BALL_BASELINE, round 7).
+
+## 126 — AI Analytics: strokes are missed or timed up to 0.2 s off, and the other player's hits are not counted (FIXED behind a switch that is OFF)
+
+**What.** Compared with 98 contacts read picture by picture on four clips: 38 of 50 strokes of the followed player within 0.1 s, 6 wrong; on IMG_6664 half of them more than 0.1 s from the real contact. No hit of the other player is reported, so a rally has no length.
+**Why.** The moment comes from the end of a ball flight or from the wrist's top speed: both are uncertain when the ball is lost on the racket or the body hides the wrist. The sound track, which holds every hit, was not used.
+**Fix.** `lib/analytics/sound/` (docs/SOUND_HITS_2026-12-24.md), switch `SOUND_HITS_ON`, off until checked on real devices; to try it: `/analysis?try=sound` (`lib/tryFeature.ts`, remembered until the tab is closed, `?try=none` forgets it).
+**Measured.** 50 of 50 with none wrong, forehand / backhand 50 of 50, middle error 12 ms; the other player 46 of 48 with 3 wrong. The rules were written while looking at these four clips; on a clip never heard before, 9 of 9 on the first try with one wrong.

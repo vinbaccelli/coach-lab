@@ -34,6 +34,11 @@ import { detectShots, type PoseSample, type Shot } from '@/lib/analytics/shots';
 import { detectLockedPose, detectLockedPoseInCrop, poseCropBox, TRACK_QUALITY, type PoseCropBox, type TrackQuality } from '@/lib/mediapipePose';
 
 import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
+import { tryFeature } from '@/lib/tryFeature';
+import { readSound } from '@/lib/analytics/sound/readSound';
+import { findOnsetsSlowly } from '@/lib/analytics/sound/onsets';
+import { hearHits } from '@/lib/analytics/sound/hitSound';
+import { joinHits, strokesWithSound, type Contact, type Rally } from '@/lib/analytics/sound/joinHits';
 
 export const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
@@ -59,6 +64,12 @@ const FAR_WEIGHT = 0.8;
  * lead, the older finders only fill in where it saw nothing, and the far-ball step (which it replaces) is not run.
  */
 export const HEAT_BALL_ON = true;
+/**
+ * The SOUND of the clip joined with the skeleton and the ball (lib/analytics/sound): better contact moments, strokes the pictures missed, the
+ * other player's hits and the rallies. OFF: nothing is read and every result is exactly as before (to try it: /analysis?try=sound,
+ * lib/tryFeature.ts). Measured: docs/SOUND_HITS_2026-12-24.md.
+ */
+export const SOUND_HITS_ON: boolean = false;
 /** No frame for this long (and not inside a skeleton call) = playback has stalled: try to resume it. */
 const STALL_MS = 6000;
 /** At the end of the section the last frame may never arrive: finish after this long without one. */
@@ -95,6 +106,9 @@ export interface AnalyticsResult {
   heatMs?: number | null;
   /** True when AI Track read a frozen picture (KNOWN_ISSUES 116) and the skeleton was taken in the ball pass instead. */
   skeletonFromPlayback?: boolean;
+  /** Every racket contact of both players and the rallies, when the sound could be used (SOUND_HITS_ON). */
+  contacts?: Contact[];
+  rallies?: Rally[];
 }
 
 export interface AnalysisProgress { frac: number; rate: number; stage: string }
@@ -334,12 +348,22 @@ export async function runAnalysis(
     // Strokes are read from everything the tracker found; only what is surely the ball is shown (ballPieces.ts).
     const ball = sureBall(tracked, { fps, w: vw, h: vh, poses });
     let k = 0;
-    const shots = detectShots(poses, tracked, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
+    let shots = detectShots(poses, tracked, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
+    let heard: { contacts: Contact[]; rallies: Rally[] } | null = null;
+    if (SOUND_HITS_ON || tryFeature('sound')) {
+      report({ frac: 1, rate: RATES[rateIdx], stage: 'Listening for the hits…' });
+      const sound = await readSound(src, secStart, stoppedEarly ? lastT : secEnd, opts.signal);
+      const clicks = sound ? await findOnsetsSlowly(sound.x, opts.signal) : null;
+      if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+      const joined = sound && clicks ? joinHits({ clicks: hearHits(clicks).map((c) => ({ ...c, t: c.t + sound.start })), shots, poses, ball: tracked }) : null;
+      if (joined && joined.delay !== null) { shots = strokesWithSound(shots, joined, poses, tracked); heard = joined; }
+    }
     return {
       start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
       frames, poses, fps, w: vw, h: vh, ball, shots,
       cuts: [...cutFinder.cuts],
       ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly, heatMs: heat ? Math.round(heatMs) : null,
+      ...(heard ? { contacts: heard.contacts, rallies: heard.rallies } : {}),
     };
   } finally {
     heat?.dispose();
