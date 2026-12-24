@@ -83,7 +83,8 @@ The light model on all 48 hits: 1,808 of 1,862 pictures, nobody mixed up, 46 of 
 - Clothes help on two clips (others differ by 66-80, the player from himself at most 25), hardly on IMG_3904 (39-44) and not on IMG_6664, where everybody wears black. There only place and movement tell people apart.
 - **Not checked on a phone.**
 
-## A failing test, left as it is (V1_FREEZE rule 8)
-`tests/bothPlayers.test.ts` "hidden for half a second: … found again after it": expected at least 12 poses after 2.1 s, got 7. My assessment: the made-up scene is wrong, not the code. It
-paints the person who stands further back OVER the player, so the player stays covered until about 2.4 s, and the code rightly shows nothing. The same scene painted in the right order is a
-second test and passes. The architect decides whether the first one may be corrected.
+## A test corrected (approved by the owner, 25 December)
+`tests/bothPlayers.test.ts`, "hidden for half a second …": the made-up scene painted the person who stands further back over the player. Now painted in the right order; the code was right.
+
+## Blind test on an unseen court: not ready (24 December)
+See KNOWN_ISSUES 135: jumped to a line judge, lost the player at 2 of 6 real hits, 2 strokes right, 2 wrong, 4 unknown.

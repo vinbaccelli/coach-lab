@@ -114,7 +114,7 @@ test('two people cross: the player is followed through it, in every picture, and
 test('hidden for half a second: a hole, never the other person; found again after it', async () => {
   const player = (t: number): Man => ({ x: 3 + t, y: 24.5, reach: swing(t), shirt: WHITE, shorts: BLACK }), kid: Man = { x: 5.2, y: 26, shirt: RED, shorts: BLACK };
   const hidden = (t: number) => t > 1.35 && t < 1.8;
-  const r = await follow((t) => (hidden(t) ? [kid] : [player(t), kid]), { to: 2.6 });
+  const r = await follow((t) => (hidden(t) ? [kid] : [kid, player(t)]), { to: 2.6 }); // the kid stands further back: painted first
   r.poses.forEach((p, i) => { if (hidden(r.ts[i])) assert.equal(p, null, `${r.ts[i]}`); else if (p) assert.ok(at(p, player(r.ts[i]).x, 24.5), `${r.ts[i]}`); });
   assert.ok(r.poses.filter((p, i) => r.ts[i] >= 2.1 && p).length >= 12, 'found again');
 });
@@ -239,8 +239,6 @@ test('the card and the maps never touch each other, stay in the picture and leav
   const p = panelLayout(260); assert.ok(layoutRects(p).every((q) => q.x >= 0 && q.x + q.w <= 260.5 && q.y + q.h <= p.h + 0.5));
 });
 
-// The test 'hidden for half a second' above paints the person who stands further back over the player, so from 2.0 to 2.4 s the player is covered as well. This
-// is the same walk with the people painted in the right order: whoever is nearer the camera covers the other.
 test('hidden for half a second behind somebody, people painted in the right order: found again at once', async () => {
   const player = (t: number): Man => ({ x: 3 + t, y: 24.5, reach: swing(t), shirt: WHITE, shorts: BLACK }), kid: Man = { x: 5.2, y: 26, shirt: RED, shorts: BLACK };
   const hidden = (t: number) => t > 1.35 && t < 1.8;
