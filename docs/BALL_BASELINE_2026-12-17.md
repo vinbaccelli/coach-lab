@@ -235,3 +235,7 @@ Blue and clay clips, each left out of the training of the version that is tested
 | CLAY_back | 154 / 13 (it may have seen this clip) | 162 / 5 | 118 / 0 |
 
 Quiet clip IMG_6490: things on the player's clothes that were shown as a ball are gone with the new rule (KNOWN_ISSUES 124).
+
+**Are the landings we show real? (green court, round 7 at 0.5, 2026-12-24.)** 35 shown. 26 lie at a landing of the comparison (18 of its 24 near ones, 8 of its 26 far ones). The other 9 looked at by eye, nine pictures each: 5 real (two of them the server bouncing the ball), 3 not to be judged (hidden behind the net, or at the back wall), 1 wrong: a racket hit taken for a bounce (no skeleton in this test, which would tell them apart). **Of the 32 clear ones 31 are real, 97%.**
+
+**Why the other 24 are missed.** The ball path was printed around each: in most the ball is lost as it lands and is hit at once (0.1 to 0.3 s later), so no "down and up" is ever seen; one near landing has only two pictures after it. Guessing a place there would put wrong points on the map, so nothing was changed. More landings can only come from seeing the ball in those pictures.
