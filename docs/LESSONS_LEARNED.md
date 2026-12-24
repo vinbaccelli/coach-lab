@@ -980,3 +980,8 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Fix.** Every picture was drawn with its found court and looked at; the net and the near service line must show; regression tests on drawn courts that fooled earlier versions (tests/findCourt.test.ts).
 **Class of mistake.** Reading "no error found" as "no error" where nothing was compared.
 
+## 030 — A fix for a made-up case broke five real strokes
+**Symptom.** Both players: 46 of 47 far strokes read on the right side; after making the start safer for two people standing together (a unit test), five came out on the wrong side.
+**Verified root cause.** To look for a second person, the engine was also shown the places beside the player. There it sometimes returned the SAME man with his joints shifted, and that copy was taken for somebody else.
+**Fix.** The places beside are only looked at when the hand of the one in the middle does not move.
+**Class of mistake.** Fixing what a made-up test shows without running the real clips again. Every change of a rule reruns all of them.

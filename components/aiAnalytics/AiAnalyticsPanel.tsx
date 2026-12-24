@@ -32,6 +32,7 @@ import type { CanvasHandle } from '@/components/Canvas';
 import CourtMarkDialog, { type MarkFrame } from '@/components/aiAnalytics/CourtMarkDialog';
 import FixBallControls, { type FixMode } from '@/components/aiAnalytics/FixBallControls';
 import { drawFixOverlay } from '@/lib/analytics/drawFix';
+import BothPlayersSection, { useBothPlayers } from '@/components/aiAnalytics/BothPlayers';
 import { bounceState, shotWindow, withManualBall, trackingGaps, gapAnswered, manualBounceFor, type ManualBall } from '@/lib/analytics/manualBall';
 import { calibrateCamera, MARK_LABELS } from '@/lib/analytics/calibration/camera';
 import { checkAnalyzedTrack, type ColumnRow, type Rect } from '@/lib/exportOverlay';
@@ -195,6 +196,10 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const cleaned = useMemo(() => (result ? { ...result, ball: { ...result.ball, segments: bodyCleanSegments(result.ball.segments, result.poses, result.shots.map((s) => s.t), slow) } } : null), [result, slow]);
   const shown = useMemo(() => (cleaned ? withManualBall(cleaned, st.manual, slow) : null), [cleaned, st.manual, slow]);
   const stats = useMemo(() => (shown ? (track ? movingInsights(shown, track, slow, st.manual) : rallyInsights(shown, cal, slow, st.manual, netOnly)) : null), [shown, cal, track, slow, st.manual, netOnly]);
+  // Both players (?try=players, off by default): read-only on everything above; off = nothing computed, nothing drawn. Needs a camera that stands still.
+  const [playersOn, setPlayersOn] = useState(false);
+  useEffect(() => { setPlayersOn(tryFeature('players')); }, []);
+  const both = useBothPlayers(playersOn, result, shown, track ? null : cal, st.manual, slow, st);
   /** The "Fix the ball" toggles: off, or marking the ball, or marking contacts and bounces. */
   const [fixMode, setFixMode] = useState<FixMode | null>(null);
   // Which player the analysis follows (2026-12-16): by default the biggest person (nearest the camera); the coach can tap the
@@ -225,20 +230,23 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // The data column on the picture is the one the video gets: same rows, same place (KNOWN_ISSUES 119).
   const speedsOn = st.options.speeds;
   const mapOn = st.options.placementMap && !!cal, cardOn = st.options.statsPanel && (!stats || stats.shots.length > 0);
-  const columnAvoid = useCallback((w: number, h: number): Rect[] => [
+  const playersRects = both.two ? both.avoid : null; // the two-player card and maps take the place of the map and the stats card
+  const columnAvoid = useCallback((w: number, h: number): Rect[] => playersRects ? playersRects(w, h) : [
     ...(mapOn ? [placementMapRect(w, h)] : []),
     ...(cardOn ? [statsCardRect(stats, w, h, mapOn ? placementMapWidth(w, h) : 0, speedsOn)] : []),
-  ], [mapOn, cardOn, stats, speedsOn]);
+  ], [mapOn, cardOn, stats, speedsOn, playersRects]);
   const columnShown = incColumn && st.options.skeleton;
   useEffect(() => { onColumnInVideo?.(columnShown ? { avoid: columnAvoid } : null); }, [columnShown, columnAvoid, onColumnInVideo]);
   useEffect(() => () => onColumnInVideo?.(null), [onColumnInVideo]);
-  const baseDraw = useMemo(() => {
+  const oneDraw = useMemo<AiOverlayDraw | null>(() => {
     if (shown && track) {
       const fx = makeAnalyticsOverlay(shown, { ...st.options, courtLines: false }, cal, slow, stats ?? undefined), lines = st.options.courtLines ? makeMovingCourtOverlay(track) : null;
       return lines ? ((ctx, t, map) => { lines(ctx, t, map); fx(ctx, t, map); }) as AiOverlayDraw : fx;
     }
     return shown ? makeAnalyticsOverlay(shown, st.options, cal, slow, stats ?? undefined) : cal && st.options.courtLines ? makeCourtOverlay(cal) : null;
   }, [shown, st.options, cal, track, slow, stats]);
+  const farDraw = useMemo(() => (st.options.skeleton ? both.overlay('screen') : null), [both.overlay, st.options.skeleton]);
+  const baseDraw = useMemo<AiOverlayDraw | null>(() => (farDraw ? (ctx, t, map) => { farDraw(ctx, t, map); oneDraw?.(ctx, t, map); } : oneDraw), [farDraw, oneDraw]);
   // While the user fixes the ball, the ball track (green tracker, orange you), bounce rings and contact boxes are drawn on top.
   const draw = useMemo<AiOverlayDraw | null>(() => {
     if (!fixMode || !shown || !result) return baseDraw;
@@ -383,8 +391,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       setPlaying(false); onPause();
       const manualNow = getAiAnalytics().manual;
       const rm = withManualBall(r, manualNow, slow);
+      const pair = r === result ? both.overlay('video') : null; // both players read: their card and maps instead of the one-player ones
       const own = getAiAnalytics().court.marks.length ? undefined : r.courtTrack, lines = own && st.options.courtLines ? makeMovingCourtOverlay(own) : null;
-      const still = makeAnalyticsOverlay(rm, { ...st.options, skeleton: false, ...(own ? { courtLines: false } : {}) }, own ? steadyCalibration(own) : cal, slow, own ? movingInsights(rm, own, slow, manualNow) : rallyInsights(rm, cal, slow, manualNow, netOnly), 'video');
+      const still = makeAnalyticsOverlay(rm, { ...st.options, skeleton: false, ...(own ? { courtLines: false } : {}), ...(pair ? { placementMap: false, statsPanel: false } : null) }, own ? steadyCalibration(own) : cal, slow, own ? movingInsights(rm, own, slow, manualNow) : rallyInsights(rm, cal, slow, manualNow, netOnly), 'video');
       const fx: typeof still = lines ? (ctx, t, map) => { lines(ctx, t, map); still(ctx, t, map); } : still;
       // What of the user's work goes into this video (shown after Generate, so a mismatch is visible at once).
       const pieces = rm.ball.segments.filter((g) => g.track >= 100000);
@@ -414,6 +423,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
             ...(col ? { dataColumn: { ownRows: col.rows, title: col.title, avoid: columnAvoid } } : null),
           });
           fx(ctx, t, { dx: 0, dy: 0, sx: w / r!.w, sy: h / r!.h });
+          pair?.(ctx, t, { dx: 0, dy: 0, sx: w / r!.w, sy: h / r!.h });
           drawVideoWatermark(ctx, w, h);
         },
         onRenderProgress: (f) => setProgress({ label: 'Generating the video…', frac: f }),
@@ -537,6 +547,11 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
               getCurrentTime={getCurrentTime} onSeek={onSeek} onPause={onPause} onDone={() => setFixMode(null)} setPicker={setPicker} showLabels={showLabels} past={fixPast} setPast={setFixPast} />
           )}
         </>
+      )}
+
+      {playersOn && result && (
+        <BothPlayersSection Row={AaRow} sl={showLabels} videoSrc={videoSrc} result={result} cal={track ? null : cal} both={both} slow={slow} busy={busy}
+          getCurrentTime={getCurrentTime} onSeek={onSeek} onMark={() => setMarkFor({ focus: 'court' })} />
       )}
 
       {/* ── Effects: one switch each, like Motion Layer ─────────────────────── */}

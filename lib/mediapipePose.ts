@@ -131,7 +131,7 @@ const FOOT_SWAP: Record<string, string> = {
  * When `flip` is set the source image was horizontally mirrored, so x is
  * un-flipped and anatomical left/right are swapped back to real orientation.
  */
-function landmarksToKeypoints(
+export function landmarksToKeypoints(
   pts: Array<{ x?: number; y?: number; visibility?: number }> | undefined,
   vw: number,
   vh: number,

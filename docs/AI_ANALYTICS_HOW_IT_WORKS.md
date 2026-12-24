@@ -67,6 +67,7 @@ video file
 | **Player circle (2026-12-16)** | Every circle style is white (Halo and Target were purple and green); Spotlight is the default: a white ring with a dark edge and a light white fill. |
 | **Max height: why it is missing** | When Max height is on and no shot has one, its row says why: no hit found yet, no bounce after a hit, or slow motion not set. |
 | **Generate on a phone** | Records at 720p (1080p on a computer): the 1080p recording was killed by the phone for memory. |
+| **Both players (2026-12-24, OFF; `?try=players`)** | A second pass gives the far player their own skeleton, strokes and place on the court; a card with two rows, a map of both players' landings and a map of where each stood at the hit. Needs the sound and the marked court. `docs/BOTH_PLAYERS_2026-12-24.md`. |
 | Confidence labels | Every speed is "measured", "estimate" or "unavailable" with a reason (frame rate, view, calibration, track quality). **Not yet checked against a radar.** | Rules | `lib/analytics/speed.ts` | Our own code |
 
 Not used on purpose: YOLO (AGPL licence), any ball model trained on TV footage (legal review: not cleared),

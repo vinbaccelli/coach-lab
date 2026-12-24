@@ -356,7 +356,7 @@ export async function runAnalysis(
     let k = 0;
     let shots = detectShots(poses, tracked, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
     let heard: { contacts: Contact[]; rallies: Rally[] } | null = null, noSound: string | null = null;
-    if (SOUND_HITS_ON || tryFeature('sound')) {
+    if (SOUND_HITS_ON || tryFeature('sound') || tryFeature('players')) { // both players: the far player's hits are only in the sound
       report({ frac: 1, rate: RATES[rateIdx], stage: 'Listening for the hits…' });
       const sound = await listen(src, secStart, stoppedEarly ? lastT : secEnd, { signal: opts.signal });
       const clicks = 'why' in sound ? null : sound.clicks, soundFrom = 'why' in sound ? 0 : sound.start;

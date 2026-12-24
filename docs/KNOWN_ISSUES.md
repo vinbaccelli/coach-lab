@@ -3055,3 +3055,12 @@ proved (part 7), because on an unseen court without one they removed real hits.
 
 **Still open.** When the far player serves and the bounces sound like hits, most of them still count (105 of 129 in composed matches).
 
+
+## 135 — AI Analytics: only one player has a skeleton, a place on the court and strokes with a side (IN PROGRESS behind a switch that is OFF: not good enough on an unseen court)
+
+**What.** The other player was heard (126) but never seen: no skeleton, no forehand or backhand, no place.
+**Why.** MediaPipe's person finder does not see a player of 55-60 px, however close the crop (15 of 48 hits). Its joint step does.
+**Fix.** `lib/analytics/players/`: the engine is started on the near player, then shown the far one, so the finder is skipped. Who is who = the side of the net on the marked court. To try it: `/analysis?try=players`.
+**Measured, and what is not reliable.** docs/BOTH_PLAYERS_2026-12-24.md.
+**Open.** One new test fails and was left as it is (rule 8): "hidden for half a second …" in `tests/bothPlayers.test.ts`; its made-up scene paints the person behind over the player. For the architect.
+**Blind test on an unseen court (24 December, 640x360, 21 s, by eye): not ready.** The far skeleton jumped to a line judge when the player hit beside him and stayed there for 2.8 s; nothing was drawn at 2 of 6 real far hits; 2 strokes right, 2 wrong, 4 unknown. Two of the "far hits" were ball bounces before a serve (since fixed, 134).
