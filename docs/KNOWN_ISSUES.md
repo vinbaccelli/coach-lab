@@ -3032,3 +3032,26 @@ was returned as `null` without a reason. Sections over 30 minutes were refused t
 **Cost.** A small video now takes the detector as long as a 1280x720 one (four times the picture points).
 **The class of mistake:** an exam that prepares its pictures differently from the app.
 **Still open.** The network itself is being trained on such pictures; far landings stay the weak spot.
+## 133 — AI Analytics: hits from the court next door are taken for ours (IMPROVED behind the switch that is OFF)
+
+**Found:** 2026-12-24, in simulated matches.
+
+**Root cause.** Every hit was judged alone: nothing compared it with the other hits of the same player.
+
+**Fix.** `lib/analytics/sound/ours.ts` (docs/SOUND_HITS_2026-12-24.md, part 4). Tested on mixed sound only, never on a real second court.
+
+**Still open.** A second court as loud as ours: with a skeleton 12.5 false hits per 100, by ear alone 33 and only 73% of ours kept. The rules run only where a second court is
+proved (part 7), because on an unseen court without one they removed real hits.
+
+---
+
+## 134 — AI Analytics: the ball bounced before a serve counts as hits, so rallies are too long (FIXED behind the switch that is OFF, checked on the film where it was found; not on a phone)
+
+**Found:** 2026-12-24, by eye on an unseen court: "longest rally 18 hits" where it had about 10; also one stroke counted twice (0.29 s apart).
+
+**Root cause.** Bounces that sound like hits fitted the turn-taking of two players, and nothing said that a rally starts at the serve.
+
+**Fix.** docs/SOUND_HITS_2026-12-24.md, part 6.
+
+**Still open.** When the far player serves and the bounces sound like hits, most of them still count (105 of 129 in composed matches).
+

@@ -90,6 +90,6 @@ export function joinSound(input: { clicks: readonly HeardClick[] | null; shots: 
   const own = serves.map((s): Shot => { const c = serveClick(s, clicks, delay); return { n: 0, t: c ? c.t - delay : s.t, kind: 'overhead', hand: s.hand, wrist: s.wrist, contact: s.wrist, feet: s.feet, ballConfirmed: true, peakWristSpeed: 0, contactHeight: null, serve: true }; });
   let n = 0;
   const shots = [...others, ...own].sort((a, b) => a.t - b.t).map((s) => ({ ...s, n: s.ballConfirmed ? ++n : 0 }));
-  const joined = joinHits({ ...input, shots, fits: soundFits(clicks, others) || servesFit(serves, clicks, delay) });
+  const joined = joinHits({ ...input, shots, serves, fits: soundFits(clicks, others) || servesFit(serves, clicks, delay) });
   return { joined, shots: strokesWithSound(shots, joined, input.poses, input.ball) };
 }

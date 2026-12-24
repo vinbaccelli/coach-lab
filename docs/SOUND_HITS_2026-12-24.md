@@ -154,3 +154,117 @@ gave a result, and pieces of 100 / 7,777 / 320,000 samples on eight sound tracks
 **Not tested on an iPhone or in Safari**, where the failure was seen: WebKit cannot run here.
 
 **Still whole:** WebM (up to 60 MB) and MP4 files with an unknown sound format or in fragments.
+
+# Part 4: our hits against the court next door (2026-12-24)
+
+**Idea, measured on real unmixed clips.** The hits of one player on one court sound alike. The strongest sign is the echo: 28-60 ms after a hit
+nearby the sound is 19-28 dB down, after a hit across the net only 11-18. `lib/analytics/sound/ours.ts` holds a small model of how much one source
+varies and how much sources differ (trained from zero by `ml/sound/source.py` on clean clips only, never on mixes). With the clip left out it recognises 75-100% of
+the same player's hits from five others and takes 3-24% of other courts' hits for them.
+
+- **With a skeleton** (`joinHits.ts`), only where a second court is PROVED (part 7): the hits the followed player's arm confirms are the pattern; clicks unlike it lose, and a far hit counts more
+  half way between two near ones (measured: at 0.50 of the gap, spread 0.045). Each contact has `ours`, 0-1.
+- **Without a skeleton** (`oursByEar(hearHits(clicks))`): every click gets `ours` 0-1 and near / far. Near = the loud source with little echo, far = the one that takes turns with it.
+
+**What is a test and what is not.** No clip of ours has a loud second court (one single foreign hit in all of them), so a second court was MIXED IN: each
+other recording laid under the clip, turned round to three positions. The hit model and the source model never saw either recording. The settings were chosen by
+hand on the first three rows, so those are **not blind**; the rows marked * were mixed after everything was frozen (same clips, new mixes).
+**A real recording with a second court has still to be tried.** Loudness = their near hits against ours. "False" = wrong hits per 100 true ones.
+
+With the skeleton (six clips; found / true, near and far):
+
+| second court | before: near, far, false | now: near, far, false |
+|---|---|---|
+| none | 69/69, 46/48, 2.6 | the same: nothing is judged by its source |
+| 8 dB softer | 1174/1242, 786/864, 7.4 | 1175/1242, 811/864, 5.0 |
+| as loud | 1059/1242, 584/864, 22.2 | 1076/1242, 720/864, 12.5 |
+| 8 dB softer * | 1203/1242, 770/864, 7.3 | 1200/1242, 802/864, 5.2 |
+| 4 dB softer * | 1118/1242, 691/864, 13.7 | 1127/1242, 778/864, 7.5 |
+| as loud, echoing hall * | 1070/1242, 550/864, 23.5 | 1122/1242, 682/864, 12.4 |
+| 8 dB softer, same tone as ours * | 1161/1242, 777/864, 7.7 | 1157/1242, 809/864, 5.2 |
+| 4 dB louder * | 987/1242, 421/864, 29.7 | 1031/1242, 565/864, 18.6 |
+| our own recording as the neighbour, as loud * | 240/276, 117/192, 23.9 | **233/276**, 147/192, 15.6 |
+
+By ear alone (four clips from behind; clicks the hit model calls a hit; false includes bounces and other sounds):
+
+| second court | our hits heard | of these kept | false before -> now | wrong court chosen |
+|---|---|---|---|---|
+| none | 95% | 100% | 19 -> 3 | 0 of 4 |
+| 8 dB softer | 91% | 97% | 55 -> 8 | 0 of 72 |
+| 8 dB softer * | 91% | 96% | 54 -> 8 | 0 of 72 |
+| 4 dB softer * | 88% | **85%** | 69 -> 19 | 5 of 72 |
+| as loud | 81% | **73%** | 76 -> 33 | 23 of 72 |
+| 4 dB louder * | 65% | **53%** | 78 -> 52 | 52 of 72 |
+
+So the goal (95% of ours kept, far fewer false) is met up to a neighbour 8 dB softer. **As loud as ours it is not met**: by ear nothing says which
+court is ours, and 5-20% of our hits drown. With a skeleton it holds much longer. Matching the numbers of the match page's own simulation was not possible here.
+`ours` was checked against the truth with the clip left out: said 0.98, true 0.98; said 0.91, true 0.89; below 0.8 it is too modest (said 0.75, true 0.91).
+
+**Speed.** 90 minutes: `oursByEar` 0.6 s; `joinHits` 21 s at a stretch on a computer (before: not finished after 5 minutes), so long matches with a skeleton should
+still be joined in parts.
+
+# Part 5: serves again (2026-12-24)
+
+**There is still only ONE clip with serves (CLAY_back, 7).** Leaving whole videos out is therefore impossible, and no other video at hand has a serve. The serve rules were
+not changed, because tuning them further on the same seven proves nothing. What was done instead:
+
+- The source pattern of part 4 with this clip left out of its model: **no gain.** As filmed 5 of 7 serve moments within 12 ms, none wrong, as before (returns 0 of 3, as before);
+  with the server tapped in each scene 6 of 7 within 15 ms, none wrong (before 6 of 7 with 1 wrong). Measured with part 6 in place. With the shipped model, which has heard these serves, it is 6 and 7 of 7: that is not a test and must not be quoted.
+- How fragile are the rules? Each of the eight thresholds x0.6, x0.75, x1.25, x1.5: in 27 of the 32 the same 3 of 7 serves are recognised as filmed and
+  after a tap, and none on six clips without serves. The exceptions: hand height x0.6 gives 3 false serves on the other clips, x1.5 finds 1-2; share x1.5 finds none; racket
+  hand height x1.5 finds 2 as filmed; the time for the racket hand x0.6 finds 2 after a tap. So the rules do not hang on a hair; what limits them is the skeleton, which loses the small server.
+- **Needed:** 3 or more videos with 10 serves each, from different courts, before serves are switched on.
+
+# Part 6: the ball bounced before a serve is not a hit (2026-12-24)
+
+**Found on an unseen court:** the server's bounces before the serve were given in turn to the far and the near player, and "longest rally" said 18 instead of about 10.
+
+**Rules, always on** (`joinHits.ts`):
+1. A rally starts at a serve. From up to 4 s before the ball hand goes up until the serve, sounds in a series or in the last 2 s are not hits, except the other player's
+   answer to the last stroke and moments when the arm swings. In the 1.5 s before the serve's contact nothing is a hit, not even a stroke the pictures found; nor is, in the
+   2 s before the toss, a stroke found while the arm hardly moved (the hand bounces the ball: seen at 30.9 s of that film).
+2. One player cannot hit twice within 0.7 s: of two strokes found that close, one stays. (Until now a stroke found by the pictures was never dropped.)
+
+**By ear alone** (`bouncedBefore`): after a pause of 2.1 s the same sound two or more times, no more than 1.5 s apart, then a different one. Never inside a running exchange.
+
+**Tested on composed matches:** 72 made from our four clips (rally, pause, 2-5 bounces, serve, rally). In this version every bounce is another recording's sound that the
+hit model calls a hit, which our own ground sounds never do:
+
+| 129 bounces each | counted as hits before -> now | true hits before -> now |
+|---|---|---|
+| the followed player serves (serve seen in the skeleton) | 83 -> 5 | 828/846 -> 828/846 |
+| the far player serves (nothing seen) | 87 -> **105: not solved** | 864/882 -> 864/882 |
+| by ear alone, both (258) | 134 -> 43 | 1631/1728 -> 1628/1728 |
+
+# Part 7: judged by sound only where a second court is proved (2026-12-24)
+
+**Blind test on the unseen court** (30 pictures a second, 640x360; done by another session, first rally checked by eye): rules 1 and 2 of part 6 alone gave exactly the 10 true
+hits. The source, rhythm and repeat rules of part 4 made it WORSE (23 hits instead of 32 in 53 s): in that film both players' hits sometimes sound alike and one player's
+do not always. They fitted our own recordings. **The class of mistake:** the clip was left out of the model, but not out of the choice of the rules.
+
+**Now** those rules only run with proof of a second court (`secondCourt`; the result says how much proof there was, `second`). In one exchange the only other sound of the ball is
+its landing, at most 0.65 s before the next hit. An exchange is foreign with a hit-like sound (over 0.7) at another moment, with two more of them, or with an answer
+quicker than 0.9 s (ours: 1.0 s and more). Proof = at least 3 foreign exchanges and 12% of all. Without it the result is identical to the rules being off (219 of 219 cases compared).
+
+| | proof found |
+|---|---|
+| our six clean clips | 0 of 6 |
+| composed matches, one court | 2 of 144 |
+| second court 16 / 8 dB softer / as loud | 5 of 108 / 37 of 100 / 69 of 94 |
+
+So part of the gain next to a softer court is given up (its table in part 4 shows this version). The limits 0.7, 0.65, 0.9, 3 and 12% were chosen on these same clips, so
+they are not blind either; how `second` looks on the unseen court has still to be read there.
+
+## The unseen court again, with the serve rules (25 December, night)
+
+Same film (green court, 640x360, 30 a second), first 70 s; the first rally checked by eye.
+
+| Version | First rally (10 real hits) | Ball bounces before the two serves (5) counted |
+|---|---|---|
+| Second (24 December) | 10 found, at the right moment | 5 |
+| With the rules against a court next door always on | 6 right, 3 moved to another sound, 1 missing | 0 |
+| **Now: those rules only with proof of a second court** | **10 right** | **0** |
+
+The proof first asked for (12% of the exchanges with a foreign sound) was met by this film (5 of 29) although only one court is seen; it is now 25% and at least 4. That limit was chosen with this film, so it is no longer a blind test for the sound. No missing landing is added here (the far ball is seen in too few pictures).
+A rally that starts with a serve now starts at the serve. When the far player serves, bounces that sound like hits are still counted.
+

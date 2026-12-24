@@ -133,10 +133,11 @@ function classify(kps: Kp[] | null, hand: Hand, s: number): { kind: StrokeKind; 
  * detector found no shot). Looks at the pose nearest `t` (within 0.25 s) and, when the side of the body is not clear
  * there, at the poses in the 0.3 s before it. Null when there is no usable pose near `t`.
  */
-export function strokeAt(poses: PoseSample[], t: number, minScore = DEF.minScore): { kind: StrokeKind; hand: Hand; wrist: Pt | null; feet: Pt | null; contactHeight: number | null } | null {
+/** `known`: the racket hand, when the caller has it (then `poses` may be only the pictures around t). */
+export function strokeAt(poses: PoseSample[], t: number, minScore = DEF.minScore, known?: Hand): { kind: StrokeKind; hand: Hand; wrist: Pt | null; feet: Pt | null; contactHeight: number | null } | null {
   const near = poses.filter((p) => p.kps && Math.abs(p.t - t) <= 0.25).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
   if (!near) return null;
-  const hand = guessHand(poses, minScore);
+  const hand = known ?? guessHand(poses, minScore);
   let cls = classify(near.kps, hand, minScore);
   if (cls.kind === 'unknown') {
     const before = poses.filter((p) => p.kps && p.t < near.t && p.t >= near.t - 0.3).sort((a, b) => b.t - a.t);
