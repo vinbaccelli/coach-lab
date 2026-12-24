@@ -2983,3 +2983,16 @@ without them the follow takes the biggest person again (lib/analytics/followPlay
 **Proposed fix.** After a tap, never go to a person of a very different size or far from the last place; stay empty instead.
 
 **Severity:** medium — wrong player followed on clips filmed from the stands.
+
+## 128 — AI Analytics: marking the court by hand takes up to 18 taps (proposal behind a switch that is OFF)
+
+**What.** The placement map and the net clearance need the court and net marked by hand, point by point.
+**Fix.** `lib/analytics/calibration/findCourt.ts` proposes the marks, the coach checks them (docs/COURT_FINDER_2026-12-24.md). To try it: `/analysis?try=court`.
+**Measured.** 84 of 84 single pictures of the four clips it was made on, 0 wrong; the clip kept aside 0 of 21 sure on the blind try (right, but "not sure"), 18 of 21 after a rule for cropped clips.
+**Not checked** on a phone. Hand-held clips: the court is not followed when the camera moves.
+
+## 129 — Court marking: on an upright phone a wide clip is shown stretched (OPEN, found on the way)
+
+**What.** In `CourtMarkDialog.tsx` a 16:9 clip on a 390 px wide screen is drawn about 1.6 times too tall. Marks still land in the right place (both axes are scaled on their own), but the court looks wrong and the dots are ovals.
+**Why.** The picture's box has `height: 100%` with `maxWidth: 100%`: when the width is cut, the aspect ratio is given up.
+**Proposed fix.** Size the box by whichever side runs out first. Not done here: with the switch off the dialog had to stay as it was. Severity: low.

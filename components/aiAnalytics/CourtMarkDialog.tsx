@@ -13,6 +13,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { netRefFromMarks } from '@/lib/analytics/netApprox';
 import { markToGrab } from '@/lib/analytics/calibration/markGrab';
+import { findCourtInClip } from '@/lib/analytics/calibration/clipCourt';
+import { tryFeature } from '@/lib/tryFeature';
 import { calibrateCamera, courtLines, MARK_LABELS, MARK_ORDER, markWorld, type Mark, type MarkName } from '@/lib/analytics/calibration/camera';
 
 export interface MarkFrame { canvas: HTMLCanvasElement; nativeW: number; nativeH: number }
@@ -28,6 +30,8 @@ export interface CourtMarkDialogProps {
   focus?: 'net' | 'court';
   /** A short line shown at the top, saying what to mark and why. */
   intro?: string;
+  /** The clip itself: "Find the court" (?try=court) reads more pictures of it when the one on screen is not enough. */
+  videoSrc?: string | null;
 }
 
 /** Net clearance: the net first, from its centre (the strap holds it at a known 0.914 m), then the posts, then the floor. */
@@ -40,7 +44,7 @@ export const NET_FIRST_ORDER: MarkName[] = [
 const PRECISION_OFFSET_RATIO = 0.2;
 const DOT = 7;
 
-export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onClose, focus, intro }: CourtMarkDialogProps) {
+export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onClose, focus, intro, videoSrc }: CourtMarkDialogProps) {
   const order = focus === 'net' ? NET_FIRST_ORDER : MARK_ORDER;
   const [frame] = useState<MarkFrame | null>(() => getFrame());
   const [marks, setMarks] = useState<Mark[]>(initial);
@@ -63,6 +67,32 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
   // The two taps at the centre of the net are enough to save: they give an approximate net clearance. More marks make it exact.
   const netPair = useMemo(() => !!netRefFromMarks(marks), [marks]);
   const canSave = !!cal || netPair;
+
+  // "Find the court" (?try=court, off by default): the app proposes the marks, the coach checks and drags them.
+  const [canFind] = useState(() => tryFeature('court'));
+  const [finding, setFinding] = useState<'no' | 'busy' | 'sure' | 'unsure' | 'none'>('no');
+  const findRun = useRef<AbortController | null>(null);
+  const find = useCallback(async () => {
+    if (!frame) return;
+    findRun.current?.abort();
+    const run = findRun.current = new AbortController();
+    setFinding('busy');
+    const got = await findCourtInClip(frame, videoSrc ?? null, run.signal).catch(() => null);
+    if (run.signal.aborted) return;
+    if (!got?.marks.length) { setFinding('none'); return; }
+    setMarks(got.marks); setPicked(null); setPend(null);
+    setPrecise(false); // nothing is left to place: a finger on a dot drags it (Precision can be switched on again)
+    // Everything visible is proposed: what is not is "Not visible", so that any mark can be dragged at once.
+    setSkipped(MARK_ORDER.filter((n) => !got.marks.some((m) => m.name === n)));
+    setFinding(got.sure ? 'sure' : 'unsure');
+  }, [frame, videoSrc]);
+  const stopFinding = () => { if (finding === 'busy') { findRun.current?.abort(); setFinding('no'); } };
+  // Shown when the dialog opens with nothing marked yet.
+  useEffect(() => {
+    if (canFind && !initial.length) void find();
+    return () => findRun.current?.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it opens
+  }, []);
 
   // The frame, once.
   useEffect(() => {
@@ -127,6 +157,7 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
 
 
   const onDown = (e: React.PointerEvent) => {
+    stopFinding(); // the coach started by hand: a late proposal must not replace the marks
     downIds.current.add(e.pointerId);
     // A second finger's tap places the crosshair of the first (the same gesture as the toolbar's Precision).
     if (isPrecise(e) && downIds.current.size >= 2) {
@@ -175,13 +206,22 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
           {next ? <>{placed.has(next) ? 'Place again' : precise ? 'Touch with one finger to move the crosshair, tap with a second finger to place the point' : 'Touch and slide to the spot, lift to place'}: <b>{MARK_LABELS[next]}</b></> : 'All marks placed. Drag any dot to adjust, then Save.'}
         </span>
         <button style={{ ...btn, borderColor: precise ? '#ffd60a' : undefined }} onClick={() => { setPrecise((v) => !v); setPend(null); }} data-testid="cm-precision" aria-pressed={precise}>Precision {precise ? 'on' : 'off'}</button>
+        {canFind && <button style={btn} onClick={() => (finding === 'busy' ? stopFinding() : void find())} disabled={!frame} data-testid="cm-find">{finding === 'busy' ? 'Stop looking' : 'Find the court'}</button>}
         <button style={btn} onClick={undo} disabled={!marks.length}>Undo</button>
         <button style={btn} onClick={() => next && setSkipped((s) => [...s, next])} disabled={!next || placed.has(next)}>Not visible</button>
-        <button style={btn} onClick={() => { setMarks([]); setSkipped([]); setPicked(null); }} disabled={!marks.length && !skipped.length}>Clear</button>
+        <button style={btn} onClick={() => { stopFinding(); if (finding !== 'busy') setFinding('no'); setMarks([]); setSkipped([]); setPicked(null); }} disabled={!marks.length && !skipped.length}>Clear</button>
         <button style={btn} onClick={onClose}>Cancel</button>
         <button style={{ ...btn, background: '#0a84ff', borderColor: '#0a84ff', fontWeight: 700 }} onClick={() => onSave(marks)} disabled={!canSave}>Save</button>
       </div>
       {intro && <div role="note" style={{ padding: '4px 12px', fontSize: 12, lineHeight: 1.35, background: 'rgba(255,214,10,0.14)', color: '#ffe066', borderBottom: '1px solid rgba(255,214,10,0.3)' }}>{intro}</div>}
+      {canFind && finding !== 'no' && (
+        <div role="status" data-testid="cm-find-status" style={{ padding: '4px 12px', fontSize: 13, lineHeight: 1.35, color: finding === 'unsure' || finding === 'none' ? '#ffd60a' : '#fff', background: finding === 'sure' ? 'rgba(52,199,89,0.22)' : 'rgba(255,255,255,0.08)' }}>
+          {finding === 'busy' ? 'Looking for the court…'
+            : finding === 'sure' ? 'Court found. Check that the green lines lie on the court, drag a dot that is off, then Save.'
+            : finding === 'unsure' ? 'Not sure about this one. Check every dot and drag the wrong ones, or press Clear and mark by hand.'
+            : 'The court was not found in this picture. Mark it by hand.'}
+        </div>
+      )}
       <div style={{ padding: '4px 12px', fontSize: 12, opacity: 0.85 }}>
         {quality}{redo ? <span style={{ color: '#ffd60a' }}> · {redo}</span> : null}
         <details style={{ display: 'inline', marginLeft: 6 }}>

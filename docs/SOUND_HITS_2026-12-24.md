@@ -116,3 +116,12 @@ The ball hand stays up a torso length above the shoulder with the racket hand lo
   front, even after a tap: that is the skeleton's problem, not solved here.
 - Still wrong there: 3 clicks given to the wrong player; the 3 returns are not found.
 - No serve is added on the six other clips.
+
+## Whole app on a court never used for training or tuning (24 December, evening)
+
+The comparison video (green court, 640x360, 30 pictures a second), first 70 s: the skeleton from a run of the whole app in a browser, the ball places of the shipped network from the offline run.
+
+- 41 hits heard, near and far player in turn with three exceptions (two of them across a long pause). Each hit has not been checked by eye yet.
+- One wrong landing (8 m off, in truth a racket contact) is removed. No missing landing is added: 34 landings shown, 25 of the 50 known ones found (26 before; the one lost was that wrong place, counted because only its time fitted).
+- So on far, low-resolution film at 30 pictures a second the sound cleans up but does not yet find more. On our own clips at 60 a second it does.
+

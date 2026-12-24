@@ -973,3 +973,10 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** The panel silently restored the user's earlier clicks for the same video file. Nobody had measured the tracker's own hit rate on a fixed clip, so the restored clicks were taken for a better tracker. Measured now: 31–35 % of sampled frames on the ball.
 **Fix.** No silent restore; a sampled hit-rate audit (48 frames, crops judged by eye) before and after any tracker change.
 **Class of mistake.** Judging a detector from how a session feels instead of a fixed measurement, and state that reappears with no visible sign. Any "better" claim about the tracker needs the before/after hit rate on the same clips.
+
+## 030 — "0 wrong of 84" was counted on pictures nobody had measured
+**Symptom.** The court finder reported all 21 pictures of CLAY_back as sure and none wrong; one of them had the service line 17 px off and the net floating in the air.
+**Verified root cause.** The count of wrong answers only looked at the one picture with marks set by eye; the other 20 counted as right because nothing contradicted them. The cause in the finder: a net half seen was enough, and a near service line that did not show was no reason to doubt.
+**Fix.** Every picture was drawn with its found court and looked at; the net and the near service line must show; regression tests on drawn courts that fooled earlier versions (tests/findCourt.test.ts).
+**Class of mistake.** Reading "no error found" as "no error" where nothing was compared.
+

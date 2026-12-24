@@ -21,6 +21,7 @@ import {
   Map as MapIcon, Mountain, MousePointerClick, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
 } from 'lucide-react';
 import { tryFeature } from '@/lib/tryFeature';
+import { courtOfStillClip, isPlaced, isStale, rememberPlaced } from '@/lib/analytics/calibration/clipCourt';
 import { runAnalysis, type AnalysisProgress } from '@/lib/analytics/runAnalysis';
 import { makeAnalyticsOverlay, makeCourtOverlay, analyticsPoseAt, EFFECTS, KIND_SHORT, type AiEffectKey, type AiOverlayDraw, type EffectInfo } from '@/lib/analytics/overlay';
 import { nextStyle, placementMapRect, placementMapWidth, statsCardRect, RING_STYLE_LABELS, RING_STYLES, TAIL_STYLE_LABELS, TAIL_STYLES } from '@/lib/analytics/drawEffects';
@@ -269,8 +270,24 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     && Math.abs(r.start - (section.start ?? 0)) < 0.05
     && (section.end === null || Math.abs(r.end - section.end) < 0.05);
 
+  // ?try=court (off by default): marks the app placed itself belong to their clip only.
+  useEffect(() => {
+    const c = getAiAnalytics().court;
+    if (isStale(c.marks, videoSrc)) setAiAnalytics({ court: { ...c, marks: [] } });
+  }, [videoSrc]);
+
   const analyze = useCallback(async (signal: AbortSignal) => {
     if (!videoSrc) throw new Error('Load a video file first.');
+    if (tryFeature('court') && !getAiAnalytics().court.marks.length) {
+      setProgress({ label: 'Looking for the court…', frac: 0 });
+      const marks = await courtOfStillClip(videoSrc, section, signal).catch(() => null);
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      const now = getAiAnalytics();
+      if (marks && !now.court.marks.length && calibrateCamera(marks)) {
+        rememberPlaced(marks, videoSrc);
+        setAiAnalytics({ court: { ...now.court, marks }, options: { ...now.options, placementMap: true } });
+      }
+    }
     // 1. The skeleton: AI Track's frame-exact pass over the section at the chosen speed (unless this section already has it at
     //    that speed). 2. The ball pass reads AI Track's poses instead of detecting its own (KNOWN_ISSUES 108).
     let poseAt: ((t: number) => Array<{ x: number; y: number; score: number; name: string }> | null) | null = null;
@@ -519,7 +536,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       {/* ── Court, net and camera ───────────────────────────────── */}
       <AaTitle sl={showLabels}>Court and camera</AaTitle>
       <AaRow sl={showLabels} testId="aa-mark" icon={<Crosshair size={18} />} label={cal ? 'Court marked' : 'Mark court and net'} active={!!cal}
-        sub={!cal && netOnly ? 'net marked (taps saved) · tap to re-mark or add the court' : cal ? `${cal.floorMarks} floor${cal.P ? ` + ${cal.raisedMarks} net` : ', net not marked'} · ${cal.rmsPx.toFixed(1)} px${cal.worst.px > 4 ? ` · check ${MARK_LABELS[cal.worst.name]}` : ''}` : 'for net clearance, placement map, speed from behind'}
+        sub={!cal && netOnly ? 'net marked (taps saved) · tap to re-mark or add the court' : cal ? `${isPlaced(court.marks) ? 'found by the app, tap to check · ' : ''}${cal.floorMarks} floor${cal.P ? ` + ${cal.raisedMarks} net` : ', net not marked'} · ${cal.rmsPx.toFixed(1)} px${cal.worst.px > 4 ? ` · check ${MARK_LABELS[cal.worst.name]}` : ''}` : 'for net clearance, placement map, speed from behind'}
         disabled={busy} onPress={() => setMarkFor({})} />
       {court.marks.length > 0 && showLabels && (
         <AaRow sl={showLabels} testId="aa-clear-marks" icon={<Trash2 size={18} />} label="Clear marks" destructive disabled={busy} onPress={() => setAiAnalytics({ court: { ...court, marks: [] } })} />
@@ -607,7 +624,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
 
       {markFor && (
-        <CourtMarkDialog getFrame={getFrame} marks={court.marks} focus={markFor.focus} intro={markFor.focus ? MARK_INTRO[markFor.focus] : undefined}
+        <CourtMarkDialog getFrame={getFrame} videoSrc={videoSrc} marks={court.marks} focus={markFor.focus} intro={markFor.focus ? MARK_INTRO[markFor.focus] : undefined}
           onSave={(marks) => {
             setAiAnalytics({ court: { ...court, marks } });
             const then = markFor.then;
