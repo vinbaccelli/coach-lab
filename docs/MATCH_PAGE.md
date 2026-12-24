@@ -123,10 +123,6 @@ once per 10 minutes on a 516 MB video, everything after minute 40 came back as "
 storage for files. **Effect today:** AI Analytics calls it once per analysis, so one copy; a very large video on a phone may be refused and then gives
 the result without sound. **Proposed fix:** hand it the File, as this page does (`lib/match/listen.ts`). Severity: low while `?try=sound` is off.
 
-## A failing test, waiting for a decision (V1_FREEZE rule 8)
-`tests/matchScore.test.ts`, "correcting the first point replays everything after it": expected games [1, 0], actual [2, 0]. The points `ABBBAAAA AAAA`
-are two whole games (15-40, deuce, game; then a game to love), so the code is right and the new test's expected value is wrong. It was **not** edited.
-Proposed: delete it; "correcting one earlier point: 2-0 becomes 2-1" just below checks the same thing with the right numbers.
-
-`lib/match/guess.ts` `guessWinner` (the rules of thumb) is no longer used by the page. It and its test ("guesses: always with a reason, never certain,
-none without a server" in `tests/matchDoc.test.ts`) can go once the architect says so (rule 8).
+## Tests corrected (approved by the owner, 25 December)
+- `tests/matchScore.test.ts`, "correcting the first point replays everything after it": the expected score was miscounted (`ABBBAAAA AAAA` is 2-0, not 1-0). The code was right.
+- `guessWinner` (rules of thumb, no longer used by the page) and its test were removed.

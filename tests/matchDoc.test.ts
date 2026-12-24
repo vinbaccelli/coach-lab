@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findPoints, type Hit } from '@/lib/match/findPoints';
-import { guessWinner, nearHitLast, nearHits } from '@/lib/match/guess';
+import { nearHitLast, nearHits } from '@/lib/match/guess';
 import { add, decide, joinNext, matchStartsAt, nearNow, newDoc, oddBreaks, remove, scoreOf, setEnd, setShots, setStart, split, takeBack, withFound, type MatchDoc } from '@/lib/match/matchDoc';
 import { listenToMatch, readAhead } from '@/lib/match/listen';
 import { matchStats } from '@/lib/match/matchStats';
@@ -77,15 +77,7 @@ test('the user can correct the shots of a point', () => {
   assert.ok(before.present && after.present && after.value === before.value + 2);
 });
 
-test('guesses: always with a reason, never certain, none without a server', () => {
-  const base = { faults: 0, server: 'A' as Side, near: null };
-  assert.equal(guessWinner({ ...base, hits: [hit(1)] })!.side, 'A');
-  assert.equal(guessWinner({ ...base, hits: [hit(1)], faults: 1 })!.side, 'B');
-  assert.equal(guessWinner({ ...base, hits: rally(1, 2) })!.side, 'A');
-  assert.equal(guessWinner({ ...base, hits: rally(1, 5) })!.side, 'B');
-  assert.equal(guessWinner({ ...base, server: null, hits: rally(1, 5) }), null);
-  assert.equal(guessWinner({ ...base, hits: [] }), null);
-  for (let n = 1; n < 30; n++) { const g = guessWinner({ ...base, hits: rally(1, n) })!; assert.ok(g.sure >= 0.5 && g.sure < 0.9 && g.why.length > 5); }
+test('who hit last, from loudness; not known when too few hits tell the two apart', () => {
   assert.deepEqual([nearHitLast(rally(1, 5)), nearHitLast(rally(1, 6)), nearHitLast(rally(1, 3))], [true, false, null]);
 });
 

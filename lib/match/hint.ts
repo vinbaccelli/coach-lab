@@ -4,7 +4,6 @@
  * Measured on the owner's nine clips (2026-12-24): only ONE rally end can be judged in the pictures (a ball into the net); the others are cut
  * before the end, or the ball leaves the picture. One case backs no rule, so the earlier rules of thumb ("most points end with a miss") and
  * their percentages are gone. Only a last ball seen landing clearly OUT gives a proposal. Never counted before the user confirms it.
- * (guess.ts `guessWinner` is the earlier version. The page no longer uses it; it waits with its test for the architect's yes to be removed.)
  */
 import { other, type Side } from '@/lib/match/score';
 import type { Hit } from '@/lib/match/findPoints';
