@@ -24,6 +24,8 @@ TESTS = ['none', '6705', '6768', 'cb']  # none = trained on every clip: the one 
 TRUTH = os.path.join(HERE, 'data', 'truth'); J = lambda n: json.load(open(os.path.join(TRUTH, n)))
 try: import imageio_ffmpeg; FF = imageio_ffmpeg.get_ffmpeg_exe()
 except ImportError: FF = 'ffmpeg'
+# every picture of the file exactly once; the option's name differs between ffmpeg versions
+ONCE = ['-fps_mode', 'passthrough'] if 'fps_mode' in subprocess.run([FF, '-hide_banner', '-h', 'full'], capture_output=True, text=True, errors='ignore').stdout else ['-vsync', '0']
 
 
 def say(*a):
@@ -33,7 +35,7 @@ def say(*a):
 
 def pictures(c):
     name, w, h = CLIPS[c][:3]
-    p = subprocess.Popen([FF, '-nostdin', '-v', 'error', '-i', os.path.join(ROOT, 'clips', name + '.mp4'), '-vsync', '0', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE)
+    p = subprocess.Popen([FF, '-nostdin', '-v', 'error', '-i', os.path.join(ROOT, 'clips', name + '.mp4'), *ONCE, '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE)
     while len(b := p.stdout.read(w * h * 3)) == w * h * 3: yield np.frombuffer(b, np.uint8).reshape(h, w, 3)
 
 
@@ -63,7 +65,9 @@ def cut(c):
                 P.append((f, x - x0, y - y0))
         for x, y in neg.get(f, []):
             x0, y0 = int(np.clip(x - 80, 0, w - 160)), int(np.clip(y - 80, 0, h - 160)); N.append(np.stack([z[y0:y0 + 160, x0:x0 + 160] for z in tr]))
-    F.flush(); np.savez(done, P=np.array(P), N=np.array(N, dtype=np.uint8) if N else np.zeros((0, 3, 160, 160, 3), np.uint8)); say(name, 'pieces', len(P), 'of', 2 * len(pos), 'wrong spots', len(N))
+    F.flush()
+    if len(P) < 2 * len(pos): sys.exit(f'{name}: only {len(P)} of {2 * len(pos)} pieces cut, the video could not be read to its end. Nothing is trained on half a clip.')
+    np.savez(done, P=np.array(P), N=np.array(N, dtype=np.uint8) if N else np.zeros((0, 3, 160, 160, 3), np.uint8)); say(name, 'pieces', len(P), 'of', 2 * len(pos), 'wrong spots', len(N))
 
 
 def train(tag, held, seed):
@@ -112,11 +116,12 @@ def exam(tag, held):
         v, out = os.path.join(ROOT, 'exam', name + '.mp4'), os.path.join(WORK, f'exam_{tag}_{held}_{name}.json')
         if os.path.exists(out) or not os.path.exists(v): continue
         net = H.make(); net.load_state_dict(torch.load(os.path.join(WORK, f'{tag}_{held}.pt'))); net.eval(); buf, R = [], []
-        p = subprocess.Popen([FF, '-nostdin', '-v', 'error', '-i', v, '-vf', vf, '-vsync', '0', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE)
+        p = subprocess.Popen([FF, '-nostdin', '-v', 'error', '-i', v, '-vf', vf, *ONCE, '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE)
         while len(b := p.stdout.read(1280 * 720 * 3)) == 1280 * 720 * 3:
             buf = (buf + [np.frombuffer(b, np.uint8).reshape(720, 1280, 3)])[-2 * L - 1:]
             R.append([[round(x), round(y), round(q, 3)] for x, y, q in H.peaks(net, np.stack(buf[::L]), 5) if q >= .08] if len(buf) == 2 * L + 1 else [])
             if len(R) % 500 == 0: say(f'exam {name}, {tag}: {len(R)} pictures')
+        if not R: say(f'exam {name}: the video could not be read'); continue
         json.dump(R, open(out + '.new', 'w')); os.replace(out + '.new', out); say(f'exam {name}, {tag}: done, {len(R)} pictures')
 
 
