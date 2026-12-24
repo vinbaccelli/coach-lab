@@ -216,3 +216,22 @@ The comparison video (green court, never trained on by any model), after the che
 
 Voting = the mean of the two models' certainty at a place, shown from 0.3. It needs twice the time per picture; merging the weights into one model is being tested.
 
+**Round 7, trained again from zero on labels that sit on the right picture (2026-12-24). In the app.** The iPhone clips have a slightly uneven frame rate; counting `time x 60` had put labels one picture off (KNOWN_ISSUES 125). Same network (HeatNetLite, 23 thousand numbers, same time per picture), trained from zero on six own clips, shown from a certainty of 0.5 (was 0.3).
+
+Comparison video (green court, nobody trained on it), after the checker, 150 moments, judged by eye without knowing the model, only the clear cases counted:
+
+| | Live until now (E8) | Merge of E8 and round 6 | Round 7 at 0.3 | **Round 7 at 0.5** |
+|---|---|---|---|---|
+| Right / wrong | 37 / 3 | 57 / 4 | 59 / 6 | **62 / 2** |
+| Landings found, of 50 | 16 | 20 | 27 | **26** |
+| Middle distance to the comparison's landing | 0.35 m | 0.21 m | 0.38 m | **0.28 m** |
+
+Blue and clay clips, each left out of the training of the version that is tested on it (right / wrong, places shown after the checker; the thresholds were chosen on these clips):
+
+| Left-out clip | The merge at 0.3 | Round 7's sisters at 0.4 | at 0.6 |
+|---|---|---|---|
+| IMG_6705 | 212 / 18 | 240 / 16 | 223 / 10 |
+| IMG_6768 | 266 / 20 | 258 / 17 | 237 / 10 |
+| CLAY_back | 154 / 13 (it may have seen this clip) | 162 / 5 | 118 / 0 |
+
+Quiet clip IMG_6490: things on the player's clothes that were shown as a ball are gone with the new rule (KNOWN_ISSUES 124).

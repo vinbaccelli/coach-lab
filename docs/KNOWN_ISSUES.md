@@ -2945,3 +2945,17 @@ IMG_6705 and IMG_6664 were looked at after the first version and led to four cor
 **Measured.** That video with the two models voting: 24 of 50 landings (19 before), far side 6 of 26 (2 before), each within 0.8 m, bounces without a dot 6 (5 before). Our four clips (live model): 11 more bounces (21 to 32 besides the 29 known ones), all 11 real by eye, typically 2 px from the lowest place seen; the 29 known near bounces, the racket hits and the strokes unchanged. No new bounce on CLAY_back.
 **Still open.** A deep ball is hit at once by the far player, so there is no "down and up" to see.
 **Tried and dropped.** Calculating the landing from the flight and the marked court: 7 m off in the middle case (gravity only), 8 m with air resistance and topspin, 6 m with the start fixed at the near baseline. One camera behind the court cannot tell lower and nearer from higher and farther well enough at this picture size.
+
+## 124 — AI Analytics: a shirt badge, a white shoe or yellow shorts shown as the ball (FIXED, not checked on a phone)
+
+**What.** On IMG_6490 most places shown while no ball was in play were the round badge on the player's sleeve; on IMG_6705 yellow shorts, on IMG_3904 a white shoe.
+**Why.** To a detector that looks at 40 pixels these are small bright round things that move, and the tracker saw a smooth path: the player's.
+**Fix (`lib/analytics/ball/ballPieces.ts`, `ridesOnBody`).** A piece that keeps its place next to one joint (within 5% of the player's height, at least 4 pictures with a skeleton) is not the ball. Hands and wrists are left out: a ball held or tossed is a ball.
+**Measured.** Pieces on the body stay within 1 to 4% of the height; real balls on the four own clips never below 7%. In the app on the whole IMG_6490: no piece on the body is left. IMG_6705 loses two pieces, both shorts; IMG_3904 one, a shoe; IMG_6664 and IMG_6768 none.
+
+## 125 — Ball training: labels one picture off (FIXED for the new models; training at home runs on the old labels until it is restarted)
+
+**What.** Many ball labels belonged to the picture before or after the one they were trained with: CLAY_side 70 of 81 (typically 21 px off), IMG_6664 45 of 212, part of IMG_6705 and IMG_6768.
+**Why.** Labels carry a time; the picture number was worked out as `time x 60`, but iPhone clips have a slightly uneven frame rate.
+**Fix.** Use the clip's real frame times. **The class of mistake:** never turn time into a picture number by multiplying.
+**Measured.** The same network trained from zero on corrected labels beats every earlier one (BALL_BASELINE, round 7).

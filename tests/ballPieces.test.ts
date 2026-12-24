@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseBallPieces, ballQuality, sureBall } from '../lib/analytics/ball/ballPieces';
+import { chooseBallPieces, ballQuality, ridesOnBody, sureBall } from '../lib/analytics/ball/ballPieces';
 import { ballTail } from '../lib/analytics/effects';
 import { isBallColour } from '../lib/analytics/ball/colorBlob';
 import type { BallSegment } from '../lib/analytics/ball/track';
@@ -73,4 +73,23 @@ test('checker: a turn stays with the piece it lies on and goes with the piece th
 
 test('checker: what the user placed is never dropped', () => {
   assert.equal(checked([flight(100001, 5, 0.1, 1100, 100, 30, 0)]).segments.length, 1);
+});
+
+// ── a thing that rides on the player is not the ball (2026-12-24: badge, yellow shorts, white shoe) ──
+/** A player 400 px tall running right at 300 px/s, 60 pictures a second; every joint swings a little. */
+const runner = Array.from({ length: 61 }, (_, i) => ({ t: i / FPS, kps: Array.from({ length: 17 }, (_, j) => ({ x: 300 + 5 * i + (j % 2) * 40 + 3 * Math.sin(i / 5 + j), y: 200 + 25 * j, score: 0.9 })) }));
+
+test('body: a badge that moves with the shoulder goes, a ball that crosses the same player stays', () => {
+  const badge = seg(1, 0.1, 0.5, 300 + 30 + 45, 340, 300 + 150 + 45, 341), ball = seg(2, 0.1, 0.5, 200, 330, 620, 380);
+  assert.equal(ridesOnBody(badge, runner), true);
+  assert.equal(ridesOnBody(ball, runner), false);
+  const r = { segments: [badge], events: [] } as unknown as Parameters<typeof sureBall>[0];
+  assert.deepEqual(sureBall(r, { fps: FPS, w: PW, h: PH, poses: runner }).segments, []);
+});
+
+test('body: too few pictures with a skeleton, no skeleton, or the user\'s own piece: never dropped for riding', () => {
+  const badge = seg(1, 0.1, 0.5, 375, 340, 495, 341);
+  assert.equal(ridesOnBody(badge, []), false);
+  assert.equal(ridesOnBody(badge, runner.slice(6, 9)), false);
+  assert.equal(ridesOnBody({ ...badge, track: 100001 }, runner), false);
 });

@@ -327,12 +327,12 @@ export async function runAnalysis(
     for (let i = 1; i < frames.length; i++) diffs.push(frames[i].t - frames[i - 1].t);
     const fps = 1 / Math.max(1e-3, median(diffs));
     const tracked = ballTurnsOnly(trackBall(frames, { fps, frameDiagPx: Math.hypot(vw, vh) }), vw);
-    // Strokes are read from everything the tracker found; only what is surely the ball is shown (ballPieces.ts).
-    const ball = sureBall(tracked, { fps, w: vw, h: vh });
     // AI Track's post-processing: split at gaps, then outlier repair + zero-lag smoothing per run.
     const seen: TrackSample[] = rawPoses.filter((p) => p.kps).map((p) => ({ t: p.t, kps: p.kps! }));
     // AI Track's poses are already repaired and smoothed (its own post-processing): used as they are.
     const poses: PoseSample[] = external ? seen.map((p) => ({ t: p.t, kps: p.kps })) : splitAtGaps(seen, TRACK_GAP_SPLIT_SEC).flatMap((run) => smoothBakedTrack(run));
+    // Strokes are read from everything the tracker found; only what is surely the ball is shown (ballPieces.ts).
+    const ball = sureBall(tracked, { fps, w: vw, h: vh, poses });
     let k = 0;
     const shots = detectShots(poses, tracked, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
     return {

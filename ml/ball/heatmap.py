@@ -51,6 +51,25 @@ def make():
     return {'lite': HeatNetLite, 'deep': HeatNetDeep}.get(os.environ.get('HEAT'), HeatNet)()
 
 
+def load_net(f):
+    """A trained network ready to look: our .pt file, or the 8-bit file (.q8, batch norm folded in) that the training machines hand in."""
+    if not f.endswith('.q8'): n = make(); n.load_state_dict(torch.load(f)); return n.eval()
+    d = open(f, 'rb').read(); a = int.from_bytes(d[:4], 'little'); p, S = 4 + a, {}
+    for h in json.loads(d[4:p]):
+        k, i, o = h['k'], h['cin'], h['cout']; m = k * k * (i if h['dw'] else i * o)
+        q = np.frombuffer(d, np.int8, m, p).astype('<f4'); p += m; g = np.frombuffer(d, '<f2', o, p).astype('<f4'); p += 2 * o; b = np.frombuffer(d, '<f2', o, p).astype('<f4'); p += 2 * o
+        w = (q.reshape(k, k, i, 1) * g[None, None, :, None]).transpose(2, 3, 0, 1) if h['dw'] else (q.reshape(k, k, i, o) * g).transpose(3, 2, 0, 1); S.setdefault(h['stage'], []).append((w, b, h['s']))
+    assert p == len(d); n = make()
+    def fold(mod, Q):
+        for name, c in list(mod.named_children()):
+            if isinstance(c, nn.BatchNorm2d): setattr(mod, name, nn.Identity())
+            elif isinstance(c, nn.Conv2d):
+                w, b, st = Q.pop(0); assert c.weight.shape == w.shape and c.stride[0] == st; c.weight.data = torch.from_numpy(w.copy()); c.bias = nn.Parameter(torch.from_numpy(b.copy()))
+            else: fold(c, Q)
+    for st in 'abcde': fold(getattr(n, st), S[st]); assert not S[st]
+    n.o.weight.data, n.o.bias.data = (torch.from_numpy(q.copy()) for q in S['o'][0][:2]); return n.eval()
+
+
 def focal(z, y):
     p = torch.sigmoid(z).clamp(1e-5, 1 - 1e-5); pos = y > 0.99
     return -(torch.where(pos, (1 - p) ** 2 * torch.log(p), (1 - y) ** 4 * p ** 2 * torch.log(1 - p))).sum() / max(1, int(pos.sum()))
