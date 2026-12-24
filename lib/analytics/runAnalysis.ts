@@ -26,7 +26,7 @@ import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
 import { ColorBallFinder } from '@/lib/analytics/ball/colorBlob';
 import { verifyCandidates } from '@/lib/analytics/ball/ballVerifier';
 import { FarBallFinder } from '@/lib/analytics/ball/farBall';
-import { HEAT_MAX_MS, HeatBallFinder, heatRates, withHeat } from '@/lib/analytics/ball/heatBall';
+import { HEAT_MAX_MS, HeatBallFinder, heatRates, heatScale, withHeat } from '@/lib/analytics/ball/heatBall';
 import { SMALL_MAX_W } from '@/lib/analytics/ball/smallBall';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { ballTurnsOnly, sureBall } from '@/lib/analytics/ball/ballPieces';
@@ -162,7 +162,8 @@ export async function runAnalysis(
     if (!ctx) throw new Error('No 2D canvas available.');
     // The far ball is 1-4 px at full resolution and gone at 640 wide: our far-ball model reads the full picture (up to 1280).
     const fscale = Math.min(1, SMALL_MAX_W / vw), fw = Math.round(vw * fscale), fh = Math.round(vh * fscale);
-    heat = HEAT_BALL_ON ? await HeatBallFinder.create(fw, fh) : null;
+    const hscale = heatScale(vw, vh);
+    heat = HEAT_BALL_ON ? await HeatBallFinder.create(Math.round(vw * hscale), Math.round(vh * hscale)) : null;
     let heatMs = Infinity;
     if (heat) {
       report({ frac: 0, rate: analysisRates(opts.rate)[0], stage: 'Loading the ball model…' });
@@ -274,7 +275,7 @@ export async function runAnalysis(
           }
           const places = await seen;
           if (over) return; // the section ended (or was cancelled) while the detector was answering
-          if (places) cands = withHeat(places.map((q) => ({ x: q.x / fscale, y: q.y / fscale, p: q.p })), cands);
+          if (places) cands = withHeat(places.map((q) => ({ x: q.x / hscale, y: q.y / hscale, p: q.p })), cands);
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
           frames.push({ t: meta.mediaTime, candidates: cands });
           workMs = performance.now() - s0; // the ball step alone: the skeleton holds the video still, so it costs no frames

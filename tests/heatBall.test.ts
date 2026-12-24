@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as tf from '@tensorflow/tfjs-core';
 import '@tensorflow/tfjs-backend-cpu';
-import { HeatNet, heatPeaks, heatRates, withHeat } from '@/lib/analytics/ball/heatBall';
+import { HeatNet, heatPeaks, heatRates, heatScale, withHeat } from '@/lib/analytics/ball/heatBall';
 import { HEAT_BALL_MODEL } from '@/lib/analytics/ball/heatBallWeights';
 
 test('heatmap detector: TensorFlow.js = PyTorch on the parity fixture (within 1e-3)', async () => {
@@ -42,4 +42,10 @@ test('heatRates: only reading speeds that leave the detector time for every pict
   assert.deepEqual(heatRates(rates, 50), [0.25, 0.15, 0.1]);
   assert.deepEqual(heatRates(rates, 120), [0.1]);
   assert.deepEqual(heatRates(rates, 240), [0.1]);
+});
+
+test('heatScale: small videos are enlarged for the detector, at most twice; normal ones are as before', () => {
+  assert.equal(heatScale(640, 360), 2); assert.equal(heatScale(360, 640), 2); assert.equal(heatScale(320, 180), 2);
+  assert.equal(heatScale(848, 480), 1280 / 848);
+  for (const [w, h] of [[1920, 1080], [1280, 720], [1080, 1920], [720, 1280], [960, 540], [3840, 2160]]) assert.equal(heatScale(w, h), Math.min(1, 1280 / w), `${w}x${h}`);
 });

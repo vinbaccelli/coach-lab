@@ -90,6 +90,16 @@ export function heatRates(rates: readonly number[], ms: number): number[] {
 }
 
 /** The detector over a video, picture by picture. Keeps the last few pictures as canvases (light on phone memory). */
+/**
+ * How large the picture is made for our detector: at most 1280 wide, and a SMALL video (longer side under 960, like clips shared in a chat) is
+ * enlarged, at most twice. There a far ball is only 2-3 px wide and the detector, trained on 1280 px, misses it (KNOWN_ISSUES 132).
+ */
+export const HEAT_LONG = 1280;
+export function heatScale(w: number, h: number): number {
+  const long = Math.max(w, h);
+  return long < 960 ? Math.min(2, HEAT_LONG / long) : Math.min(1, HEAT_LONG / w);
+}
+
 export class HeatBallFinder {
   private readonly prev: HTMLCanvasElement[] = [];
   private readonly spare: HTMLCanvasElement[] = [];

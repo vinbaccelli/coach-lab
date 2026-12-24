@@ -3022,3 +3022,13 @@ was returned as `null` without a reason. Sections over 30 minutes were refused t
 **Limits.** The FIRST play at 1x is smoother but hardly closer: over 100 ms and more a tennis stroke cannot be predicted (the best linear predictor fitted on our clips gains 10 to 30%). For that: play it once slowly, play it again, or AI Track.
 **Cost.** The canvas is drawn for every picture instead of for every result: about 30 instead of 20 ms of page time per second; on a test machine without a graphics chip 2.8% instead of 0.7% of the pictures dropped at 1x. To check on an iPhone.
 **Still open.** The live detector picks the biggest or surest person: at the start of IMG_6705 that is not the player.
+
+## 132 — AI Analytics: on a small video (640x360) many balls are missed (IMPROVED, not checked on a phone)
+
+**What.** Clips shared in a chat are often 640x360. There a far ball is only 2-3 px wide, and our detector was trained on pictures 1280 px wide. The app gave it the small picture as it is.
+**Also wrong in our own reports:** the exam on the green court always enlarged that 640x360 film twice, the app did not. The numbers given for it (62 right, 2 wrong, 26 of 50 landings) were therefore better than what the app did (50, 1, 19).
+**Fix.** `heatScale` (`lib/analytics/ball/heatBall.ts`): when the longer side is under 960 the picture is enlarged for the detector, at most twice. Normal videos are read exactly as before.
+**Measured** (150 moments and 50 landings of a court never trained on, shipped network, outside the browser): own size 50 right / 1 wrong, 19 landings; enlarged with bilinear smoothing 61 right / 3 wrong, 24 landings.
+**Cost.** A small video now takes the detector as long as a 1280x720 one (four times the picture points).
+**The class of mistake:** an exam that prepares its pictures differently from the app.
+**Still open.** The network itself is being trained on such pictures; far landings stay the weak spot.
