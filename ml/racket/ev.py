@@ -9,6 +9,7 @@ def decode(pr,view=VIEW):  # pr: 4 x (O*O+1) belief -> 4x3 (x,y in cells, certai
         d=(xx-x)**2+(yy-y)**2; w=m*(d<=6.3); t=w.sum()+1e-9; px,py=(w*xx).sum()/t,(w*yy).sum()/t
         out[j]=px,py,m[(xx-px)**2+(yy-py)**2<=R*R*1.15].sum()
     return out
+MAPS=np.float16  # the belief maps are kept small while scoring; export_web.py asks for full precision
 def infer(net,C,fr,tta=True,maps=False,bs=32,view=VIEW,ctr=None):
     net.eval(); P=[];Q=[]
     with torch.no_grad():
@@ -19,7 +20,7 @@ def infer(net,C,fr,tta=True,maps=False,bs=32,view=VIEW,ctr=None):
                 q=net(x.flip(3))[0].softmax(2); q=torch.cat([q[:,:,:-1].reshape(-1,4,O,O).flip(3).flatten(2),q[:,:,-1:]],2); p=(p+q)/2
             for a,M in zip(p.numpy(),Ms):
                 d=decode(a,view); I=np.linalg.inv(M); u=(d[:,:2]+.5)/O*2*Z-.5; P.append(np.concatenate([app(I,u),d[:,2:]],1))
-                if maps: Q.append(a.astype(np.float16))
+                if maps: Q.append(a.astype(MAPS))
     return (np.array(P),np.array(Q)) if maps else np.array(P)
 def score(P,lab,clip,thr=.5,fr=None):
     """P: frame -> 4x3 (x,y,certainty; nan = nothing). """

@@ -42,7 +42,7 @@ if __name__ == '__main__':
     if sys.argv[1:] != ['fixture']: sys.exit()
     import torch, cv2, join as J, ev, data as D, pack as K
     from rnet import *
-    J.RAT = tuple(rat)
+    J.RAT = tuple(rat); ev.MAPS = np.float32
     def net(n): m = Net(); m.load_state_dict(K.unpack(dict(np.load(f'{HERE}/weights/{n}.npz')))); return m.eval()
     A, B = net('wide'), net('zoom')
     # a made-up film: plain court with two lines, a grey stick man that stands still and our own drawn racket turning around his hand
