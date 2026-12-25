@@ -10,6 +10,8 @@
  */
 import { applyH, COURT_LENGTH, COURT_POINTS, SINGLES_WIDTH, solveHomography, type Calibration, type CourtPointName, type Mat3, type Pt } from '@/lib/analytics/calibration/court';
 
+import { believable, realCamera } from '@/lib/analytics/calibration/realCamera';
+
 const NET_Y = COURT_LENGTH / 2;
 /** Net post (singles stick) 0.914 m outside the singles sideline, top 1.07 m; the net's centre strap holds it at 0.914 m. */
 export const NET_POST_OFFSET = 0.914;
@@ -66,6 +68,8 @@ export interface CameraCalibration {
   raisedRmsPx: number | null;
   /** The mark to redo: with 6+ floor marks the one whose removal fits the rest best, else the largest residual. */
   worst: { name: MarkName; px: number };
+  /** A camera that can exist was fitted (realCamera.ts; only when the picture size was given): flights may be tied to their landing. */
+  real?: { focal: number; place: [number, number, number]; rmsPx: number };
   /** The posts that were marked: their distance outside the singles sideline (m). */
   postOffset: number;
 }
@@ -104,7 +108,23 @@ const totalError = (c: CameraCalibration) => c.rmsPx ** 2 * c.floorMarks + (c.ra
  * The camera from the marks. The posts can be the singles sticks or the net's own posts further out: both are fitted and the one that
  * agrees with the other marks is kept (the singles sticks when the marks cannot tell).
  */
-export function calibrateCamera(marks: Mark[]): CameraCalibration | null {
+export function calibrateCamera(marks: Mark[], size?: { w: number; h: number }): CameraCalibration | null {
+  const c = fromMarks(marks);
+  if (!c || !size) return c;
+  // The net marks lie in one plane: the height direction found from them alone can belong to a camera that cannot exist, and then every ball speed and
+  // height is wrong although the marks fit (KNOWN_ISSUES 140). A real camera needs no net marks, and none at all is better than an impossible one.
+  const fits = [NET_POST_OFFSET, DOUBLES_POST_OFFSET].map((post) => { const at = marks.map((m) => ({ ...markWorldAt(m.name, post), image: m.image })); return { post, at, cam: realCamera(at, c.toImage, size) }; });
+  const [singles, doubles] = fits, { post, at, cam } = singles.cam && doubles.cam && doubles.cam.rmsPx < 0.9 * singles.cam.rmsPx ? doubles : singles;
+  if (!cam || !believable(cam, size) || cam.rmsPx > REAL_MAX_MISS * Math.max(size.w, size.h)) return { ...c, P: null, raisedRmsPx: null };
+  // The floor map belongs to the same posts (their bases are floor marks).
+  const base = post === c.postOffset ? c : calibrateWithPosts(marks, post) ?? c;
+  const up = at.filter((m) => m.z > 0), miss = up.map((m) => { const q = projectPoint(cam.P, m); return q ? (q.x - m.image.x) ** 2 + (q.y - m.image.y) ** 2 : 0; });
+  return { ...base, P: cam.P, raisedRmsPx: up.length ? Math.sqrt(miss.reduce((s, v) => s + v, 0) / up.length) : null, real: { focal: cam.focal, place: cam.place, rmsPx: cam.rmsPx } };
+}
+/** The real camera may miss the marks by this share of the picture's longer side (6 px of 1280); more: a cropped picture or a very bent lens. */
+const REAL_MAX_MISS = 0.005;
+
+function fromMarks(marks: Mark[]): CameraCalibration | null {
   const singles = calibrateWithPosts(marks, NET_POST_OFFSET);
   if (!marks.some((m) => m.name.startsWith('net_left') || m.name.startsWith('net_right'))) return singles;
   const doubles = calibrateWithPosts(marks, DOUBLES_POST_OFFSET);

@@ -3109,10 +3109,30 @@ On the clip it never saw: a part missing in 0 of 10 pictures (5 before), lost in
 
 ---
 
-## 139 — Our own skeleton loses the hitting arm in the fast part of a forehand (OPEN, switch OFF, `?try=skeleton`)
+## 139 — Our own skeleton lost the hitting arm in the fast part of a forehand (FIXED, switch still OFF, `?try=skeleton`)
 
 **Found:** 2026-12-25 on IMG_3904, by eye, in the app and in Node on the original film.
 
-**Root cause.** Not known yet: the network's places or their joining over time. The exam of the training side (99% of wrists within 10%) did not show it.
+**Root cause.** With the back turned the network names the arms the wrong way round for some pictures, and the joining followed shoulder, elbow and wrist one by one, so it changed sides in the middle of the swing.
+The exam of the training side did not show it: hardly any label fell in the 10 pictures of a swing.
 
-**Until solved** it must not replace today's detector. See docs/OWN_SKELETON.md.
+**Fix.** The joining follows whole arms and legs (`lib/ownSkeleton/join.ts`). See docs/OWN_SKELETON.md.
+
+**Still open.** For a few pictures around the hit the hitting shoulder sits on the other shoulder. No iPhone was measured.
+
+---
+
+## 140 — AI Analytics from behind: ball speeds and net clearances wrong or impossible although every court mark fits (FIXED for analysed videos, checked against SwingVision's numbers, not against a radar)
+
+**Found:** 2026-12-25, comparing with the speeds SwingVision shows on an unseen green court.
+
+**Root cause.** The camera's height direction was worked out from the net marks alone. They lie in one plane, so the result could be a camera that cannot exist (there: inside the court, pixels three times wider than high).
+Then a flight was fitted to pixels alone, which hardly tells distance: it could start 20 m outside the court. Where no flight fitted, "contact to bounce" sometimes took the other player's bounce: "7 km/h".
+
+**Fix.** `realCamera.ts`: a real camera (square pixels, the middle of the picture, one focal length) from 4 or more floor marks; the net marks are no longer needed. `flightLanding.ts`: the flight is tied to its landing, or to the hit when no landing was seen, with air drag and spin;
+flights that cannot be a rally shot show nothing.
+
+**Measured.** Green court, 20 flights: before, the free fit gave 0.4 to 20 times SwingVision's speed; now correlation 0.85, median difference 12 km/h, median ratio 1.10 (the test guessed the moment of the hit). Two of the owner's videos of the same court give the same camera place to 0.1 m.
+IMG_6664: 11 of 17 strokes get a speed (91 to 147 km/h) and a net clearance (0.3 to 1.4 m), before 0 believable ones.
+
+**Still open.** Not checked against a radar. SwingVision's numbers are themselves estimates. A cropped video has its middle somewhere else: then no height is said at all. When many far balls are missed (IMG_6705) most strokes stay without a number.

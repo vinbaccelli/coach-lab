@@ -181,7 +181,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const court = st.court;
   // A camera held by hand has a court per picture (?try=court). The coach's own marks always win: then all is as before.
   const track = court.marks.length ? undefined : result?.courtTrack;
-  const cal = useMemo(() => (track ? steadyCalibration(track) : calibrateCamera(court.marks)), [court.marks, track]);
+  const cal = useMemo(() => (track ? steadyCalibration(track) : calibrateCamera(court.marks, result ? { w: result.w, h: result.h } : undefined)), [court.marks, track, result]);
   // The marking dialog: closed, or open (for an effect that needs it, turned on once the marks allow it).
   // Undo history of Fix the ball / Contact and bounce: here, not in FixBallControls, which unmounts when both are off.
   const [fixPast, setFixPast] = useState<ManualBall[]>([]);

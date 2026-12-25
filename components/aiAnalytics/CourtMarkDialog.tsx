@@ -208,7 +208,7 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
 
   const undo = () => setMarks((ms) => ms.slice(0, -1));
   const quality = cal
-    ? `${cal.floorMarks} floor marks, average error ${cal.rmsPx.toFixed(1)} px${cal.P ? `; net height: ${cal.raisedMarks} marks, error ${cal.raisedRmsPx!.toFixed(1)} px` : '; net height: mark 2 or more net tops'}`
+    ? `${cal.floorMarks} floor marks, average error ${cal.rmsPx.toFixed(1)} px${cal.P ? `; net height: ${cal.raisedMarks} marks, error ${(cal.raisedRmsPx ?? 0).toFixed(1)} px` : '; net height: mark 2 or more net tops'}`
     : netPair ? 'Net marked (approximate net clearance). Save now, or add court points for the exact one.' : `${marks.filter((m) => markWorld(m.name).z === 0).length} floor marks: 4 are needed for the court, or just the net's centre top and bottom`;
   const redo = cal && cal.worst.px > 4 ? `Check: ${MARK_LABELS[cal.worst.name]} (${cal.worst.px.toFixed(0)} px off). Drag it to the right place.` : null;
 

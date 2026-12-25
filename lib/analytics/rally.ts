@@ -14,6 +14,7 @@ import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { StrokeKind } from '@/lib/analytics/shots';
 import { applyH, COURT_LENGTH, SINGLES_WIDTH, type Pt } from '@/lib/analytics/calibration/court';
 import { asFloorCalibration, projectPoint, type CameraCalibration } from '@/lib/analytics/calibration/camera';
+import { flightBelievable, flightFromHit, flightToLanding, pathNetCrossing } from '@/lib/analytics/flightLanding';
 import { arcAt, arcSpeedKmh, fitFlight, netCrossing, NET_Y, type PixelObs } from '@/lib/analytics/flight3d';
 import { estimateSpeed, hitToBounceSpeed } from '@/lib/analytics/speed';
 import { contactHeightM, maxHeightFromFlightTime } from '@/lib/analytics/maxHeight';
@@ -67,6 +68,8 @@ export interface RallyStats {
 
 /** A side-view speed below this is a back view read as a side view, not a shot (see rallyInsights). */
 export const MIN_SIDE_KMH = 30;
+/** How far the fitted flight may miss the ball's places (px rms): 3 px in a 1280 px picture. */
+const flightMissPx = (a: AnalyticsResult) => Math.max(2, (3 * Math.max(a.w, a.h)) / 1280);
 /** A flight is looked at for at most this long (real seconds): see shotWindow in lib/analytics/manualBall.ts. */
 const MAX_FLIGHT = 2.6;
 /** A "bounce" this close to a hit (real seconds) is the racket. */
@@ -103,7 +106,19 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
 
     let speedKmh: number | null = null, speedSource: SpeedSource | null = null;
     let clearanceCm: number | null = null, crossing: ShotInsight['crossing'] = null, clearanceApprox = false;
-    if (cal?.P && obs.length >= 6) {
+    // A real camera and a bounce on the court: the flight is tied to its landing (flightLanding.ts). The free fit below is only for a camera without a size.
+    if (cal?.P && cal.real) {
+      const ground = bounce && floor ? applyH(floor.toCourt, { x: bounce.x, y: bounce.y }) : null;
+      const fl = ground ? flightToLanding(cal.P, obs, { t: bounce!.t, x: ground.x, y: ground.y }, s.t, k, flightMissPx(a)) : null;
+      // The landing was not seen, or does not fit: from the hit, whose place the player's feet and body give (the ball is hit a little in front of them).
+      const own = !fl && feetOnCourt ? flightFromHit(cal.P, flightPixels(a, s.t, limit), { t: s.t, x: feetOnCourt.x, y: feetOnCourt.y + (hitterNear ? 0.4 : -0.4), z: contactHeightM(s.contactHeight) }, k, flightMissPx(a)) : null;
+      const flight = fl && fl.speedKmh > 10 && fl.speedKmh < 260 ? fl : own && flightBelievable(own) ? own : null;
+      if (flight) {
+        speedKmh = flight.speedKmh; speedSource = '3d';
+        const c = pathNetCrossing(flight.path), img = c ? projectPoint(cal.P, { x: c.x, y: NET_Y, z: c.z }) : null;
+        if (c && Math.abs(c.clearance) < 6) { clearanceCm = c.clearance * 100; if (img) crossing = { t: c.t, image: img }; }
+      }
+    } else if (cal?.P && obs.length >= 6) {
       const fit = fitFlight(cal.P, obs, k);
       if (fit) {
         const kmh = arcSpeedKmh(fit.arc, obs[0].t);
@@ -124,8 +139,9 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       if (sp && sp.kmh !== null && sp.tier !== 'unavailable' && sp.kmh >= MIN_SIDE_KMH) { speedKmh = sp.kmh; speedSource = 'side'; }
     }
     if (speedKmh === null && floor) {
-      const hb = hitToBounceSpeed(s.t, s.feet, bounces, floor, MAX_FLIGHT, k);
-      if (hb.kmh !== null) { speedKmh = hb.kmh; speedSource = 'bounce'; }
+      // With a real camera only the bounce of THIS shot counts, and nothing slower than a real shot is said ("10 km/h" was the other player's bounce).
+      const hb = hitToBounceSpeed(s.t, s.feet, cal?.real ? (bounce ? [bounce] : []) : bounces, floor, MAX_FLIGHT, k);
+      if (hb.kmh !== null && (!cal?.real || hb.kmh >= MIN_SIDE_KMH)) { speedKmh = hb.kmh; speedSource = 'bounce'; }
     }
 
     // No camera fit (the court is not marked) but the net's centre is: the approximate clearance from the flight time.
