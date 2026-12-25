@@ -8,7 +8,8 @@
 import type * as TF from '@tensorflow/tfjs-core';
 
 export interface HeatLayer { dw: boolean; k: number; s: number; cin: number; cout: number; w: string; b: string }
-export interface HeatModel { threshold: number; stages: Record<'a' | 'b' | 'c' | 'd' | 'e' | 'o', HeatLayer[]> }
+/** `middle`: its answer is for the MIDDLE one of the three pictures (it has seen what comes after); else for the newest. */
+export interface HeatModel { threshold: number; middle?: boolean; stages: Record<'a' | 'b' | 'c' | 'd' | 'e' | 'o', HeatLayer[]> }
 export interface HeatPeak { x: number; y: number; p: number }
 
 function f32(b64: string): Float32Array {
@@ -77,6 +78,12 @@ export function withHeat(heat: readonly HeatPeak[], others: ReadonlyArray<{ x: n
     ...others.filter((k) => !heat.some((q) => Math.hypot(q.x - k.x, q.y - k.y) < radius)).map((k) => ({ x: k.x, y: k.y, score: k.score * weight }))];
 }
 
+/** Gives the detector's places to the picture they belong to: `back` pictures before the newest one of `frames`. `toVideo` = detector px per video px. Pure. */
+export function giveHeat(frames: Array<{ candidates: Array<{ x: number; y: number; score: number }> }>, places: readonly HeatPeak[], back: number, toVideo: number): void {
+  const f = frames[frames.length - 1 - back];
+  if (f) f.candidates = withHeat(places.map((q) => ({ x: q.x / toVideo, y: q.y / toVideo, p: q.p })), f.candidates);
+}
+
 /**
  * Slower than this per picture (ms), the detector is not used. The tracker needs at least 30 pictures per second of video (measured on
  * our four back-view clips: 20 per second loses a tenth to a third of the known balls, 10 loses most); at the slowest reading speed,
@@ -103,7 +110,7 @@ export function heatScale(w: number, h: number): number {
 export class HeatBallFinder {
   private readonly prev: HTMLCanvasElement[] = [];
   private readonly spare: HTMLCanvasElement[] = [];
-  private constructor(private readonly tf: typeof TF, private readonly net: HeatNet, private readonly threshold: number, private readonly w: number, private readonly h: number) {}
+  private constructor(private readonly tf: typeof TF, private readonly net: HeatNet, private readonly model: Pick<HeatModel, 'threshold' | 'middle'>, private readonly w: number, private readonly h: number) {}
 
   /** Null when this device cannot run it (no WebGL): the caller keeps the older finders. */
   static async create(w: number, h: number): Promise<HeatBallFinder | null> {
@@ -111,11 +118,14 @@ export class HeatBallFinder {
       const [tf, , { HEAT_BALL_MODEL }] = await Promise.all([import('@tensorflow/tfjs-core'), import('@tensorflow/tfjs-backend-webgl'), import('@/lib/analytics/ball/heatBallWeights')]);
       if (tf.getBackend() !== 'webgl' && !(await tf.setBackend('webgl'))) return null;
       await tf.ready();
-      return new HeatBallFinder(tf, new HeatNet(tf, HEAT_BALL_MODEL), HEAT_BALL_MODEL.threshold, w, h);
+      return new HeatBallFinder(tf, new HeatNet(tf, HEAT_BALL_MODEL), HEAT_BALL_MODEL, w, h);
     } catch { return null; }
   }
 
-  /** The likely balls in this picture (pixels of the w x h picture), compared with the ones `lag` and 2 x `lag` pictures ago. */
+  /** How many pictures ago the picture was that step(.., lag) answers for. */
+  back(lag: number): number { return this.model.middle ? Math.max(1, lag) : 0; }
+
+  /** The likely balls (pixels of the w x h picture) from this picture and the ones `lag` and 2 x `lag` pictures ago; for the picture back(lag) ago. */
   async step(source: CanvasImageSource, lag: number): Promise<HeatPeak[]> {
     const { tf, w, h } = this, L = Math.max(1, lag), c = this.spare.pop() ?? document.createElement('canvas');
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -128,7 +138,7 @@ export class HeatBallFinder {
         const x = tf.div(tf.concat([this.prev[n - 1 - 2 * L], this.prev[n - 1 - L], c].map((q) => tf.browser.fromPixels(q)), 2), 255) as TF.Tensor3D;
         return this.net.logits(tf.expandDims(tf.pad(x, [[0, H - h], [0, W - w], [0, 0]]), 0) as TF.Tensor4D);
       });
-      try { out = heatPeaks(await z.data(), W / 2, H / 2, this.threshold).filter((q) => q.x < w && q.y < h); } finally { z.dispose(); }
+      try { out = heatPeaks(await z.data(), W / 2, H / 2, this.model.threshold).filter((q) => q.x < w && q.y < h); } finally { z.dispose(); }
     }
     while (this.prev.length > 2 * L + 1) this.spare.push(this.prev.shift()!);
     this.spare.length = Math.min(this.spare.length, 1);

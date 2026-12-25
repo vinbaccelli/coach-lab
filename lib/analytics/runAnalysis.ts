@@ -26,7 +26,7 @@ import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
 import { ColorBallFinder } from '@/lib/analytics/ball/colorBlob';
 import { verifyCandidates } from '@/lib/analytics/ball/ballVerifier';
 import { FarBallFinder } from '@/lib/analytics/ball/farBall';
-import { HEAT_MAX_MS, HeatBallFinder, heatRates, heatScale, withHeat } from '@/lib/analytics/ball/heatBall';
+import { giveHeat, HEAT_MAX_MS, HeatBallFinder, heatRates, heatScale } from '@/lib/analytics/ball/heatBall';
 import { SMALL_MAX_W } from '@/lib/analytics/ball/smallBall';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { ballTurnsOnly, sureBall } from '@/lib/analytics/ball/ballPieces';
@@ -277,9 +277,10 @@ export async function runAnalysis(
           }
           const places = await seen;
           if (over) return; // the section ended (or was cancelled) while the detector was answering
-          if (places) cands = withHeat(places.map((q) => ({ x: q.x / hscale, y: q.y / hscale, p: q.p })), cands);
           prev.push(rgba); while (prev.length > 2 * MAX_DETECTION_LAG) prev.shift();
           frames.push({ t: meta.mediaTime, candidates: cands });
+          // Every picture that reaches heat.step gets one place in `frames`, so counting back finds the picture the answer is for.
+          if (places && heat) giveHeat(frames, places, heat.back(lag), hscale);
           workMs = performance.now() - s0; // the ball step alone: the skeleton holds the video still, so it costs no frames
           if (external) {
             // AI Track's frame-exact skeleton: read, never detected here (no pause, no model).

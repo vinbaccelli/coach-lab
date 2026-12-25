@@ -1,6 +1,6 @@
 """Export our heatmap detector (heatmap.py) for the app: batch-norm folded into the convolutions, float32 base64, TensorFlow.js
 layout. Writes lib/analytics/ball/heatBallWeights.ts and the parity fixture for tests/heatBall.test.ts.
-usage: HEAT=lite python heat_export.py net.pt|net.q8 [threshold]"""
+usage: HEAT=lite [MID=1] python heat_export.py net.pt|net.q8 [threshold]   MID=1: the net was trained to answer for the middle picture"""
 import base64, json, os, sys
 import numpy as np, torch
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); import heatmap as H
@@ -18,7 +18,7 @@ for name in 'abcde':
 w = net.o.weight.detach().numpy(); stages['o'] = [{'dw': False, 'k': 1, 's': 1, 'cin': w.shape[1], 'cout': 1, 'w': b64(w.transpose(2, 3, 1, 0)), 'b': b64(net.o.bias.detach().numpy())}]
 open(os.path.join(HERE, '../../lib/analytics/ball/heatBallWeights.ts'), 'w').write('\n'.join(['/**', ' * Our own whole-picture ball detector (ml/ball/heatmap.py -> heat_export.py): GENERATED, do not edit. Own architecture, trained from',
     ' * zero only on our own recordings plus balls we render on them (docs/BALL_MODEL_OWNERSHIP.md). Batch-norm folded in; float32 base64.', ' */',
-    "import type { HeatModel } from '@/lib/analytics/ball/heatBall';", f'export const HEAT_BALL_MODEL: HeatModel = {json.dumps({"threshold": thr, "stages": stages})};', '']))
+    "import type { HeatModel } from '@/lib/analytics/ball/heatBall';", f'export const HEAT_BALL_MODEL: HeatModel = {json.dumps({"threshold": thr, **({"middle": True} if os.environ.get("MID") == "1" else {}), "stages": stages})};', '']))
 # Parity: a synthetic 64x48 court with a moving ball over three pictures (no footage of anyone in the repository).
 rng = np.random.default_rng(3); T = np.zeros((3, 48, 64, 3), np.uint8)
 for j in range(3):

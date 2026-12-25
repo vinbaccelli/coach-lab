@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as tf from '@tensorflow/tfjs-core';
 import '@tensorflow/tfjs-backend-cpu';
-import { HeatNet, heatPeaks, heatRates, heatScale, withHeat } from '@/lib/analytics/ball/heatBall';
+import { giveHeat, HeatNet, heatPeaks, heatRates, heatScale, withHeat } from '@/lib/analytics/ball/heatBall';
 import { HEAT_BALL_MODEL } from '@/lib/analytics/ball/heatBallWeights';
 
 test('heatmap detector: TensorFlow.js = PyTorch on the parity fixture (within 1e-3)', async () => {
@@ -48,4 +48,14 @@ test('heatScale: small videos are enlarged for the detector, at most twice; norm
   assert.equal(heatScale(640, 360), 2); assert.equal(heatScale(360, 640), 2); assert.equal(heatScale(320, 180), 2);
   assert.equal(heatScale(848, 480), 1280 / 848);
   for (const [w, h] of [[1920, 1080], [1280, 720], [1080, 1920], [720, 1280], [960, 540], [3840, 2160]]) assert.equal(heatScale(w, h), Math.min(1, 1280 / w), `${w}x${h}`);
+});
+
+test('giveHeat: the answer goes to the picture it was made for, the older finders of the other pictures stay as they were', () => {
+  const frames = [0, 1, 2, 3, 4].map((t) => ({ t, candidates: [{ x: 10 * t, y: 5, score: 0.5 }] }));
+  giveHeat(frames, [{ x: 400, y: 100, p: 0.6 }], 2, 2); // found in the 2x enlarged picture, belongs to two pictures before the newest
+  assert.deepEqual(frames[2].candidates.map((q) => [q.x, q.y, +q.score.toFixed(2)]), [[200, 50, 0.9], [20, 5, 0.35]]);
+  for (const i of [0, 1, 3, 4]) assert.deepEqual(frames[i].candidates, [{ x: 10 * i, y: 5, score: 0.5 }]);
+  giveHeat(frames, [], 0, 1); // it looked and saw nothing: the older finders count less there
+  assert.equal(+frames[4].candidates[0].score.toFixed(2), 0.35);
+  giveHeat(frames.slice(0, 1), [{ x: 1, y: 1, p: 1 }], 3, 1); // the first pictures of a section: nobody to give it to, no error
 });
