@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hiddenBounces } from '@/lib/analytics/bounceBetween';
 import { flyBack, flyOn } from '@/lib/analytics/flightLanding';
-import { placeBounces, placeKey } from '@/lib/analytics/placeBounces';
+import { placeBounces, placeKey, sameAnalysis } from '@/lib/analytics/placeBounces';
 import { asFloorCalibration, calibrateCamera, markWorld, projectPoint, type MarkName } from '@/lib/analytics/calibration/camera';
 import { applyH } from '@/lib/analytics/calibration/court';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
@@ -45,4 +45,10 @@ test('added to the result: not at a known hit, replaced when the marks change, n
   const go = (r: AnalyticsResult, stop = false) => placeBounces(r, cal, 1, () => stop, () => Promise.resolve());
   const a = (await go(res([])))!; assert.deepEqual(a.ball.events.map((e) => [Math.round(e.t), !!e.placed]), [[1, false], [5, true]]); assert.equal(a.placedFor, placeKey(cal, 1));
   assert.equal((await go(res([5.02])))!.ball.events.length, 1); assert.equal(await go(res([]), true), null); assert.equal(placeKey({ ...cal, real: undefined }, 1), null);
+});
+
+test('the analysis stays the same one when bounces are added to it: the other player read meanwhile is kept', async () => {
+  const pts = rally(5, { x: 2, y: 20 }, [0.8, 19, -7], 0.2, 1), one = () => ({ w: 1280, h: 720, frames: [], shots: [], ball: { segments: [{ start: pts[0].t, end: pts[pts.length - 1].t, points: pts }], events: [] } }) as unknown as AnalyticsResult;
+  const a = one(), placed = (await placeBounces(a, cal, 1, () => false, () => Promise.resolve()))!;
+  assert.notEqual(placed, a); assert.ok(sameAnalysis(a, placed)); assert.ok(!sameAnalysis(one(), placed), 'another analysis'); assert.ok(!sameAnalysis(a, null));
 });

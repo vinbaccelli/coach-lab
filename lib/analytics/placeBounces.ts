@@ -12,6 +12,9 @@ const HIT_S = 0.12;
 /** The marks a result's added bounces belong to. */
 export const placeKey = (cal: CameraCalibration | null, slow: number): string | null => (cal?.real && cal.P ? [...cal.real.place, cal.real.focal, slow].map((v) => v.toFixed(3)).join(' ') : null);
 
+/** The same analysis, also when bounces were added to one of the two meanwhile: what was read from it (the other player) still belongs to it. */
+export const sameAnalysis = (a: Pick<AnalyticsResult, 'frames'> | null | undefined, b: Pick<AnalyticsResult, 'frames'> | null | undefined): boolean => !!a && !!b && a.frames === b.frames;
+
 /** The result with the bounces worked out for this camera, or null when it was stopped. `pause` lets the page breathe between small steps. */
 export async function placeBounces(r: AnalyticsResult, cal: CameraCalibration, slow: number, stopped: () => boolean, pause: () => Promise<void>): Promise<AnalyticsResult | null> {
   const key = placeKey(cal, slow); if (!key) return null;

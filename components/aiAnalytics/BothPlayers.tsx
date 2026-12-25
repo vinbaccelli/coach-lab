@@ -15,6 +15,7 @@ import { nearBox, PlayersError, readPlayers, type PlayersProblem, type PlayersRe
 import { playerAt, twoPlayers, type TwoPlayers } from '@/lib/analytics/players/match';
 import { drawFarSkeleton, drawPlayers, farPoseAt, layoutRects, panelLayout, playerName, playersLayout } from '@/lib/analytics/players/drawPlayers';
 import type { Contact } from '@/lib/analytics/sound/joinHits';
+import { sameAnalysis } from '@/lib/analytics/placeBounces';
 import type { Rect } from '@/lib/analytics/players/court';
 
 const WHY: Record<PlayersProblem, string> = {
@@ -37,7 +38,7 @@ export interface BothPlayers { two: TwoPlayers | null; read: PlayersResult | nul
 
 /** `on` false (the switch is off): nothing is computed and nothing is drawn. */
 export function useBothPlayers(on: boolean, result: AnalyticsResult | null, shown: AnalyticsResult | null, cal: CameraCalibration | null, manual: ManualBall, slow: number, stored: { players?: PlayersResult | null; ends?: number[] }): BothPlayers {
-  const read = on && result && stored.players?.of === result ? stored.players : null;
+  const read = on && stored.players && sameAnalysis(stored.players.of, result) ? stored.players : null;
   const ends = useMemo(() => (on ? stored.ends ?? [] : []), [on, stored.ends]);
   const two = useMemo(() => (on && shown && cal && read ? twoPlayersOf(shown, read, cal, manual, ends, slow) : null), [on, shown, cal, read, manual, ends, slow]);
   // Where both players were (shares of the picture), so that the maps are put where nobody is.
@@ -71,7 +72,7 @@ export default function BothPlayersSection({ Row, sl, videoSrc, result, cal, bot
   const [width, setWidth] = useState(0);
   const { two, read, ends } = both;
   useEffect(() => () => abort.current?.abort(), []);
-  useEffect(() => { abort.current?.abort(); setError(null); }, [videoSrc, result]);
+  useEffect(() => { abort.current?.abort(); setError(null); }, [videoSrc, result.frames]); // not on `result`: bounces are added to it while the other player is read
   const drawn = !!two;
   useEffect(() => {
     const el = wrap.current; if (!el) return;
@@ -94,7 +95,7 @@ export default function BothPlayersSection({ Row, sl, videoSrc, result, cal, bot
     setError(null); setRun({ frac: 0, stage: 'Getting ready for the other player…' });
     try {
       const r = await readPlayers(videoSrc, result, asFloorCalibration(cal), { signal: ac.signal, slow, onProgress: (frac, stage) => { if (!ac.signal.aborted) setRun({ frac, stage }); } });
-      if (!ac.signal.aborted && getAiAnalytics().result === result) setAiAnalytics({ players: r });
+      if (!ac.signal.aborted && sameAnalysis(getAiAnalytics().result, result)) setAiAnalytics({ players: r });
     } catch (e) { if (!ac.signal.aborted) setError(e instanceof PlayersError ? WHY[e.problem] : 'The other player could not be read.'); }
     finally { if (abort.current === ac) { abort.current = null; setRun(null); } }
   };
