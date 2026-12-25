@@ -3106,3 +3106,13 @@ Now: whoever stands still is painted over before the engine looks, clothes count
 On the clip it never saw: a part missing in 0 of 10 pictures (5 before), lost in 0 (2 before).
 
 **Still open.** A wedge of court between arm and racket often stays in; clay is weaker; speed and memory on an iPhone are unknown.
+
+---
+
+## 139 — Our own skeleton loses the hitting arm in the fast part of a forehand (OPEN, switch OFF, `?try=skeleton`)
+
+**Found:** 2026-12-25 on IMG_3904, by eye, in the app and in Node on the original film.
+
+**Root cause.** Not known yet: the network's places or their joining over time. The exam of the training side (99% of wrists within 10%) did not show it.
+
+**Until solved** it must not replace today's detector. See docs/OWN_SKELETON.md.

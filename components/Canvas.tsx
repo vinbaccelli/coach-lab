@@ -368,7 +368,7 @@ export interface CanvasHandle {
   discardBakeCapture: () => void;
   /** Finish the tracking pass (applies offline outlier repair + zero-lag
    *  smoothing); returns the number of samples kept (0 = failed). */
-  finishBakeCapture: (range: { start: number; end: number }, opts?: { splitGapSec?: number; locked?: boolean }) => number;
+  finishBakeCapture: (range: { start: number; end: number }, opts?: { splitGapSec?: number; locked?: boolean; joined?: boolean }) => number;
   clearBakedTrack: () => void;
   /** Forget the tracked sections that touch [start, end] (AI Analytics: a pass that read a frozen picture, KNOWN_ISSUES 116). */
   dropBakedRange: (start: number, end: number) => void;
@@ -4218,10 +4218,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         // Locked-player pass only: one track per stretch the player was in view,
         // so a stretch where they were not stays EMPTY (the lookup would snap
         // across a hole inside one track). Without opts: exactly as before.
+        // `joined` (?try=skeleton): our own skeleton is already joined over time; smoothing it again would only blur it.
         if (opts?.splitGapSec !== undefined) {
           const segs = splitAtGaps(kept, opts.splitGapSec).filter((g) => g.length >= 2);
           if (!segs.length) return 0;
-          const made = segs.map((g) => ({ samples: refineBakedTrack(g), start: g[0].t, end: g[g.length - 1].t, locked: opts.locked }));
+          const made = segs.map((g) => ({ samples: opts.joined ? g : refineBakedTrack(g), start: g[0].t, end: g[g.length - 1].t, locked: opts.locked }));
           bakedTracksRef.current = [
             ...bakedTracksRef.current.filter((b) => b.end < range.start - 0.05 || b.start > range.end + 0.05),
             ...made,

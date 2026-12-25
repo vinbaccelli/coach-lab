@@ -1,0 +1,31 @@
+# AngleMotion's own skeleton: (25 December 2026, in AI Track behind `?try=skeleton`, OFF, EXPERIMENTAL)
+
+**Checked again in the app, 25 December: not better than today's detector yet.** On 20 evenly spread pictures of IMG_3904 (4 s, by eye) both are equally good while the player moves calmly.
+In the forward swing of the forehand (film time 3.85 to 4.0 s) ours loses the hitting arm or names it left; today's detector keeps it. The same in Node on the original film, so it is the model or its joining, not the wiring.
+The 99% below comes from the labels of the training side and does not show this. It gives no heel and toe points, so Foot Lines stay off.
+
+**What it is.** A small net of our own design (854,905 numbers), trained from zero on our own clips. 1,096 pictures were labelled by eye; the 96 of IMG_3904 were kept out of training. No outside weights, data or labels. It follows the near player by itself and joins the pictures over time.
+**These weights (round 6, skel_r6)** have SEEN IMG_6768, IMG_6705, IMG_6664, CLAY_back, CLAY_side. NEVER seen: IMG_3904, IMG_6490. Scores on the seen clips prove nothing; judge only on the unseen ones.
+
+**The one final test: IMG_3904** (closed until the net was chosen; 96 labelled pictures, today's detector shows a skeleton in 83 of them; wrists etc. within 5% / 10% of the player's height; same 83 pictures):
+| | wrists | elbows | shoulders | ankles | swapped joints |
+|---|---|---|---|---|---|
+| ours, crop given, joined | 90 / 99 | 90 / 98 | 95 / 100 | 100 / 100 | 1 of 484 |
+| today | 67 / 88 | 77 / 90 | 75 / 98 | 77 / 98 | 19 of 484 |
+This TypeScript follower alone with the packed weights, all 96 pictures: wrists 86 / 98, elbows 90 / 97, swaps 3 of 557, never lost in 1,320 pictures.
+IMG_3904 shows the player much larger (368 px) than the other clips (150-270 px): it is an easy clip.
+
+**Exam of the same recipe** (a separate net per clip that never saw it, one more round after round 3/4; joined; within 10%; same pictures as today's detector):
+| | wrists ours / today | elbows | ankles | swapped joints ours / today |
+|---|---|---|---|---|
+| IMG_6768 | 96 / 78 | 98 / 83 | 99 / 94 | 7 / 64 of 731 |
+| IMG_6705 | 94 / 81 | 93 / 79 | 99 / 99 | 14 / 63 of 746-747 |
+| IMG_6664 | 97 / 80 | 98 / 84 | 99 / 97 | 5 / 49 of 874-875 |
+| CLAY_back (all labelled pictures) | 52 / no result | 75 / - | 97 / - | 99 / - of 931 |
+The labels are ours, so these are not independent marks. Mirroring was used at test in the exam, not in the TypeScript runs.
+
+**Limits.** Serves filmed from the side with the arm up (almost none in training): wrists only about half right. Search from nothing on clay: 16 of 24 pictures; above 75% sureness never wrong there. In whole-clip runs with nets that never saw the clip: IMG_6768 never lost; CLAY_back 5 losses in 2,509 pictures, 96.9% on the player. Clips at other rates than 60/s, other phones, two near players: not tested. No iPhone was measured.
+**Cost.** 303 million multiply-adds per picture; 105 ms per picture in Node on one free core including the picture cut (230-290 ms when the machine is busy); about 1.2 s in Chromium without a graphics chip. One search = about 100 pictures' worth. Graphics memory 0.6-0.75 GB at its highest in Chromium. Files 0.9 MB. A net half as heavy (157 million) was tried: same within 10% on IMG_6705, but 71 instead of 78-80 within 5%; a second round did not help it.
+**Checks.** Joining equals join.py to 1e-11 px on 700 pictures with two cuts; net and cut equal the made-up picture; browser equals Node to 0.001 px on 55 pictures (before the search was cut in tiles); a browser run with a scene cut: 16 of 16 pictures, no loss; 12 tests (test/ownSkeleton.test.ts).
+
+**In the app.** `lib/ownSkeleton/`, called by AI Track (`app/analysis/page.tsx`, `lib/ownSkeleton/pass.ts`) at 60 pictures a second. When it cannot run, is slower than 0.4 s per picture, does not find the player or follows somebody else than the locked player, today's skeleton does the section.

@@ -1823,6 +1823,29 @@ function Home() {
         poseDbg.event(`AI Track timing: presented frame vs asked time · mean ${mean >= 0 ? '+' : ''}${mean.toFixed(1)} ms · max ${max.toFixed(1)} ms over ${offsetsMs.length} samples (${noFrameTime} without a frame time) · tagged with ${tagPresented ? 'the presented frame time (?tag=presented)' : 'the asked time'}`); // TEMP-DEBUG-POSE
       };
 
+      // OUR OWN SKELETON (?try=skeleton, docs/OWN_SKELETON.md). Whenever it cannot do the section, today's skeleton below does it, as before.
+      if (tryFeature('skeleton')) {
+        const { ownSkeletonPass } = await import('@/lib/ownSkeleton/pass');
+        setProcessingStatus('AI Track: starting our own skeleton…');
+        const lock = lockForPass(AI_TRACK_USE_LOCK, skeletonLockedRef.current, canvasRef.current?.getLockTarget?.() ?? null), t0 = performance.now();
+        const own = await ownSkeletonPass({
+          video: v, start, end, fps: 60, lock, // the joining over time was made at 60 pictures a second; at 30 it loses fast arms
+          seek: async (t) => tagFor(await seekTo(t), t), stopped: () => precisionAbortRef.current,
+          onFrac: (f) => { onFrac?.(f); setProcessingStatus(`AI-tracking with our own skeleton… ${Math.round(f * 100)}%`); },
+        }).catch((e) => { console.warn('[own skeleton]', e); return { poses: null, why: 'an error' }; });
+        if (precisionAbortRef.current) return 0;
+        console.log(`[own skeleton] ${own.poses ? `${own.poses.length} pictures in ${Math.round(performance.now() - t0)} ms` : `not used: ${own.why}`}`);
+        if (own.poses) {
+          passFinalRef.current = null; lockNoteRef.current = null;
+          canvasRef.current?.startBakeCapture?.(false);
+          for (const q of own.poses) canvasRef.current?.addBakeSample?.(q.t, q.kps);
+          const kept = canvasRef.current?.finishBakeCapture?.({ start, end }, { splitGapSec: TRACK_GAP_SPLIT_SEC, locked: !!lock, joined: true }) ?? 0;
+          passFinalRef.current = kept >= 2 ? `AI Track ready with our own skeleton: ${kept} poses. Play at any speed.` : null;
+          return kept;
+        }
+        setProcessingStatus(`Our own skeleton was not used (${own.why}). Using the usual one…`);
+      }
+
       // The FIRST seek of the pass is the longest (the playhead is wherever the coach left it) and
       // the probe taken right after it is the track's first sample AND the seed of the crop tracker.
       // It used to wait only for 'seeked', not for the painted frame like every other sample (the

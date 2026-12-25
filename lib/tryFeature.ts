@@ -3,7 +3,7 @@
  * Remembered until the tab is closed (the address changes while the app is used); ?try=none forgets it. Never on without the address.
  */
 const KEY = 'am_try';
-export type TryName = 'sound' | 'court' | 'live' | 'ahead' | 'match' | 'players' | 'racket' | 'cut';
+export type TryName = 'sound' | 'court' | 'live' | 'ahead' | 'match' | 'players' | 'racket' | 'cut' | 'skeleton';
 
 /** Pure: which names an address asks for; null = the address says nothing about it. */
 export function tryNames(search: string): string[] | null {
