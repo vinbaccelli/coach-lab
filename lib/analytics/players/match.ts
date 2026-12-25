@@ -20,7 +20,7 @@ export function playerAt(side: Side, t: number, ends: readonly number[] = []): P
 export interface PlayerHit { id: number; t: number; side: Side; player: PlayerId; kind: StrokeKind; /** Of the one who hit, and of the other one at the same moment. */ stand: Stand | null; other: Stand | null; /** Heard, not only worked out from the rhythm. */ heard: boolean }
 export interface Landing { hit: number; t: number; player: PlayerId; image: Pt; court: Pt; inside: boolean }
 export interface PlayerRow { player: PlayerId; hits: number; forehands: number; backhands: number; landed: number; landedIn: number; /** Middle distance behind their own baseline at their hits (m; negative = inside the court). */ behindM: number | null }
-export interface TwoPlayers { hits: PlayerHit[]; landings: Landing[]; rows: [PlayerRow, PlayerRow] }
+export interface TwoPlayers { hits: PlayerHit[]; landings: Landing[]; rows: [PlayerRow, PlayerRow]; /** Hits heard from the far side at which nobody swung: the picture says no. Not counted. */ refused: number[] }
 
 export interface FarRead { poses: PoseSample[]; /** Per far hit, in order: the stroke, and false when it was not the opponent's (a coach's feed). */ strokes: Array<{ t: number; kind: StrokeKind; theirs: boolean }> }
 
@@ -59,5 +59,5 @@ export function twoPlayers(o: { cal: Calibration; contacts: readonly Contact[]; 
     const d = mine.flatMap((h) => (h.stand ? [h.side === 'near' ? -h.stand.court.y : h.stand.court.y - COURT_LENGTH] : [])).sort((a, b) => a - b);
     return { player, hits: mine.length, forehands: mine.filter((h) => h.kind === 'forehand').length, backhands: mine.filter((h) => h.kind === 'backhand').length, landed: land.length, landedIn: land.filter((l) => l.inside).length, behindM: d.length ? d[d.length >> 1] : null };
   };
-  return { hits, landings, rows: [row('A'), row('B')] };
+  return { hits, landings, rows: [row('A'), row('B')], refused: o.contacts.filter((c) => c.who === 'far' && readOf(c.t)?.theirs === false).map((c) => c.t).sort((a, b) => a - b) };
 }

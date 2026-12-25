@@ -12,7 +12,8 @@ import { landmarksToKeypoints, type PoseModel } from '@/lib/mediapipePose';
 import type { Box, DetectPose } from '@/lib/analytics/players/follow';
 import type { Kp } from '@/lib/analytics/shots';
 
-const PX = 512;
+/** The engine looks at 256 px inside; a far body is 25-130 px of video. 512 found not one body more. */
+const PX = 320;
 /** Far apart in the engine's own clock: its smoothing between pictures must not pull one body towards the last one. */
 const STEP_MS = 1000;
 /** Slower than this on the graphics chip: the processor is tried too. */
@@ -20,6 +21,18 @@ const SLOW_MS = 90;
 
 /** A picture (or part of one) as a canvas: video px = x + column / scale. */
 export interface SeedBody { image: HTMLCanvasElement; box: Box }
+
+/** Is there a graphics chip, or does the browser only pretend (then the processor is faster, and trying costs seconds and memory)? Not told = yes. */
+function realGpu(): boolean {
+  try {
+    const c = document.createElement('canvas'); c.width = 1; c.height = 1;
+    const g = c.getContext('webgl2') ?? c.getContext('webgl');
+    if (!g) return false;
+    const d = g.getExtension('WEBGL_debug_renderer_info'), name = String(g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER));
+    g.getExtension('WEBGL_lose_context')?.loseContext();
+    return !/swiftshader|llvmpipe|software|basic render/i.test(name);
+  } catch { return true; }
+}
 
 export class SeededPose {
   private clock = 1;
@@ -36,7 +49,7 @@ export class SeededPose {
       });
       const square = document.createElement('canvas'); square.width = PX; square.height = PX;
       const on = (lm: import('@mediapipe/tasks-vision').PoseLandmarker) => new SeededPose(lm, square, document.createElement('canvas'), seed);
-      const gpu = await make('GPU').then(on, () => null);
+      const gpu = realGpu() ? await make('GPU').then(on, () => null) : null;
       if (!gpu) return on(await make('CPU'));
       const slow = gpu.timeOne();
       if (slow <= SLOW_MS) return gpu;
@@ -59,6 +72,9 @@ export class SeededPose {
     return true;
   }
   private run() { return this.lm.detectForVideo(this.square, (this.clock += STEP_MS)).landmarks?.[0]; }
+
+  /** Another body to start from. */
+  startOn(seed: SeedBody): void { this.seed = seed; }
 
   /** Milliseconds one look takes here, once warm. */
   private timeOne(): number { this.ready(); const t0 = performance.now(); this.run(); return performance.now() - t0; }

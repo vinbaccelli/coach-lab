@@ -127,6 +127,9 @@ export default function BothPlayersSection({ Row, sl, videoSrc, result, cal, bot
                 </button>
               );
             })}
+            {two.refused.map((t) => (
+              <button key={`no-${t}`} type="button" data-testid="aa-players-refused" onClick={() => onSeek(Math.max(0, t))} style={{ ...hitRow, color: 'var(--cl-text-secondary)' }}>Heard at {t.toFixed(2)} s, not counted: the picture shows no swing</button>
+            ))}
           </details>
         </>
       )}

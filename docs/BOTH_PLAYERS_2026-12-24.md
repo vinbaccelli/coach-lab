@@ -17,7 +17,10 @@ Then: AI Analytics → mark the court → Analyze → **Both players**.
 | Who is who | `court.ts` | A player is a side of the net on the marked court. Never "the bigger one", never "nearest to where they were". |
 | Who hit | `findHitter.ts` | The person whose racket and arm move most in the 0.1 s around the hit the sound gave. |
 | The skeleton | `seededPose.ts` | The app's own engine (MediaPipe; heavy, on a phone the lighter "full"). Its person finder misses a player of 55-60 px; its joint step does not. In video mode the finder is skipped, so the engine is shown the near player first, then the far one in the same place of the square. |
-| Following | `follow.ts` | From the hit outwards, forwards and backwards. Each pose must stand on the far side, have a body's height there, be in running reach and wear the same clothes. Else the whole pose is thrown away: a hole, never a joint of somebody else. |
+| People who stand still | `standing.ts` | Line judges, ball kids, a coach at the wall. What every pixel shows most often over 15 pictures of a quarter of a minute has them in it and the player not. They are looked for once there, then painted over with the wall beside them in every picture, only on their own outline and only where the picture shows them: the engine has nobody else to jump to. Somebody whose place shows the bare wall at another time (a player waiting for a serve) is not one of them. |
+| Did an arm swing | `strokeSide.ts` | Way of the hand round the body within 0.4 s, and how much moves in the picture there. No swing: the hit is not counted, and the list says "the picture shows no swing". Swing not clear: a hit without a side. |
+| Reading pictures | `framePixels.ts` | Only the piece of the picture that is needed is copied. Drawing whole pictures to a canvas left them all in the browser's cache (450 MB). Falls back to drawing when the first picture does not come out the same. |
+| Following | `follow.ts` | From the hit outwards, forwards and backwards. Each pose must stand on the far side, have a body's height there, be in running reach and have the same shirt, the same shorts and the same legs, each on its own (a body put together from two people fails on one). After a loss nothing is taken until three pictures in a row are surely them, and a place more than a body away only counts when the next hit's part is there too. Else the whole pose is thrown away: a hole, never a joint of somebody else. |
 | Place | `position.ts` | Sideways from the hit itself, depth from the lowest foot in the third of a second around it. |
 | Forehand / backhand | `strokeSide.ts` | The hands' side of the body, plus the side on which the racket moved. Not clear = unknown. |
 | Two datasets | `match.ts` | `hits` (who, when, stroke, where BOTH stood) and `landings`, joined by the hit. Either can miss without spoiling the other. |
@@ -88,3 +91,29 @@ The light model on all 48 hits: 1,808 of 1,862 pictures, nobody mixed up, 46 of 
 
 ## Blind test on an unseen court: not ready (24 December)
 See KNOWN_ISSUES 135: jumped to a line judge, lost the player at 2 of 6 real hits, 2 strokes right, 2 wrong, 4 unknown.
+
+## Second version (25 December): a line judge beside the player, hits nobody hit
+**Not yet repeated on that unseen film.** Built from its description: the owner's clips made smaller (640x360, 30 pictures a second, compressed until blurred), with a person put in who stands still
+beside the place where the player hits (in blue shirt, white trousers and red cap, or in the player's own colours). The skeleton read from the clean 1280 px clip is the truth. Light model (phones).
+
+| scenes | pictures on somebody standing | far player right in | found at the hit | stroke side right / wrong / unknown |
+|---|---|---|---|---|
+| judge where the rules were made (IMG_6768, 6705; 4 scenes, 46 hits) | 130, now 0 | 80%, now 90% | 46, now 46 | 33 / 11 / 2, now 42 / 0 / 4 |
+| judge at another place (three clips; 6 scenes, 60 hits) | 323, now 2 | 68%, now 84% | 54, now 60 | 49 / 5 / 6, now 47 / 1 / 12 |
+| nobody put in (IMG_6768, 6705; 23 hits) | 0, now 0 | 91%, now 97% | 22, now 23 | 20 / 0 / 3, now 22 / 0 / 1 |
+| **IMG_3904, kept aside until everything was frozen** (3 scenes, 21 hits) | 21, now 0 | 81%, now 95% | 17 of 18, now 18 | 18 / 2 / 1, now 18 / 0 / 3 |
+
+What is blind: only the IMG_3904 row, and its people were still put in by us. In the second row the following had not seen those places, but the limits for a swing were set with them too.
+- Invented hits while the player runs back from a real one: a stroke was named at 35 of 44, now at 5 of 44 (22 "no swing", 17 not clear). IMG_3904, kept aside: 6 of 7, now 0 of 7.
+- The old numbers count every picture, the new ones every second one between the hits.
+- The one "wrong" side is a hit at which the truth itself is unknown.
+- At full size nothing was lost: 30 of 30 hits, 99% of the pictures, sides 28 right, 0 wrong, 2 not said (heavy model, three clips).
+- Hardest: IMG_6664 made smaller, a player of 24 px in black before a dark wall. Half of the pictures, 4 of 7 sides not said.
+- **Price:** more "unknown". A two-handed stroke right in front of the body moves little beside it (IMG_6705 at 8.7 and 16.4 s) and gets no side.
+
+**Can still fail:** two people in the same colours who both WALK (only the next hit's part tells them apart); a judge who walks to another place within a quarter of a minute; a player who stays in one place for a quarter
+of a minute; an engine at under 25 px; a court on which racket and wall have nearly the same brightness (then "not clear").
+
+**Time and memory** (IMG_6705, 9 s, 3 far hits, light model, Chromium without a graphics chip, 4 cores): 40 s, now 29 s. Extra memory at the peak 780 MB, now 330 MB for a moment at the start, about 200 MB while it works.
+450 MB were whole video pictures kept by the browser after each was drawn to a canvas (`framePixels.ts`). **Not measured on a phone**; an iPhone may give its pictures in a form this cannot copy, then it draws as before.
+Between the hits the skeleton is now read 15 times a second, not 30.

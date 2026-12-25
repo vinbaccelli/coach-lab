@@ -10,15 +10,17 @@
  */
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { Calibration } from '@/lib/analytics/calibration/court';
-import { wristSpeeds, type Kp, type PoseSample } from '@/lib/analytics/shots';
+import { type Kp, type PoseSample } from '@/lib/analytics/shots';
 import { splitAtGaps } from '@/lib/aiTrackLock';
 import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
 import { bodyPx, farRect, type Rect } from '@/lib/analytics/players/court';
-import { clothesDiff, OTHER_CLOTHES, usualClothes, type Clothes, type Picture } from '@/lib/analytics/players/clothes';
-import { followFarPlayer, type FollowResult } from '@/lib/analytics/players/follow';
+import { PieceReader } from '@/lib/analytics/players/framePixels';
+import { usualClothes, type Clothes, type Picture } from '@/lib/analytics/players/clothes';
+import { followFarPlayer, isFarPlayer, sameParts, type DetectPose, type FollowResult } from '@/lib/analytics/players/follow';
 import { SeededPose, type SeedBody } from '@/lib/analytics/players/seededPose';
 import { planParts, REST_HZ, restRate, wantPicture, type Part } from '@/lib/analytics/players/plan';
-import { farHand, farStroke, reachAt, type Reach } from '@/lib/analytics/players/strokeSide';
+import { findStanding, type StillView } from '@/lib/analytics/players/standing';
+import { facingCamera, farHand, farStroke, reachAt, swingAt, type Reach } from '@/lib/analytics/players/strokeSide';
 import type { FarRead } from '@/lib/analytics/players/match';
 
 export interface PlayersResult extends FarRead {
@@ -27,7 +29,7 @@ export interface PlayersResult extends FarRead {
   /** Pictures looked at and pictures with the far player found. */
   looked: number; found: number;
   msPerLook: number; ms: number;
-  /** Pictures a second between the hits: 30 = all, 8 = this device is slow, so the full skeleton is only around the hits. */
+  /** Pictures a second between the hits: 15, or 8 = this device is slow, so the full skeleton is only around the hits. */
   restHz: number;
 }
 export type PlayersProblem = 'no sound' | 'no court' | 'no engine' | 'no near player' | 'frozen';
@@ -38,13 +40,8 @@ const BUDGET_MS = 90_000;
 /** A far body is kept at most this tall (px): a 4K clip needs no more, and a phone's memory is saved. */
 const KEEP_PX = 130;
 const STALL_MS = 4000;
-/**
- * A hit of theirs needs an arm at least this fast (shoulder-to-hip lengths a second), else it is a coach's feed or a sound from elsewhere. Measured: 41 real
- * strokes 7.8-15.6, a feed while they stood waiting 2.3.
- */
-export const ARM_MIN = 5;
-/** Half speed: at most 30 pictures a second are kept, and nothing else runs while the clip plays. */
-const PLAY_RATE = 0.5;
+/** Half speed around a hit, where 30 pictures a second are kept; between the hits half as many are enough to follow somebody running, and the clip plays at its own speed. */
+const PLAY_RATE = 0.5, BETWEEN_HZ = 15;
 
 const aborted = () => new DOMException('Cancelled', 'AbortError');
 
@@ -79,7 +76,7 @@ function waitSeek(v: HTMLVideoElement, t: number): Promise<void> {
 }
 
 /** Plays [from, to] and hands every presented picture to `take`, at its own time. Ends by itself when no picture comes any more. */
-function playThrough(v: HTMLVideoElement, from: number, to: number, rate: number, take: (t: number) => void, signal?: AbortSignal): Promise<void> {
+function playThrough(v: HTMLVideoElement, from: number, to: number, rate: (t: number) => number, take: (t: number) => void, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     let last = performance.now(), tries = 0, over = false, watch = 0;
     const finish = (e?: unknown) => { if (over) return; over = true; window.clearInterval(watch); signal?.removeEventListener('abort', stop); v.pause(); if (e) reject(e); else resolve(); };
@@ -95,10 +92,12 @@ function playThrough(v: HTMLVideoElement, from: number, to: number, rate: number
       if (over) return;
       last = performance.now();
       if (m.mediaTime > to + 1e-3) { finish(); return; }
+      const r = rate(m.mediaTime);
+      if (v.playbackRate !== r) v.playbackRate = r;
       try { if (m.mediaTime >= from - 1e-3) take(m.mediaTime); } catch (e) { finish(e); return; }
       v.requestVideoFrameCallback(cb);
     };
-    void waitSeek(v, from - 0.05).then(() => { if (over) return; v.playbackRate = rate; v.requestVideoFrameCallback(cb); v.play().catch(finish); });
+    void waitSeek(v, from - 0.05).then(() => { if (over) return; v.playbackRate = rate(from); v.requestVideoFrameCallback(cb); v.play().catch(finish); });
   });
 }
 
@@ -108,28 +107,100 @@ export function cleanPoses(raw: readonly PoseSample[]): PoseSample[] {
   return splitAtGaps(seen, 0.2).flatMap((run) => smoothBakedTrack(run));
 }
 
-/** The faster of the two hands around a moment, or null when it could not be measured. */
-export function armSpeed(poses: readonly PoseSample[], t: number, slow = 1): number | null {
-  let top: number | null = null;
-  for (const hand of ['right', 'left'] as const) { const v = wristSpeeds([...poses], hand, 0.05); poses.forEach((p, i) => { if (v[i] !== null && Math.abs(p.t - t) < 0.2 * slow) top = Math.max(top ?? 0, v[i]! * slow); }); }
-  return top;
-}
-
-/** The strokes of the far player from what was followed around each hit. `theirs` false: nobody swung, or somebody else did. */
-export function readStrokes(parts: ReadonlyArray<{ t: number; poses: readonly PoseSample[]; follow: Pick<FollowResult, 'mover' | 'clothes'> }>, usual: Clothes | null, slow = 1): FarRead['strokes'] {
+/** The strokes of the far player from what was followed around each hit. `theirs` false: the picture says no (nobody swung, or somebody else did). */
+export function readStrokes(parts: ReadonlyArray<{ t: number; poses: readonly PoseSample[]; follow: Pick<FollowResult, 'mover' | 'clothes'> & { racket?: number | null } }>, usual: Clothes | null, slow = 1): FarRead['strokes'] {
   const reach: Array<Reach | null> = parts.map((p) => reachAt(p.poses, p.t, p.follow.mover, slow)), hand = farHand(reach);
   return parts.map((p, i) => {
-    const arm = armSpeed(p.poses, p.t, slow), swung = !!p.follow.mover && (arm === null || arm >= ARM_MIN);
-    const other = !!usual && !!p.follow.clothes && clothesDiff(usual, p.follow.clothes) > OTHER_CLOTHES;
-    return { t: p.t, kind: swung && !other ? farStroke(reach[i], hand) : 'unknown', theirs: swung && !other };
+    const swing = p.follow.mover ? swingAt(p.poses, p.t, p.follow.racket ?? null, slow) : 'no';
+    const other = !!usual && !!p.follow.clothes && !sameParts(usual, p.follow.clothes), theirs = swing !== 'no' && !other;
+    // A side is only said when an arm was seen to swing.
+    return { t: p.t, kind: theirs && swing === 'yes' ? farStroke(reach[i], hand) : 'unknown', theirs };
   });
+}
+
+/** What most parts agree the player wears (three at least): one part spent on somebody else does not count. */
+export function wornByMost(all: readonly Clothes[]): Clothes | null {
+  let best: Clothes[] = [];
+  for (const c of all) { const same = all.filter((q) => sameParts(c, q, true)); if (same.length > best.length) best = same; }
+  return best.length >= 3 ? usualClothes(best) : null;
+}
+
+/** Pictures the still view is made of, and how far apart (s). */
+const STILL_N = 15, STILL_EVERY_S = 1.1;
+
+export interface FollowedPart { part: Part; follow: FollowResult; poses: PoseSample[] }
+export interface PartsInput {
+  cal: Calibration; parts: readonly Part[]; near: readonly PoseSample[]; detect: DetectPose;
+  /** The pictures of one part, played through; and single pictures at given times. */
+  read: (p: Part) => Promise<Picture[]>; still: (times: number[]) => Promise<Picture[]>;
+  slow?: number; signal?: AbortSignal; onPart?: (i: number) => void;
+}
+/** All parts, one after the other: who stands still is found and painted over first, then the hitter is followed. The browser's part (video, engine) is handed in. */
+export async function followParts(o: PartsInput): Promise<{ done: FollowedPart[]; usual: Clothes | null; standing: number }> {
+  const slow = Math.max(1, o.slow ?? 1), done: FollowedPart[] = [];
+  const stop = () => { if (o.signal?.aborted) throw aborted(); };
+  // Who stands still, per quarter of a minute: a line judge changes place between games.
+  const span = STILL_N * STILL_EVERY_S * slow, from = o.parts.length ? Math.min(...o.parts.map((p) => p.start)) : 0, to = o.parts.length ? Math.max(...o.parts.map((p) => p.end)) : 0;
+  const blocks = Math.max(1, Math.round((to - from) / span)), views = new Map<number, Promise<StillView | null>>();
+  let standing = 0;
+  const viewAt = (t: number): Promise<StillView | null> => {
+    const b = Math.max(0, Math.min(blocks - 1, Math.floor(((t - from) / Math.max(1e-6, to - from)) * blocks))), len = (to - from) / blocks;
+    if (!views.has(b)) {
+      views.clear(); // one in memory
+      views.set(b, (async () => {
+        const pics = await o.still(Array.from({ length: STILL_N }, (_, i) => from + b * len + ((i + 0.5) * len) / STILL_N));
+        stop();
+        const v = await findStanding(o.cal, pics, o.detect, (pic, pose) => isFarPlayer(o.cal, pic, pose, null, null), o.signal);
+        standing = Math.max(standing, v?.people.length ?? 0);
+        return v;
+      })());
+    }
+    return views.get(b)!;
+  };
+  const one = async (p: Part, wear: Clothes | null): Promise<FollowedPart> => {
+    const view = await viewAt(p.hit);
+    stop();
+    const pics = await o.read(p);
+    if (pics.length >= 10 && isFrozen(pics)) throw new PlayersError('frozen');
+    let at = 0;
+    pics.forEach((q, i) => { if (Math.abs(q.t - p.hit) < Math.abs(pics[at].t - p.hit)) at = i; });
+    const follow = await followFarPlayer({ cal: o.cal, pics, at: pics.length && Math.abs(pics[at].t - p.hit) < 0.15 * slow ? at : -1, detect: o.detect, wear, near: (t) => nearBox(o.near, t), view, signal: o.signal });
+    stop();
+    return { part: p, follow, poses: facingCamera(follow.poses.map((kps, i) => ({ t: pics[i].t, kps }))) };
+  };
+  const worn = () => wornByMost(done.flatMap((d) => (d.follow.clothes ? [d.follow.clothes] : [])));
+  let knew = 0;
+  for (let i = 0; i < o.parts.length; i++) {
+    const wear = worn();
+    if (!wear) knew = i + 1;
+    done.push(await one(o.parts[i], wear));
+    o.onPart?.(i);
+  }
+  // The first parts were followed before the clothes were known: if one of them was somebody else, once more.
+  const usual = worn();
+  if (usual) for (let i = 0; i < knew; i++) { const c = done[i].follow.clothes; if (c && !sameParts(usual, c)) done[i] = await one(done[i].part, usual); }
+  // Found again far from where they were lost, and maybe somebody else in the same colours: kept only when the next part, followed from its own hit, is there too.
+  const hipX = (q: PoseSample) => { const a = q.kps!.find((z) => z.name === 'left_hip')!, b = q.kps!.find((z) => z.name === 'right_hip')!; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  const sure = done.map((d) => d.poses.filter((q, i) => q.kps && !d.follow.doubt[i]));
+  done.forEach((d, i) => {
+    for (const side of [-1, 1]) {
+      const mine = d.poses.filter((q, j) => q.kps && d.follow.doubt[j] && (q.t - d.part.hit) * side > 0), last = side > 0 ? mine[mine.length - 1] : mine[0], theirs = side > 0 ? sure[i + 1]?.[0] : sure[i - 1]?.[sure[i - 1].length - 1];
+      if (!last) continue;
+      const a = hipX(last), b = theirs && hipX(theirs), tall = bodyPx(o.cal, { x: a.x, y: a.y }) ?? 1;
+      if (b && Math.abs(theirs.t - last.t) < 0.5 * slow && Math.hypot(a.x - b.x, a.y - b.y) < (0.4 + (3 * Math.abs(theirs.t - last.t)) / slow) * tall) continue;
+      for (const q of mine) q.kps = null;
+    }
+  });
+  return { done, usual, standing };
 }
 
 export async function readPlayers(src: string, a: AnalyticsResult, cal: Calibration, o: { signal?: AbortSignal; slow?: number; onProgress?: (frac: number, stage: string) => void } = {}): Promise<PlayersResult> {
   const t0 = performance.now(), slow = Math.max(1, o.slow ?? 1);
   const far = (a.contacts ?? []).filter((c) => c.who === 'far').map((c) => c.t);
   if (!far.length) throw new PlayersError('no sound');
-  const rect = farRect(cal, a.w, a.h);
+  const whole = farRect(cal, a.w, a.h), even = (q: number) => q - (q % 2);
+  // Even numbers: colour is stored for two pixels at a time.
+  const rect = whole && { x: even(whole.x), y: even(whole.y), w: even(whole.w), h: even(whole.h) };
   if (!rect) throw new PlayersError('no court');
   const tall = Math.max(...[rect.y + rect.h, rect.y + 0.6 * rect.h].map((y) => bodyPx(cal, { x: rect.x + rect.w / 2, y }) ?? 0));
   const scale = Math.min(1, KEEP_PX / Math.max(1, tall));
@@ -138,7 +209,7 @@ export async function readPlayers(src: string, a: AnalyticsResult, cal: Calibrat
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = src;
   let engine: SeededPose | null = null;
-  const keep = document.createElement('canvas');
+  let piece: PieceReader | null = null;
   try {
     await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('This browser could not open the video.')); });
     if (typeof v.requestVideoFrameCallback !== 'function') throw new Error('This browser cannot read exact video frames.');
@@ -154,48 +225,49 @@ export async function readPlayers(src: string, a: AnalyticsResult, cal: Calibrat
       const x0 = Math.max(0, m.cx - m.side / 2), y0 = Math.max(0, m.cy - m.side / 2), x1 = Math.min(a.w, m.cx + m.side / 2), y1 = Math.min(a.h, m.cy + m.side / 2), z = px / m.side;
       g.drawImage(v, x0, y0, x1 - x0, y1 - y0, (x0 - m.cx + m.side / 2) * z, (y0 - m.cy + m.side / 2) * z, (x1 - x0) * z, (y1 - y0) * z);
       const seed: SeedBody = { image: c, box: { cx: px / 2, cy: px / 2, side: px } };
-      engine?.close(); engine = await SeededPose.create(seed, model);
+      // One engine for all tries: loading it again costs seconds and, for a moment, its memory twice.
+      if (engine) engine.startOn(seed); else engine = await SeededPose.create(seed, model);
       if (!engine) throw new PlayersError('no engine');
       if (engine.ready()) { saw = true; break; }
     }
     if (!engine || !saw) throw new PlayersError('no near player');
 
     const parts = planParts(far, a.start, a.end, slow, (a.contacts ?? []).filter((c) => c.who === 'near').map((c) => c.t));
-    keep.width = Math.max(1, Math.round(rect.w * scale)); keep.height = Math.max(1, Math.round(rect.h * scale));
-    const g = keep.getContext('2d', { willReadFrequently: true });
-    if (!g) throw new Error('No 2D canvas available.');
-    let restHz: number = REST_HZ, looked = 0, found = 0;
+    const w = Math.max(1, Math.round(rect.w * scale)), h = Math.max(1, Math.round(rect.h * scale)), eye = new PieceReader(v, rect, w, h);
+    piece = eye;
+    const take = (t: number): Promise<Picture> => eye.take().then((rgba) => ({ t, x: rect.x, y: rect.y, scale: w / rect.w, w, h, rgba }));
+    let restHz: number = BETWEEN_HZ, looked = 0, found = 0;
     const read = async (p: Part): Promise<Picture[]> => {
-      const pics: Picture[] = [];
+      const pics: Array<Promise<Picture>> = [];
       let last = -Infinity;
-      await playThrough(v, p.start, p.end, slow > 1 ? 1 : PLAY_RATE, (t) => {
+      await playThrough(v, p.start, p.end, (t) => (slow > 1 || t < p.dense[0] - 0.15 || t > p.dense[1] ? 1 : PLAY_RATE), (t) => {
         if (!wantPicture(p, t, last, restHz, slow)) return;
         last = t;
-        g.drawImage(v, rect.x, rect.y, rect.w, rect.h, 0, 0, keep.width, keep.height);
-        pics.push({ t, x: rect.x, y: rect.y, scale: keep.width / rect.w, w: keep.width, h: keep.height, rgba: g.getImageData(0, 0, keep.width, keep.height).data });
+        const q = take(t);
+        q.catch(() => { /* told by Promise.all below */ });
+        pics.push(q);
       }, o.signal);
+      return Promise.all(pics);
+    };
+    const still = async (times: number[]): Promise<Picture[]> => {
+      const pics: Picture[] = [];
+      for (const t of times) {
+        if (o.signal?.aborted) throw aborted();
+        await waitSeek(v, t);
+        await new Promise((r) => window.setTimeout(r, 60));
+        pics.push(await take(t));
+      }
       return pics;
     };
-    const done: Array<{ part: Part; follow: FollowResult; poses: PoseSample[] }> = [];
-    const one = async (p: Part, wear: Clothes | null) => {
-      const pics = await read(p);
-      if (pics.length >= 10 && isFrozen(pics)) throw new PlayersError('frozen');
-      let at = 0;
-      pics.forEach((q, i) => { if (Math.abs(q.t - p.hit) < Math.abs(pics[at].t - p.hit)) at = i; });
-      const follow = await followFarPlayer({ cal, pics, at: pics.length && Math.abs(pics[at].t - p.hit) < 0.15 * slow ? at : -1, detect: engine!.detect, wear, near: (t) => nearBox(a.poses, t), signal: o.signal });
-      if (o.signal?.aborted) throw aborted();
-      looked += pics.length; found += follow.poses.filter(Boolean).length;
-      return { part: p, follow, poses: follow.poses.map((kps, i) => ({ t: pics[i].t, kps })) };
-    };
-    const wornSoFar = () => { const c = done.flatMap((d) => (d.follow.clothes ? [d.follow.clothes] : [])); return c.length >= 3 ? usualClothes(c) : null; };
-    for (let i = 0; i < parts.length; i++) {
-      o.onProgress?.(i / parts.length, 'Following the other player…');
-      done.push(await one(parts[i], wornSoFar()));
-      if (i === 0) restHz = restRate(parts, Math.max(1, engine.cost().msEach), BUDGET_MS, slow);
-    }
-    // The first hits were followed before the clothes were known: if one of them was somebody else, once more.
-    const usual = wornSoFar();
-    if (usual) for (let i = 0; i < done.length; i++) { const c = done[i].follow.clothes; if (c && clothesDiff(usual, c) > OTHER_CLOTHES) done[i] = await one(done[i].part, usual); }
+    o.onProgress?.(0, 'Following the other player…');
+    const { done, usual } = await followParts({
+      cal, parts, near: a.poses, detect: engine.detect, read, still, slow, signal: o.signal,
+      onPart: (i) => {
+        if (i === 0) restHz = Math.min(BETWEEN_HZ, restRate(parts, Math.max(1, engine!.cost().msEach), BUDGET_MS, slow));
+        o.onProgress?.((i + 1) / parts.length, 'Following the other player…');
+      },
+    });
+    for (const d of done) { looked += d.poses.length; found += d.poses.filter((p) => p.kps).length; }
     const cost = engine.cost();
     return {
       of: a, poses: cleanPoses(done.flatMap((d) => d.poses)), strokes: readStrokes(done.map((d) => ({ t: d.part.hit, poses: d.poses, follow: d.follow })), usual, slow),
@@ -203,7 +275,7 @@ export async function readPlayers(src: string, a: AnalyticsResult, cal: Calibrat
     };
   } finally {
     engine?.close();
-    keep.width = 0;
+    piece?.close();
     v.pause(); v.removeAttribute('src'); v.load();
   }
 }

@@ -45,7 +45,7 @@ export class PersonFinder {
     if (!ort) configureOrt(this.ort, opts);
     this.det = await this.ort.InferenceSession.create(await fetchModel('/models/rtmpose/yolox-tiny-coco.onnx'), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   }
-  async find(video: HTMLVideoElement, prefer?: Box | null): Promise<Box | null> {
+  async find(video: HTMLVideoElement, prefer?: Box | null, likelyPlayer = false): Promise<Box | null> {
     const W = video.videoWidth, H = video.videoHeight, S = 416;
     const c = (this.canvas ??= Object.assign(document.createElement('canvas'), { width: S, height: S }));
     const ctx = c.getContext('2d', { willReadFrequently: true })!;
@@ -54,7 +54,7 @@ export class PersonFinder {
     ctx.drawImage(video, 0, 0, Math.round(W * scale), Math.round(H * scale));
     const tensor = rgba416ToYoloxTensor(ctx.getImageData(0, 0, S, S).data, S);
     const r = await this.det.run({ [this.det.inputNames[0]]: new this.ort.Tensor('float32', tensor, [1, 3, S, S]) });
-    return bestPersonYoloxCoco(r[this.det.outputNames[0]].data as Float32Array, scale, 0.3, prefer ?? undefined);
+    return bestPersonYoloxCoco(r[this.det.outputNames[0]].data as Float32Array, scale, 0.3, prefer ?? undefined, S, likelyPlayer ? { w: W, h: H } : undefined);
   }
   dispose() { void this.det?.release?.(); }
 }
@@ -75,7 +75,7 @@ export class RtmposeEngine {
   private ortWorkers: Worker[] = [];
   private dead = false;
 
-  constructor(private size: RtmposeSize, private opts: { threads?: number; detEvery?: number; proxy?: boolean } = {}) {}
+  constructor(private size: RtmposeSize, private opts: { threads?: number; detEvery?: number; proxy?: boolean; /** Start with the likely player instead of the surest person (?try=live). */ likelyPlayer?: boolean } = {}) {}
 
   async init(): Promise<RtmposeInfo> {
     const t0 = performance.now();
@@ -119,7 +119,7 @@ export class RtmposeEngine {
     const every = this.opts.detEvery ?? 0;
     if (!this.box || (every > 0 && this.frameNo % every === 0)) {
       const t0 = performance.now();
-      const b = await this.finder.find(video, this.box);
+      const b = await this.finder.find(video, this.box, this.opts.likelyPlayer);
       this.lastDetMs = performance.now() - t0;
       if (b) { this.box = b; this.detections++; }
     }

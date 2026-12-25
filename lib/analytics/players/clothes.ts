@@ -1,12 +1,13 @@
 /**
- * AI Analytics, both players: what a person wears, as six numbers (shirt and shorts: brightness and two colour differences). Tells the player
- * from a ball kid, a coach or somebody walking behind them. Never leaves the device and is not kept. Pure, unit-tested.
+ * AI Analytics, both players: what a person wears, as nine numbers (shirt, shorts and lower legs: brightness and two colour differences each).
+ * Tells the player from a ball kid, a coach, a line judge or somebody walking behind them; compared part by part, so a body put together from two people shows. Never leaves the device and is not kept. Pure, unit-tested.
  */
 import type { Kp } from '@/lib/analytics/shots';
 
 /** One picture, or the part of it that was kept: video px = x + column / scale. */
 export interface Picture { t: number; x: number; y: number; scale: number; w: number; h: number; rgba: Uint8ClampedArray }
-export type Clothes = [number, number, number, number, number, number];
+/** Shirt, shorts, and lower legs when they were seen (long trousers or bare). */
+export type Clothes = number[];
 
 /** Closer than this = the same clothes; further than OTHER_CLOTHES = somebody else. Measured on four clips (docs/BOTH_PLAYERS_2026-12-24.md). */
 export const SAME_CLOTHES = 30, OTHER_CLOTHES = 45;
@@ -31,8 +32,16 @@ export function clothesOf(pic: Picture, kps: readonly Kp[]): Clothes | null {
   const shirt: Array<[number, number]> = [], shorts: Array<[number, number]> = [];
   for (const u of [0.2, 0.35, 0.5, 0.65, 0.8]) { const p = at(ls, lh, u), q = at(rs, rh, u); for (const v of [0.15, 0.4, 0.6, 0.85]) shirt.push([p[0] + (q[0] - p[0]) * v, p[1] + (q[1] - p[1]) * v]); }
   for (const u of [0.05, 0.15, 0.25, 0.35, 0.45]) for (const [a, b] of [[lh, lk], [rh, rk]] as const) { const p = at(a, b, u); shorts.push(p, [p[0] + 1 / pic.scale, p[1]]); }
-  const a = patch(pic, shirt), b = patch(pic, shorts);
-  return a && b ? [...a, ...b] : null;
+  const la = k('left_ankle'), ra = k('right_ankle'), legs: Array<[number, number]> = [];
+  if (la && ra) for (const u of [0.15, 0.3, 0.45, 0.6, 0.75]) legs.push(at(lk, la, u), at(rk, ra, u));
+  const a = patch(pic, shirt), b = patch(pic, shorts), c = patch(pic, legs);
+  return a && b ? [...a, ...b, ...(c ?? [])] : null;
+}
+
+/** Shirt, shorts and legs, each on its own: 0 = the same. A part that was not seen counts as the same. */
+export function partsDiff(a: Clothes, b: Clothes): [number, number, number] {
+  const d = (i: number) => (i + 2 < a.length && i + 2 < b.length ? Math.sqrt((0.5 * (a[i] - b[i])) ** 2 + 1.5 * ((a[i + 1] - b[i + 1]) ** 2 + (a[i + 2] - b[i + 2]) ** 2)) : 0);
+  return [d(0), d(3), d(6)];
 }
 
 /** Difference between two people's clothes. Brightness counts half: sun, shade and the camera change it. */
@@ -42,5 +51,5 @@ export function clothesDiff(a: Clothes, b: Clothes): number {
 }
 
 export function usualClothes(all: readonly Clothes[]): Clothes | null {
-  return all.length ? ([0, 1, 2, 3, 4, 5].map((i) => median(all.map((c) => c[i]))) as Clothes) : null;
+  return all.length ? ((all.some((c) => c.length > 6) ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : [0, 1, 2, 3, 4, 5]).map((i) => median(all.flatMap((c) => (i < c.length ? [c[i]] : []))))) : null;
 }

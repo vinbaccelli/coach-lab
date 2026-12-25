@@ -96,6 +96,8 @@ export class LiveTrack {
   private from: Known | null = null;
   private fromWall = 0;
   private pace = 0; // wall time between two results (ms)
+  /** Was the last answer a known picture (not a prediction)? */
+  lastRecalled = false;
   /** Counters for the debug panel and the tests. */
   stats = { swaps: 0, lone: 0, recalled: 0, predicted: 0 };
 
@@ -126,6 +128,15 @@ export class LiveTrack {
   /** Every known picture with its joints, in time order (for the tools that look up a pose by time). */
   frames(): Array<{ timeSeconds: number; keypoints: LiveJoint[] }> {
     return (this.list ??= this.known.map((k) => ({ timeSeconds: k.t, keypoints: k.spots.map((s, j) => ({ x: s.x, y: s.y, score: s.ok ? s.score : 0, name: k.names[j] })) })));
+  }
+
+  /** Is every picture from `t` to `to` answered from known ones, with no gap over 0.1 s? */
+  covers(t: number, to: number): boolean {
+    let i = this.place(t);
+    if (!this.known[i] || this.known[i].t > t + SAME_S) i--;
+    if (i < 0) return false;
+    for (; this.known[i].t < to - SAME_S; i++) if (!this.known[i + 1] || this.known[i + 1].t - this.known[i].t > 0.1) return false;
+    return true;
   }
 
   /** Which run a detection starts in: a result that arrives after a jump belongs to the run before it. */
@@ -231,6 +242,7 @@ export class LiveTrack {
     const exact = !!b && Math.abs(b.t - t) <= SAME_S;
     let a: Known | undefined = exact ? b : this.known[i - 1];
     let out: LiveJoint[] | null = null, from: Known | null = null;
+    this.lastRecalled = !!a && (exact || this.joins(a, b));
     if (a && (exact || this.joins(a, b))) { out = this.between(a, b, t); this.stats.recalled++; }
     else {
       // Continue from the newest result: of any run when it is very near, else of this run.
@@ -303,5 +315,35 @@ export class LiveTrack {
       if (o) { o.x *= keep; o.y *= keep; k.x += o.x; k.y += o.y; }
       this.shown[j] = { x: k.x, y: k.y };
     });
+  }
+}
+
+/**
+ * The drawing must not cost the video its pictures: where the browser drops some, the skeleton is redrawn at most 30 times a second for a
+ * while. `heavy`: so many are lost that the second video (look-ahead) has to go. Fed with getVideoPlaybackQuality() while the video plays.
+ */
+export class DrawPace {
+  private from: { dropped: number; total: number; at: number } | null = null;
+  private calmUntil = 0;
+  private bad = 0;
+  /** Two windows in a row with more than 15% lost. */
+  heavy = false;
+
+  restart(): void { this.from = null; this.bad = 0; this.heavy = false; }
+
+  /** The least time between two drawings (ms). */
+  gapMs(q: { droppedVideoFrames: number; totalVideoFrames: number } | undefined, now: number): number {
+    if (q) {
+      const f = this.from;
+      if (!f || q.totalVideoFrames < f.total) this.from = { dropped: q.droppedVideoFrames, total: q.totalVideoFrames, at: now };
+      else if (now - f.at >= 500) {
+        const n = q.totalVideoFrames - f.total, lost = q.droppedVideoFrames - f.dropped, share = n > 0 ? lost / n : 0;
+        if (share > 0.02) this.calmUntil = now + 10_000;
+        this.bad = share > 0.15 ? this.bad + 1 : 0;
+        if (this.bad >= 2) this.heavy = true;
+        this.from = { dropped: q.droppedVideoFrames, total: q.totalVideoFrames, at: now };
+      }
+    }
+    return now < this.calmUntil ? 30 : 0;
   }
 }

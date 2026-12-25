@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LiveTrack, LIVE_RULES, pictureOnScreen, type LiveJoint } from '../lib/liveTrack';
+import { DrawPace, LiveTrack, LIVE_RULES, pictureOnScreen, type LiveJoint } from '../lib/liveTrack';
+import { bestPersonYoloxCoco } from '../lib/rtmpose/core';
 import { tryNames } from '../lib/tryFeature';
 
 const NAMES = ['nose', 'left_eye', 'right_eye', 'left_ear', 'right_ear', 'left_shoulder', 'right_shoulder', 'left_elbow', 'right_elbow', 'left_wrist', 'right_wrist', 'left_hip', 'right_hip', 'left_knee', 'right_knee', 'left_ankle', 'right_ankle'];
@@ -154,3 +155,33 @@ test('memory stays limited', () => {
 });
 
 test('?try=live is one of the names', () => assert.deepEqual(tryNames('?try=live,sound'), ['live', 'sound']));
+
+test('nobody followed yet: the tall person near the middle, not the surest one at the side or one cut off at the bottom', () => {
+  const N = 52 * 52 + 26 * 26 + 13 * 13, out = new Float32Array(N * 85);
+  const put = (cx: number, cy: number, w: number, h: number, s: number) => { const gx = Math.floor(cx / 8), gy = Math.floor(cy / 8), o = (gy * 52 + gx) * 85; out.set([cx / 8 - gx, cy / 8 - gy, Math.log(w / 8), Math.log(h / 8), s, 1], o); };
+  put(380, 120, 20, 60, 0.95); // sure, at the side
+  put(200, 170, 25, 70, 0.7); // the player
+  put(210, 380, 60, 72, 0.8); // a head in front of the camera
+  const x = (f?: { w: number; h: number }, prefer?: { x: number; y: number; w: number; h: number }) => { const b = bestPersonYoloxCoco(out, 1, 0.3, prefer, 416, f)!; return Math.round(b.x + b.w / 2); };
+  assert.equal(x(), 380, 'as before without the size');
+  assert.equal(x({ w: 416, h: 416 }), 200);
+  assert.equal(x({ w: 416, h: 416 }, { x: 370, y: 90, w: 20, h: 60 }), 380, 'somebody followed stays followed');
+});
+
+test('covers: known pictures without a gap over 0.1 s', () => {
+  const l = new LiveTrack();
+  for (let i = 0; i < 10; i++) l.push(1 + i * 0.05, body(i));
+  assert.equal(l.covers(1.01, 1.4), true); assert.equal(l.covers(1.01, 1.5), false); assert.equal(l.covers(0.9, 1.2), false);
+  l.push(1.7, body(12));
+  assert.equal(l.covers(1.3, 1.7), false);
+});
+
+test('the drawing slows down only while the video loses pictures, and says when the second video has to go', () => {
+  const p = new DrawPace(); const q = (droppedVideoFrames: number, totalVideoFrames: number) => ({ droppedVideoFrames, totalVideoFrames });
+  assert.equal(p.gapMs(q(0, 0), 0), 0); assert.equal(p.gapMs(q(0, 30), 500), 0);
+  assert.equal(p.gapMs(q(2, 60), 1000), 30); assert.equal(p.heavy, false);
+  assert.equal(p.gapMs(q(2, 90), 11_100), 0, 'and picks up again');
+  p.gapMs(q(12, 120), 11_700); assert.equal(p.heavy, false); p.gapMs(q(22, 150), 12_300); assert.equal(p.heavy, true);
+  p.restart(); assert.equal(p.heavy, false);
+  assert.equal(new DrawPace().gapMs(undefined, 5), 0, 'a browser that reports nothing');
+});
