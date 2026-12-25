@@ -72,6 +72,8 @@ export const MIN_SIDE_KMH = 30;
 const flightMissPx = (a: AnalyticsResult) => Math.max(2, (3 * Math.max(a.w, a.h)) / 1280);
 /** A flight is looked at for at most this long (real seconds): see shotWindow in lib/analytics/manualBall.ts. */
 const MAX_FLIGHT = 2.6;
+/** How far a worked-out bounce can be off along the court (m, measured against SwingVision's). */
+const PLACED_DEPTH_M = 2.5;
 /** A "bounce" this close to a hit (real seconds) is the racket. */
 const HIT_NOT_BOUNCE_S = 0.12;
 /** A bounce placed further than this outside the singles court (m) is a wrong place, not shown on the map. */
@@ -185,6 +187,8 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
         const next = confirmed[i + 1];
         if (!inside && inX && hitterNear && next && next.t - s.t < CAME_BACK_S * k && court.y > COURT_LENGTH && court.y < COURT_LENGTH + OUT_M) inside = true;
       }
+      // Worked out from the path before and after (bounceBetween.ts): up to 2.5 m deep or short. In or out is only said when that cannot change it.
+      if (court && !tapped && first?.placed && Math.min(Math.abs(court.y - (hitterNear ? COURT_LENGTH : 0)), Math.abs(court.y - NET_Y)) < PLACED_DEPTH_M) inside = null;
       landing = { t: bounce.t, image: { x: bounce.x, y: bounce.y }, court, inside };
     }
     return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, clearanceApprox, crossing, maxHeightM, apex, bounceSource: bounce ? (tapped ? 'you' : 'tracker') : null, landing };

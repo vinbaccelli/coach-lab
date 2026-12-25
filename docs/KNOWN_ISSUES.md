@@ -3136,3 +3136,18 @@ flights that cannot be a rally shot show nothing.
 IMG_6664: 11 of 17 strokes get a speed (91 to 147 km/h) and a net clearance (0.3 to 1.4 m), before 0 believable ones.
 
 **Still open.** Not checked against a radar. SwingVision's numbers are themselves estimates. A cropped video has its middle somewhere else: then no height is said at all. When many far balls are missed (IMG_6705) most strokes stay without a number.
+
+---
+
+## 141 — AI Analytics from behind: half of the landings are missing, mostly on the far court (IMPROVED, checked on one unseen court; not on a phone)
+
+**Found:** 2026-12-24 on a green court with SwingVision's landings. 24 to 28 of 50 found, 8 to 10 of the 26 on the far side.
+
+**Root cause.** Not mainly the ball finder: in most cases the ball was followed until just before the landing and again just after it. Where it lands it fades for a few pictures against a line or the net, and the rule for a bounce wants to see the turn.
+
+**Fix.** `lib/analytics/bounceBetween.ts`: with a real camera (140) both pieces are flights of one ball that meet on the ground. Both sides must be seen; a ball sent back the way it came (a racket) or in free flight is refused. Thresholds of the ball finder were not lowered.
+
+**Measured (50 landings, 134 s, one film).** With the network of 25 December (`mid3u`, 0.4): 27 to 37 of 50, far 10 to 18 of 26, typical distance 0.46 m. 14 were added: 10 within 2 m of a dot, 2 at the right landing but 2 to 2.5 m too deep or short, 1 is a landing missing in the dots, 1 or 2 are second bounces after the point. No racket hit was called a bounce.
+The rule was made on this film. On a clay film of poor quality (24 pictures a second, repeated ones) 6 to 7 of 21 landings are found, 1 before.
+
+**Still open.** Depth on the far court can be 2 m off, so in or out must not be said from such a bounce.

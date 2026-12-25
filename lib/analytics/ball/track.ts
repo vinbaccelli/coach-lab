@@ -67,6 +67,8 @@ export interface BallEvent {
   small?: boolean;
   /** Not seen by the tracker: found between two hits heard in the sound (lib/analytics/sound/heardLandings.ts); how sure, 0-1. */
   heard?: number;
+  /** Not called by the tracker: the path before and after proves it (lib/analytics/bounceBetween.ts). */
+  placed?: boolean;
 }
 
 export interface BallTrackResult { segments: BallSegment[]; events: BallEvent[] }

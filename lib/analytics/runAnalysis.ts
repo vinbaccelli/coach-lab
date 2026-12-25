@@ -114,6 +114,8 @@ export interface AnalyticsResult {
   rallies?: Rally[];
   /** The court picture by picture, for a camera held by hand (?try=court). Missing: the camera stands still, or nothing was found. */
   courtTrack?: import('@/lib/analytics/calibration/steadyCourt').CourtTrack;
+  /** The court marks the added bounces (`placed`) belong to (lib/analytics/placeBounces.ts). */
+  placedFor?: string;
 }
 
 export interface AnalysisProgress { frac: number; rate: number; stage: string }

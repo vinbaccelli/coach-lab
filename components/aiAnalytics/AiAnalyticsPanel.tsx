@@ -20,6 +20,7 @@ import {
   Activity, ArrowUpFromLine, BarChart3, Circle, CircleDot, Clapperboard, Crosshair, Download, Film, Gauge, LayoutGrid, Loader2,
   Map as MapIcon, Mountain, MousePointerClick, Palette, Pause, PenLine, PersonStanding, Play, Share2, Sparkles, Table, Target, Timer, Trash2, Waves, X,
 } from 'lucide-react';
+import { placeBounces, placeKey } from '@/lib/analytics/placeBounces';
 import { tryFeature } from '@/lib/tryFeature';
 import { makeMovingCourtOverlay, movingInsights, steadyCalibration, sureShare } from '@/lib/analytics/calibration/steadyCourt';
 import { courtOfClip, followCourtInClip, isPlaced, isStale, rememberPlaced } from '@/lib/analytics/calibration/clipCourt';
@@ -182,6 +183,14 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // A camera held by hand has a court per picture (?try=court). The coach's own marks always win: then all is as before.
   const track = court.marks.length ? undefined : result?.courtTrack;
   const cal = useMemo(() => (track ? steadyCalibration(track) : calibrateCamera(court.marks, result ? { w: result.w, h: result.h } : undefined)), [court.marks, track, result]);
+  // Bounces the path proves, added once the court is marked (lib/analytics/placeBounces.ts): in small steps after the analysis, again when the marks change.
+  const slowNow = court.slowFactor, placeFor = placeKey(track ? null : cal, slowNow);
+  useEffect(() => {
+    if (!result || !cal || !placeFor || busy || result.placedFor === placeFor) return;
+    let off = false;
+    void placeBounces(result, cal, slowNow, () => off, () => new Promise((r) => setTimeout(r, 0))).then((r) => { if (r && !off && getAiAnalytics().result === result) setAiAnalytics({ result: r }); }).catch((e) => console.warn('[AI Analytics] bounces', e));
+    return () => { off = true; };
+  }, [result, cal, placeFor, slowNow, busy]);
   // The marking dialog: closed, or open (for an effect that needs it, turned on once the marks allow it).
   // Undo history of Fix the ball / Contact and bounce: here, not in FixBallControls, which unmounts when both are off.
   const [fixPast, setFixPast] = useState<ManualBall[]>([]);

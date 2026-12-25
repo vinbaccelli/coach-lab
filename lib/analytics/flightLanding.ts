@@ -12,7 +12,7 @@ import { G, NET_Y, type PixelObs } from '@/lib/analytics/flight3d';
 const DRAG = 0.0195;
 /** Usual size of the spin's pull (same unit) and the ball's radius (m). */
 const SPIN = 0.004, RADIUS = 0.033;
-const STEP_S = 1 / 120;
+const STEP_S = 1 / 60;
 
 export interface FlightPoint { t: number; p: World; v: World }
 export interface LandedFlight { path: FlightPoint[]; rmsPx: number; n: number; spin: number; /** km/h at the first moment of `path`. */ speedKmh: number }
@@ -106,7 +106,7 @@ const HIT_SURE = { x: 0.6, y: 0.7, z: 0.3 };
 const PULL_PX = 2;
 
 /** Forwards from the hit: the ball at the real times `ts` (seconds after it, any order). */
-function flyOn(from: World, vel: readonly number[], spin: number, ts: readonly number[]): Array<{ p: World; v: World }> {
+export function flyOn(from: World, vel: readonly number[], spin: number, ts: readonly number[]): Array<{ p: World; v: World }> {
   const p = { ...from }, v = { x: vel[0], y: vel[1], z: vel[2] }, out: Array<{ p: World; v: World }> = new Array(ts.length);
   let t = 0;
   for (const i of ts.map((_, k) => k).sort((a, b) => ts[a] - ts[b])) {
