@@ -43,6 +43,34 @@ export const newDoc = (file: string, duration: number): MatchDoc => ({
   v: 1, file, duration, names: { A: 'Player 1', B: 'Player 2' }, format: FORMATS[0].format, formatId: FORMATS[0].id, first: 'A', near: null, startScore: {},
   points: [], aside: [], hits: [], heard: null, marks: [], pictures: {}, nextId: 1,
 });
+const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+/**
+ * A saved match read back, whatever is missing in it: everything has a default, and a point that cannot be read is left out and told (`lost`).
+ * A winner that is not one of the two is open again, never guessed. Null = not a match, or from a newer version.
+ */
+export function repairDoc(x: unknown): { doc: MatchDoc; lost: number } | null {
+  const d = x as Partial<MatchDoc> | null;
+  if (!d || typeof d !== 'object' || d.v !== 1 || !Array.isArray(d.points)) return null;
+  const hitsOf = (h: unknown): Hit[] => (Array.isArray(h) ? h.filter((q): q is Hit => num(q?.t) && num(q?.p) && num(q?.loud)) : []);
+  const base = newDoc(typeof d.file === 'string' ? d.file : '', num(d.duration) ? d.duration : 0), points: MatchPoint[] = [], ids = new Set<number>();
+  for (const p of d.points as Array<Partial<MatchPoint> | null>) {
+    if (!p || !num(p.id) || ids.has(p.id) || !num(p.start) || !num(p.end)) continue;
+    ids.add(p.id);
+    points.push({ ...p, id: p.id, start: p.start, end: p.end, by: p.by === 'found' ? 'found' : 'user', hits: hitsOf(p.hits), faults: Array.isArray(p.faults) ? p.faults.filter(num) : [], sure: num(p.sure) ? p.sure : 1, doubts: Array.isArray(p.doubts) ? p.doubts : [], winner: p.winner === 'A' || p.winner === 'B' ? p.winner : null });
+  }
+  const f = d.format, side = (s: unknown): s is Side => s === 'A' || s === 'B';
+  const doc: MatchDoc = {
+    ...base, ...d, file: base.file, duration: base.duration,
+    names: { A: typeof d.names?.A === 'string' ? d.names.A : base.names.A, B: typeof d.names?.B === 'string' ? d.names.B : base.names.B },
+    ...(f && num(f.sets) && num(f.games) && num(f.tiebreakTo) && num(f.lastTo) ? { format: f, formatId: d.formatId ?? base.formatId } : { format: base.format, formatId: base.formatId }),
+    first: side(d.first) ? d.first : 'A', near: side(d.near) ? d.near : null, startScore: d.startScore && typeof d.startScore === 'object' ? d.startScore : {},
+    points: byTime(points), aside: Array.isArray(d.aside) ? d.aside.filter((a) => a && num(a.start) && num(a.end)).map((a) => ({ ...a, hits: hitsOf(a.hits) })) : [], hits: hitsOf(d.hits),
+    heard: d.heard && typeof d.heard === 'object' ? d.heard : null, marks: Array.isArray(d.marks) ? d.marks : [],
+    pictures: d.pictures && typeof d.pictures === 'object' ? Object.fromEntries(Object.entries(d.pictures).filter(([, q]) => Array.isArray(q?.strokes))) : {},
+    nextId: Math.max(num(d.nextId) ? d.nextId : 1, 1 + Math.max(0, ...ids)),
+  };
+  return { doc, lost: d.points.length - points.length };
+}
 /** Shortest point (s). */
 const MIN_S = 0.3;
 const byTime = <T extends { start: number }>(a: readonly T[]) => [...a].sort((p, q) => p.start - q.start);

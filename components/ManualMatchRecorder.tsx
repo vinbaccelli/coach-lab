@@ -23,6 +23,7 @@ import {
 import { derivePointSignificance, significanceLabel, type PointSignificance } from '@/lib/tennis/pointSignificance';
 import SaveReportModal from '@/components/shared/SaveReportModal';
 import { REPORTS_IN_APP } from '@/lib/featureFlags';
+import { useManualKeep } from '@/components/match/useManualKeep';
 import MatchReportView from '@/components/decoder/MatchReportView';
 import { buildManualReport } from '@/lib/tennis/manualReportModel';
 import type { DocsSectionPayload } from '@/lib/matchAnalysis/exportToDocs';
@@ -581,6 +582,25 @@ export default function ManualMatchRecorder() {
     resetMenus();
   }, [matchComplete, resetMenus]);
 
+  /** Kept on this device after every tap, offered again after a reload (off by default: components/match/useManualKeep.tsx). */
+  const kept = useManualKeep(
+    phase,
+    {
+      playerName, opponentName, matchDate, format, startingScore, origin, initialBoard, board, points, gameNotes, finishReason, advancedServeStats, advancedErrorCounter,
+      half: { pickWinner, cat, pendingReturnErrorStroke, pendingOutcome, errorCauseStep, pendingErrorCause, serveStepDone, pendingServeNumber, rallyStepDone, pendingRallyLength, rallyCustomOpen, rallyCustomValue, gameNoteOpen, gameNoteDraft },
+    },
+    (d) => {
+      setPlayerName(d.playerName); setOpponentName(d.opponentName); setMatchDate(d.matchDate); setFormat(d.format); setStartingScore(d.startingScore); setOrigin(d.origin);
+      setInitialBoard(d.initialBoard); setBoard(d.board); setPoints(d.points); setGameNotes(d.gameNotes); setFinishReason(d.finishReason);
+      setAdvancedServeStats(d.advancedServeStats); setAdvancedErrorCounter(d.advancedErrorCounter); setSeedError(null);
+      const h = d.half;
+      setPickWinner(h.pickWinner); setCat(h.cat as OutcomeCat | null); setPendingReturnErrorStroke(h.pendingReturnErrorStroke); setPendingOutcome(h.pendingOutcome); setErrorCauseStep(h.errorCauseStep); setPendingErrorCause(h.pendingErrorCause);
+      setServeStepDone(h.serveStepDone); setPendingServeNumber(h.pendingServeNumber); setRallyStepDone(h.rallyStepDone); setPendingRallyLength(h.pendingRallyLength); setRallyCustomOpen(h.rallyCustomOpen); setRallyCustomValue(h.rallyCustomValue);
+      setGameNoteOpen(h.gameNoteOpen); setGameNoteDraft(h.gameNoteDraft);
+      setPhase(d.phase);
+    },
+  );
+
   const surface: CSSProperties = {
     background: '#faf9f7',
     border: '2px solid #1a1a1a',
@@ -592,6 +612,7 @@ export default function ManualMatchRecorder() {
   if (phase === 'setup') {
     return (
       <div style={{ maxWidth: 560, margin: '0 auto' }}>
+        {kept.notice}
         <p style={{ margin: '0 0 12px', fontSize: 14, lineHeight: 1.55, color: '#444' }}>
           Configure the match, then record points. Tap who won the point, pick the outcome,
           then confirm with <strong>Add point</strong>. Break, set and match points are shown
@@ -929,6 +950,7 @@ export default function ManualMatchRecorder() {
           paddingBottom: 'calc(72px + env(safe-area-inset-bottom, 0px))',
         }}
       >
+        {kept.notice}
         <h2 data-tour-id="mr-summary" style={{ color: 'var(--cl-text-primary)', fontSize: 20, fontWeight: 800, margin: '0 0 12px' }}>Match summary</h2>
 
         {/* Deliberately OUTSIDE reportCaptureRef below — this explains the
@@ -1521,11 +1543,12 @@ export default function ManualMatchRecorder() {
         </button>
       ) : null}
 
+      {kept.notice}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14 }}>
         <button
           type="button"
           onClick={() => {
-            if (confirm('Leave recording? Progress will be cleared.')) {
+            if (confirm(kept.on ? 'Leave recording? You can continue this match later.' : 'Leave recording? Progress will be cleared.')) {
               setPhase('setup');
               resetMenus();
             }

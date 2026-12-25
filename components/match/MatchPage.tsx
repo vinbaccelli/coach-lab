@@ -12,7 +12,8 @@ import { nearHits } from '@/lib/match/guess';
 import { winnerHint } from '@/lib/match/hint';
 import { listenToMatch } from '@/lib/match/listen';
 import { add, decide, joinNext, matchStartsAt, nearNow, newDoc, oddBreaks, remove, scoreOf, setEnd, setShots, setStart, shotsOf, split, takeBack, withFound, type MatchDoc, type MatchPoint, type Scored } from '@/lib/match/matchDoc';
-import { forgetMatch, fromFile, loadMatch, loadUndo, savedAt, savedMatches, saveMatch, saveUndo, storageKeyOf, toFile, type SavedMatch } from '@/lib/match/matchStore';
+import { allMatches, fromFile, loadMatch, loadSpot, loadUndo, mirrorMatch, removeMatch, savedAt, savedMatches, saveMatch, saveSpot, saveUndo, storageKeyOf, toFile, type SavedMatch } from '@/lib/match/matchStore';
+import { when } from '@/lib/match/keep';
 import { applyUndo, UNDO_MAX, undoStep, type UndoStep } from '@/lib/match/undo';
 import { strokesFromPoses, strokesSeen, withLandings } from '@/lib/match/pictures';
 import { FORMATS, pointWords, setWords, type Pair, type Score, type Side } from '@/lib/match/score';
@@ -162,18 +163,29 @@ export default function MatchPage() {
   const player = useRef<HTMLVideoElement>(null), stopAt = useRef<number | null>(null), listen = useRef<AbortController | null>(null), read = useRef<AbortController | null>(null);
   const docRef = useRef<MatchDoc | null>(null), keyRef = useRef<string | null>(null);
   docRef.current = doc; keyRef.current = key;
+  const selectedRef = useRef<number | null>(null);
+  selectedRef.current = selected;
   const undoRef = useRef<UndoStep[]>([]);
   undoRef.current = undo;
   /** When this tab last saved or read the match: a newer one in the browser comes from another tab. */
   const seenAt = useRef(0), keptRef = useRef(true);
   keptRef.current = kept;
 
-  useEffect(() => { setAllowed(tryFeature('match')); setSaved(savedMatches()); }, []);
+  /** Where to put the video once it is open. */
+  const goTo = useRef<number | null>(null);
+  const listSaved = useCallback(() => { setSaved(savedMatches()); void allMatches().then(setSaved); }, []);
+  useEffect(() => { setAllowed(tryFeature('match')); listSaved(); }, [listSaved]);
   useEffect(() => () => { listen.current?.abort(); read.current?.abort(); }, []);
   useEffect(() => { const src = video?.src; return () => { if (src) URL.revokeObjectURL(src); }; }, [video]);
 
   /** Every change goes through here: kept in the browser at once. */
-  const put = useCallback((next: MatchDoc) => { docRef.current = next; setDoc(next); if (keyRef.current) { seenAt.current = Date.now(); setKept(saveMatch(keyRef.current, next, undefined, seenAt.current)); } }, []);
+  const store = useCallback((k: string, d: MatchDoc) => {
+    const at = seenAt.current = Date.now(), now = saveMatch(k, d, undefined, at);
+    if (now) setKept(true);
+    // The second place answers a moment later; only when both refuse is the work not safe.
+    void mirrorMatch(k, d, at).then((ok) => { if (seenAt.current === at) setKept(now || ok); });
+  }, []);
+  const put = useCallback((next: MatchDoc) => { docRef.current = next; setDoc(next); if (keyRef.current) store(keyRef.current, next); }, [store]);
   const keepUndo = useCallback((u: UndoStep[]) => { setUndo(u); if (keyRef.current) saveUndo(keyRef.current, u); }, []);
   /** The same video open in two tabs: the one looked at takes over what the other has done, so neither writes over the other. */
   const catchUp = useCallback(() => {
@@ -184,9 +196,9 @@ export default function MatchPage() {
   }, []);
   useEffect(() => {
     const other = (e: StorageEvent) => { if (keyRef.current && e.key === storageKeyOf(keyRef.current)) catchUp(); };
-    const back = () => { if (document.visibilityState === 'visible') catchUp(); };
+    const back = () => { if (document.visibilityState === 'visible') catchUp(); else leave(); };
     // A name still being typed is kept too.
-    const leave = () => { (document.activeElement as HTMLElement | null)?.blur?.(); };
+    const leave = () => { if (keyRef.current && player.current) saveSpot(keyRef.current, { selected: selectedRef.current, t: player.current.currentTime }); (document.activeElement as HTMLElement | null)?.blur?.(); };
     const ask = (e: BeforeUnloadEvent) => { if (keyRef.current && docRef.current?.points.length && !keptRef.current) e.preventDefault(); };
     window.addEventListener('storage', other); document.addEventListener('visibilitychange', back); window.addEventListener('pagehide', leave); window.addEventListener('beforeunload', ask);
     return () => { window.removeEventListener('storage', other); document.removeEventListener('visibilitychange', back); window.removeEventListener('pagehide', leave); window.removeEventListener('beforeunload', ask); };
@@ -261,20 +273,20 @@ export default function MatchPage() {
         return;
       }
       const [v, k] = await Promise.all([openFile(file), fingerprintBlob(file)]);
-      const old = loadMatch(k), d = old ?? newDoc(file.name, v.duration);
+      const best = (await allMatches()).find((m) => m.key === k), old = best?.doc ?? null, spot = old ? loadSpot(k) : null, d = old ?? newDoc(file.name, v.duration);
       keyRef.current = k; docRef.current = d;
-      setKey(k); setDoc(d); setVideo({ src: v.src, mp4: v.mp4, file }); setUndo(old ? loadUndo(k) : []); seenAt.current = old ? savedAt(k) : Date.now(); setNow(0); setListening(null); setReading(null);
-      setSelected((d.points.find((p) => !p.winner) ?? d.points[0])?.id ?? null);
+      setKey(k); setDoc(d); setVideo({ src: v.src, mp4: v.mp4, file }); setUndo(old ? loadUndo(k) : []); seenAt.current = best?.savedAt ?? Date.now(); setNow(spot?.t ?? 0); setListening(null); goTo.current = spot?.t ?? null; setReading(null);
+      setSelected((d.points.find((p) => p.id === spot?.selected) ?? d.points.find((p) => !p.winner) ?? d.points[0])?.id ?? null);
       setTab(old && d.points.length ? 'points' : 'match');
-      setKept(old ? true : saveMatch(k, d));
-      if (old && d.points.length) setNote('Your work on this match is back.');
+      if (old) setKept(true); else store(k, d);
+      if (old && d.points.length) setNote(best?.lost ? `Your work is back, except ${best.lost} point${best.lost === 1 ? '' : 's'} that could not be read.` : 'Your work on this match is back.');
       if (!d.heard) void listenNow(file, v.mp4);
     } catch (e) { setError(e instanceof Error ? e.message : 'The video could not be opened.'); } finally { setOpening(false); }
-  }, [listenNow, put, keepUndo]);
+  }, [listenNow, put, keepUndo, store]);
   /** Score and statistics of a saved match, without its video. */
   const look = (m: SavedMatch) => { setKey(m.key); keyRef.current = m.key; docRef.current = m.doc; setDoc(m.doc); setVideo(null); setSelected(null); setUndo(loadUndo(m.key)); seenAt.current = m.savedAt; setKept(true); setTab('points'); setNote('To watch the points, open the same video again.'); };
   const copy = () => { if (!doc || !key) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([toFile(key, doc)], { type: 'application/json' })); a.download = `${doc.names.A} - ${doc.names.B}.json`.replace(/[\\/:*?"<>|]/g, ' '); a.click(); window.setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
-  const close = () => { if (!kept && !window.confirm('This match is not saved on this device. Close it anyway?')) return; keyRef.current = null; listen.current?.abort(); read.current?.abort(); setDoc(null); setKey(null); setVideo(null); setNote(null); setListening(null); setReading(null); setSaved(savedMatches()); };
+  const close = () => { if (!kept && !window.confirm('This match is not saved on this device. Close it anyway?')) return; keyRef.current = null; listen.current?.abort(); read.current?.abort(); setDoc(null); setKey(null); setVideo(null); setNote(null); setListening(null); setReading(null); listSaved(); };
 
   const scored = useMemo(() => (doc ? scoreOf(doc) : null), [doc]);
   const point = doc?.points.find((p) => p.id === selected) ?? null, place = point && doc ? doc.points.indexOf(point) : -1;
@@ -364,15 +376,15 @@ export default function MatchPage() {
         {error && <p className={css.bad} role="alert">{error}</p>}
         {saved.length > 0 && (
           <section className={css.card}>
-            <h2 className={css.title}>Saved on this device</h2>
-            <p className={css.small}>To go on, open the same video again.</p>
-            {saved.map((m) => {
+            <h2 className={css.title}>Continue the match from {when(saved[0].savedAt)}?</h2>
+            <p className={css.small}>Everything you decided is kept. To watch it, open the same video again.</p>
+            {saved.map((m, i) => {
               const s = scoreOf(m.doc);
               return (
                 <div key={m.key} className={css.row} data-testid="saved">
                   <div className={css.grow} style={{ fontSize: 14, overflowWrap: 'anywhere' }}><b>{m.doc.names.A} – {m.doc.names.B}</b><br /><span className={css.small}>{[...s.now.sets.map(setWords), ...(s.now.winner ? [] : [s.now.games.join('-')])].join(', ')} · {s.open} open · {m.doc.file} · {new Date(m.savedAt).toLocaleDateString()}</span></div>
-                  <button type="button" className={css.btn} onClick={() => look(m)}>See score</button>
-                  <button type="button" className={css.btn} onClick={() => { if (window.confirm(`Delete the match ${m.doc.names.A} – ${m.doc.names.B}? This cannot be undone.`)) { forgetMatch(m.key); setSaved(savedMatches()); } }}>Delete</button>
+                  <button type="button" className={css.btn} onClick={() => look(m)}>{i ? 'See score' : 'Continue'}</button>
+                  <button type="button" className={css.btn} onClick={() => { if (window.confirm(`Delete the match ${m.doc.names.A} – ${m.doc.names.B}? This cannot be undone.`)) void removeMatch(m.key).then(listSaved); }}>Delete</button>
                 </div>
               );
             })}
@@ -394,7 +406,7 @@ export default function MatchPage() {
       <div className={css.left}>
         <div className={`${css.stage} ${tab === 'points' ? '' : css.loose}`}>
           {video ? (
-            <video ref={player} src={video.src} className={css.video} playsInline preload="auto" onClick={toggle} onPlay={(e) => { e.currentTarget.playbackRate = fast ? 2 : 1; setPlaying(true); }} onPause={() => setPlaying(false)}
+            <video ref={player} src={video.src} onLoadedMetadata={(e) => { if (goTo.current !== null) { e.currentTarget.currentTime = goTo.current; goTo.current = null; } }} className={css.video} playsInline preload="auto" onClick={toggle} onPlay={(e) => { e.currentTarget.playbackRate = fast ? 2 : 1; setPlaying(true); }} onPause={() => setPlaying(false)}
               onTimeUpdate={(e) => { const v = e.currentTarget; setNow(v.currentTime); if (stopAt.current !== null && v.currentTime >= stopAt.current) { stopAt.current = null; v.pause(); } }} />
           ) : (
             <div className={css.novideo}><label className={`${css.btn} ${css.file}`}>{opening ? 'Opening…' : 'Open the video'}<input type="file" accept="video/*,.mov,.mp4,.webm" onChange={(e) => { void open(e.target.files?.[0]); e.target.value = ''; }} /></label></div>

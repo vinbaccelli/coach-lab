@@ -3151,3 +3151,17 @@ IMG_6664: 11 of 17 strokes get a speed (91 to 147 km/h) and a net clearance (0.3
 The rule was made on this film. On a clay film of poor quality (24 pictures a second, repeated ones) 6 to 7 of 21 landings are found, 1 before.
 
 **Still open.** Depth on the far court can be 2 m off, so in or out must not be said from such a bounce.
+
+---
+
+## 142 — Manual match recorder: a reload, a closed tab or a crash lost the whole match (FIXED behind a switch that is OFF, not checked in Safari on an iPhone)
+
+**Found:** 2026-12-25, audit of what survives a reload.
+
+**Root cause.** `ManualMatchRecorder.tsx` held the match in React state only; nothing was written before the final report. The match page (`/match`) already wrote every tap.
+
+**Fix.** Every tap is written twice on the device (localStorage and IndexedDB, `lib/match/keep.ts`); after a reload the page asks "Continue the match from 15:20?". The score is counted again from the points, never taken on trust. To try it: `/match-report?try=match`. Details: `docs/MATCH_KEEP.md`.
+
+**Checked.** Chromium at iPhone 13 size: six points, a finished game and the open note box came back the same after a reload and after the page was closed.
+
+**Still open.** The app's screen recorder keeps its video in memory only: a crash loses that recording (found in the same audit, not changed). Safari may clear a site's storage after 7 days without a visit.
