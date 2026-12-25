@@ -128,3 +128,33 @@ people (11.97 s), a lunging forehand called backhand (3.76 s), a forehand called
    A left-hander needs clearer proof (0.8 instead of 0.35): a wrong "left" had turned eight strokes round in the scene with the moving judge.
 
 Not blind: all of this was written with these scenes and that report. Still weak: with somebody moving right beside the player many sides are not said (7 of 10 and 5 of 13 in two such scenes); in the two half-false scenes 1 of 6 false hits still got a stroke; two people in the same colours.
+
+## Fourth version (25 December): a second person with a racket on the far side
+Benchmark: `scripts/players-bench` (README there). Real players of our own clips, cut out and laid over an empty court, so the truth is known.
+| scenes | pictures with the player | right | on somebody else | swaps | lost | hits found | side right / wrong / unknown / refused |
+|---|---|---|---|---|---|---|---|
+| 13 the rules were made on, third version | 2028 | 64% | 556 | 16 | 173 | 29 of 43 | 25 / 8 / 8 / 2 |
+| the same, now | 2028 | 94% | 3 | 1 | 118 | 40 of 43 | 35 / 1 / 7 / 0 |
+| **14 kept aside until the end, third version** | 2127 | 79.5% | 296 | 11 | 139 | 37 of 46 | 26 / 5 / 14 / 1 |
+| **the same, now** | 2127 | 86.5% | 22 | 0 | 266 | 43 of 46 | 38 / 0 / 7 / 1 |
+| the same, now, without the ball | 2127 | 67.9% | 22 | 0 | 661 | 35 of 46 | 26 / 0 / 18 / 2 |
+
+An earlier set of 14 kept aside showed one more fault (a bystander in the player's clothes was started on, 24 pictures); it was mended, so that set no longer counts as a test.
+What was wrong: the racket swings towards the other one and the engine takes whichever body it likes; from there everything followed. Now:
+1. At a hit everybody who moves is found, and the racket's movement is given, point by point, to the hand it goes on from.
+2. **The ball.** The app's own ball track passes within 0.6 body heights of the hitter's hand at 35 of 46 far hits. The ball at one person's hand says who hit and on which side.
+3. Over the whole rally the player is the one with the ball at the hand, else with clearly most of the swinging. When it is even, NOBODY is drawn.
+4. Clothes are compared with the rival's ("nearer to whom?"), stretch by stretch between meetings. A rival in the same colours: what lies behind a meeting counts only when the next hit's part is there too.
+
+Hiding has its price: one kept-aside scene of side by side in the dark is almost empty (4%), and without the ball four times as much is hidden.
+Real clips at full size: 34 of 36 hits found, sides 34 right, 0 wrong, 3 not said (one of them the coach's feed); IMG_6768 92% of the pictures (99% before: the part around the feed), IMG_6664 90%.
+False hits while running back get a stroke at 5 of 22 (third version 2 of 22).
+
+**Forehand and backhand by eye.** Near player: 50 of 50 right. Far player on the real clips: none wrong. Not said: IMG_6705 8.7 s (a short backhand block in front of the body: neither racket beside it nor ball), 21.5 s (ball and racket on different sides: a late forehand).
+
+**Place at contact against feet read by eye** (21 hits; one reader): every place came out too far back, because the skeleton's foot points lie above the sole. The floor is now put 1.9% of a body's height lower.
+Set on two clips; far players of the other two: middle 0.36 m, now 0.10 m. All: near 0.16 m, now 0.06 m (worst 0.33); far 0.38 m, now 0.09 m (worst 0.25). Sideways 0.01-0.02 m (worst 0.11).
+
+**Racket of the far player: not switched on.** Our model finds the near player's racket also when the picture is made as small as a far player (IMG_3904, 45 labels: tip within 7% of a body at 96% at 390 px and still at 50 px).
+So there is no height in pixels below which it fails. But on the real far players (45-87 px, 46 hits, read by eye) it is sure of itself at only 19 of 46 contacts, all 19 right, and 0.1 s earlier at 6 of 46, ALL WRONG (the free arm on IMG_3904).
+It has only seen players from behind. It needs labels of far players; until then nothing is drawn.

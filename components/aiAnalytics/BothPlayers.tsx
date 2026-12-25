@@ -12,6 +12,7 @@ import { asFloorCalibration, type CameraCalibration } from '@/lib/analytics/cali
 import type { ManualBall } from '@/lib/analytics/manualBall';
 import { getAiAnalytics, setAiAnalytics } from '@/lib/analytics/store';
 import { nearBox, PlayersError, readPlayers, type PlayersProblem, type PlayersResult } from '@/lib/analytics/players/readPlayers';
+import { SOLE } from '@/lib/analytics/players/position';
 import { playerAt, twoPlayers, type TwoPlayers } from '@/lib/analytics/players/match';
 import { drawFarSkeleton, drawPlayers, farPoseAt, layoutRects, panelLayout, playerName, playersLayout } from '@/lib/analytics/players/drawPlayers';
 import type { Contact } from '@/lib/analytics/sound/joinHits';
@@ -31,7 +32,7 @@ export function twoPlayersOf(shown: AnalyticsResult, read: PlayersResult | null,
   const heard = shown.contacts ?? [];
   const near: Contact[] = shown.shots.filter((s) => s.n).map((s) => ({ t: s.t, who: 'near', kind: s.kind, sound: true, arm: true, ball: true, sure: 1, shot: null }));
   const own = manual.bounces, found = shown.ball.events.filter((e) => e.kind === 'bounce' && !own.some((b) => Math.abs(b.t - e.t) < 0.2 * slow));
-  return twoPlayers({ cal: asFloorCalibration(cal), contacts: [...near, ...heard.filter((c) => c.who === 'far')], near: shown.poses, far: read, bounces: [...found, ...own], ends, slow });
+  return twoPlayers({ cal: asFloorCalibration(cal), contacts: [...near, ...heard.filter((c) => c.who === 'far')], near: shown.poses, far: read, bounces: [...found, ...own], ends, slow, sole: SOLE });
 }
 
 export interface BothPlayers { two: TwoPlayers | null; read: PlayersResult | null; ends: number[]; /** Drawn over the picture: the second skeleton; in the generated video also the card and the maps. */ overlay: (view: 'screen' | 'video') => AiOverlayDraw | null; /** What the data column keeps clear of in the video. */ avoid: (w: number, h: number) => Rect[] }

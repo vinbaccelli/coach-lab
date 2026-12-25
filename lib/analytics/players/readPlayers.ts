@@ -13,9 +13,10 @@ import type { Calibration } from '@/lib/analytics/calibration/court';
 import { type Kp, type PoseSample } from '@/lib/analytics/shots';
 import { splitAtGaps } from '@/lib/aiTrackLock';
 import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
+import type { BallAt } from '@/lib/analytics/players/findHitter';
 import { bodyPx, farRect, type Rect } from '@/lib/analytics/players/court';
 import { PieceReader } from '@/lib/analytics/players/framePixels';
-import { usualClothes, type Clothes, type Picture } from '@/lib/analytics/players/clothes';
+import { apartness, ratherSomebodyElse, TELLS, TELLS_ONCE, usualClothes, type Clothes, type Picture } from '@/lib/analytics/players/clothes';
 import { followFarPlayer, isFarPlayer, onlyThem, usualWidth, sameParts, type DetectPose, type FollowResult } from '@/lib/analytics/players/follow';
 import { SeededPose, type SeedBody } from '@/lib/analytics/players/seededPose';
 import { planParts, REST_HZ, restRate, wantPicture, type Part } from '@/lib/analytics/players/plan';
@@ -108,10 +109,11 @@ export function cleanPoses(raw: readonly PoseSample[]): PoseSample[] {
 }
 
 /** The strokes of the far player from what was followed around each hit. `theirs` false: the picture says no (nobody swung, or somebody else did). */
-export function readStrokes(parts: ReadonlyArray<{ t: number; poses: readonly PoseSample[]; follow: Pick<FollowResult, 'mover' | 'clothes'> & { racket?: number | null; racketSide?: FollowResult['racketSide'] } }>, usual: Clothes | null, slow = 1): FarRead['strokes'] {
-  const reach: Array<Reach | null> = parts.map((p) => reachAt(p.poses, p.t, p.follow.mover, slow, p.follow.racketSide ?? null)), hand = farHand(reach);
+export function readStrokes(parts: ReadonlyArray<{ t: number; poses: readonly PoseSample[]; follow: Pick<FollowResult, 'mover' | 'clothes'> & { racket?: number | null; racketSide?: FollowResult['racketSide']; ballSide?: FollowResult['ballSide'] } }>, usual: Clothes | null, slow = 1): FarRead['strokes'] {
+  const reach: Array<Reach | null> = parts.map((p) => reachAt(p.poses, p.t, p.follow.mover, slow, p.follow.racketSide ?? null, p.follow.ballSide ?? null)), hand = farHand(reach);
   return parts.map((p, i) => {
-    const swing = p.follow.mover ? swingAt(p.poses, p.t, p.follow.racket ?? null, slow) : 'no';
+    // The ball at their hand at that moment is a hit, however small the swing looks.
+    const swing = typeof p.follow.ballSide === 'number' && reach[i] ? 'yes' : p.follow.mover ? swingAt(p.poses, p.t, p.follow.racket ?? null, slow) : 'no';
     const other = !!usual && !!p.follow.clothes && !sameParts(usual, p.follow.clothes), theirs = swing !== 'no' && !other;
     // A side is only said when an arm was seen to swing.
     return { t: p.t, kind: theirs && swing === 'yes' ? farStroke(reach[i], hand) : 'unknown', theirs };
@@ -133,6 +135,41 @@ export function wornBySwingers(done: readonly FollowedPart[], slow = 1): Clothes
   return best.length >= 2 || (c.length === 1 && best.length) ? usualClothes(best) : wornByMost(done.flatMap((d) => (d.follow.clothes ? [d.follow.clothes] : [])));
 }
 
+/**
+ * Two or more people move on the far side: who is the player, over the whole rally? The one in whose clothes somebody swung at most hits, each hit counting by the share
+ * of the racket's movement that was theirs, less the best share of anybody else there (only one found, and not with the ball at their hand, says little: the other may be behind them). The others are the rivals. Null when nobody but the player was ever found at a hit.
+ */
+/** From here on a swing cannot be clearer (swingShares). */
+const CLEAR_SWING = 4;
+export function voteWear(parts: ReadonlyArray<{ people?: FollowResult['people'] }>): { wear: Clothes; rivals: Clothes[]; /** Per part: was the one who was followed the player? */ mine: boolean[]; /** How much more of the swinging was theirs than the next one's, per hit at which that one was there. */ lead: number } | null {
+  const at = parts.map((p) => { const q = (p.people ?? []).filter((z) => z.clothes), all = q.reduce((a, z) => a + z.swing, 0) || 1; return q.map((z) => ({ c: z.clothes!, b: !!z.ball, s: Math.min(1, z.swing / CLEAR_SWING) * (0.5 + (0.5 * z.swing) / all) })); });
+  if (at.every((q) => q.length < 2)) return null;
+  // Groups of clothes; two people at the same hit are never the same one. The player's own differ a lot at a hit (an arm across the shirt): so it is asked who is nearer, not who is the same.
+  let groups: Clothes[] = [], of: number[][] = [];
+  const first = [...at].sort((p, q) => q.length - p.length);
+  for (let round = 0; round < 4; round++) {
+    if (!round) groups = first[0].map((z) => z.c);
+    of = at.map((q) => {
+      const free = new Set(q.keys()), out = q.map(() => -1), pairs = q.flatMap((z, i) => groups.map((g, k) => ({ i, k, d: apartness(z.c, g) }))).sort((x, y) => x.d - y.d), used = new Set<number>();
+      for (const p of pairs) if (free.has(p.i) && !used.has(p.k) && p.d < 75) { out[p.i] = p.k; free.delete(p.i); used.add(p.k); }
+      for (const i of free) { groups.push(q[i].c); out[i] = groups.length - 1; }
+      return out;
+    });
+    groups = groups.map((g, k) => usualClothes(at.flatMap((q, p) => q.filter((_, i) => of[p][i] === k).map((z) => z.c))) ?? g);
+  }
+  const score = groups.map((_, k) => at.reduce((t, q, p) => { const i = of[p].indexOf(k); return i < 0 ? t : t + (q.length < 2 ? 0.3 * q[i].s : q[i].s - Math.max(...q.filter((_, j) => j !== i).map((z) => z.s))); }, 0)), hits = groups.map((_, k) => of.filter((q) => q.includes(k)).length);
+  // The ball at somebody's hand is worth more than any swing: when one of them has it more than twice as often as everybody else together, that is the player.
+  const balls = groups.map((_, k) => at.reduce((t, q, p) => t + (q.some((z, i) => z.b && of[p][i] === k) ? 1 : 0), 0)), most = balls.indexOf(Math.max(...balls)), sure = balls[most] > 2 * (balls.reduce((a, v) => a + v, 0) - balls[most]);
+  const best = sure ? most : score.indexOf(Math.max(...score));
+  if (hits[best] < 2 && !sure) return null;
+  // A person looks about the same at every hit. A group whose members differ from each other as much as from the player is the player himself, badly seen.
+  const real = groups.map((g, k) => { const d = at.flatMap((q, p) => q.filter((_, i) => of[p][i] === k).map((z) => apartness(z.c, g))).sort((a, b) => a - b), gap = apartness(groups[best], g); return k !== best && d.length > 0 && gap >= (d.length > 1 ? TELLS : TELLS_ONCE) && d[d.length >> 1] <= 0.5 * gap; });
+  return { wear: groups[best], rivals: groups.filter((_, k) => real[k]), mine: of.map((q) => q[0] === best), lead: sure ? Infinity : Math.min(Infinity, ...score.flatMap((v, k) => (real[k] && hits[k] > 1 ? [(score[best] - v) / hits[k]] : []))) };
+}
+
+/** The player's share of the swinging must be this much larger than the next one's, on average over the hits. */
+const LEAD_MIN = 0.25;
+
 /** Pictures the still view is made of, and how far apart (s). */
 const STILL_N = 15, STILL_EVERY_S = 1.1;
 
@@ -141,6 +178,8 @@ export interface PartsInput {
   cal: Calibration; parts: readonly Part[]; near: readonly PoseSample[]; detect: DetectPose;
   /** The pictures of one part, played through; and single pictures at given times. */
   read: (p: Part) => Promise<Picture[]>; still: (times: number[]) => Promise<Picture[]>;
+  /** Where the ball was seen, video px. */
+  ball?: readonly BallAt[];
   slow?: number; signal?: AbortSignal; onPart?: (i: number) => void;
 }
 /** All parts, one after the other: who stands still is found and painted over first, then the hitter is followed. The browser's part (video, engine) is handed in. */
@@ -165,14 +204,14 @@ export async function followParts(o: PartsInput): Promise<{ done: FollowedPart[]
     }
     return views.get(b)!;
   };
-  const one = async (p: Part, wear: Clothes | null): Promise<FollowedPart> => {
+  const one = async (p: Part, wear: Clothes | null, rivals: Clothes[] = []): Promise<FollowedPart> => {
     const view = await viewAt(p.hit);
     stop();
     const pics = await o.read(p);
     if (pics.length >= 10 && isFrozen(pics)) throw new PlayersError('frozen');
     let at = 0;
     pics.forEach((q, i) => { if (Math.abs(q.t - p.hit) < Math.abs(pics[at].t - p.hit)) at = i; });
-    const follow = await followFarPlayer({ cal: o.cal, pics, at: pics.length && Math.abs(pics[at].t - p.hit) < 0.15 * slow ? at : -1, detect: o.detect, wear, near: (t) => nearBox(o.near, t), view, signal: o.signal });
+    const follow = await followFarPlayer({ cal: o.cal, pics, at: pics.length && Math.abs(pics[at].t - p.hit) < 0.15 * slow ? at : -1, detect: o.detect, wear, near: (t) => nearBox(o.near, t), view, rivals, ball: o.ball?.filter((q) => Math.abs(q.t - p.hit) < 0.1), signal: o.signal });
     stop();
     return { part: p, follow, poses: facingCamera(follow.poses.map((kps, i) => ({ t: pics[i].t, kps }))) };
   };
@@ -183,10 +222,21 @@ export async function followParts(o: PartsInput): Promise<{ done: FollowedPart[]
     o.onPart?.(i);
   }
   // Followed before the clothes were known, or by clothes that turned out to be somebody else's: once more.
-  const usual = worn();
+  let vote = voteWear(done.map((d) => d.follow));
+  // The picture at the hits does not say who: but when only one of them was ever seen to carry an arm and a racket round, at two hits or more, that is the player (a line judge does not).
+  if (vote && vote.lead < LEAD_MIN) {
+    const yes = done.flatMap((d) => (d.follow.clothes && swingAt(d.poses, d.part.hit, d.follow.racket, slow) === 'yes' ? [d.follow.clothes] : [])), wear = yes.length > 1 ? usualClothes(yes) : null;
+    if (wear && yes.every((c) => sameParts(wear, c, true)) && !vote.rivals.concat([vote.wear]).some((c) => apartness(wear, c) >= TELLS && yes.some((y) => apartness(c, y) < TELLS))) vote = { wear, rivals: vote.rivals.concat([vote.wear]).filter((c) => apartness(wear, c) >= TELLS_ONCE), mine: done.map((d) => !!d.follow.clothes && sameParts(wear, d.follow.clothes)), lead: Infinity };
+  }
+  // Two people swing about equally: nobody can say which is the player. Nothing is drawn and no side is said, rather than the wrong one.
+  if (vote && vote.lead < LEAD_MIN) { for (const d of done) { for (const q of d.poses) q.kps = null; d.follow.clothes = null; } return { done, usual: null, standing }; }
+  // One picture at each hit is a rough measure: better all pictures around the hits at which the player was the one followed and nobody was beside them.
+  const around = (alone: boolean) => done.flatMap((d, i) => (vote?.mine[i] ? d.poses.flatMap((q, j) => { const s = d.follow.sight?.[j]; return s?.clothes && !(alone && s.company) && Math.abs(q.t - d.part.hit) < 0.35 * slow ? [s.clothes] : []; }) : [])), alone = around(true), calm = alone.length >= 8 ? alone : around(false);
+  const usual = vote ? (calm.length >= 8 ? usualClothes(calm)! : vote.wear) : worn(), rivals = (vote?.rivals ?? []).filter((r) => apartness(usual!, r) >= TELLS);
   if (usual) for (let i = 0; i < done.length; i++) {
     const c = done[i].follow.clothes, w = went[i];
-    if (w ? !sameParts(usual, w) : c && !sameParts(usual, c)) done[i] = await one(done[i].part, usual);
+    const crossed = vote && done[i].follow.sight?.some((q) => q?.company);
+    if ((w ? !sameParts(usual, w) : c && !sameParts(usual, c)) || (vote && c && ratherSomebodyElse(c, usual, rivals)) || (crossed && rivals.length) || (vote && !c)) done[i] = await one(done[i].part, usual, rivals);
   }
   // The last look: whatever moved there, a body in other clothes or put together from two people is not drawn. Nobody known at all: only where somebody swung.
   const width = usualWidth(done.flatMap((d) => (usual && d.follow.clothes && sameParts(usual, d.follow.clothes) ? d.follow.sight ?? [] : [])));
@@ -195,6 +245,21 @@ export async function followParts(o: PartsInput): Promise<{ done: FollowedPart[]
     const ok = d.poses.map((q, i) => !q.kps || !d.follow.sight?.[i] || onlyThem(d.follow.sight[i]!, usual, width));
     const all = d.poses.filter((q) => q.kps).length, none = ok.filter((q) => !q).length > 0.6 * all;
     d.poses.forEach((q, i) => { if (none || !ok[i]) q.kps = null; });
+  }
+  // Stretch by stretch: cut where they were lost and where somebody moved right beside them. A stretch whose clothes are rather a rival's is thrown away. Nobody can tell
+  // from the clothes (a rival in the same colours): then what lies behind such a meeting only counts when the next hit's part, followed on its own, is there too.
+  const near = vote ? done.flatMap((d) => (d.follow.people ?? []).slice(1).map((z) => z.clothes)).filter((c): c is Clothes => !!c && !!usual && apartness(usual, c) < TELLS) : [];
+  if (usual) for (const d of done) {
+    const sight = d.follow.sight; if (!sight) continue;
+    const at = d.poses.findIndex((q) => q.t >= d.part.hit - 1e-6), runs: number[][] = [];
+    d.poses.forEach((q, i) => {
+      if (!q.kps || !sight[i]) return;
+      const run = runs[runs.length - 1], last = run?.[run.length - 1];
+      if (last !== undefined && q.t - d.poses[last].t <= 0.15 * slow && !!sight[last]!.company === !!sight[i]!.company) run.push(i); else runs.push([i]);
+    });
+    for (const run of runs) { const c = usualClothes(run.flatMap((i) => (sight[i]!.clothes ? [sight[i]!.clothes!] : []))); if (c && ratherSomebodyElse(c, usual, rivals, 0)) for (const i of run) d.poses[i].kps = null; }
+    const met = d.poses.flatMap((q, i) => (sight[i]?.company ? [i] : []));
+    if (near.length || (!vote && met.length > 2)) for (const i of met) d.poses.forEach((_, j) => { if (at >= 0 && (i >= at ? j > i : j < i)) d.follow.doubt[j] = true; });
   }
   // Found again far from where they were lost, and maybe somebody else in the same colours: kept only when the next part, followed from its own hit, is there too.
   const hipX = (q: PoseSample) => { const a = q.kps!.find((z) => z.name === 'left_hip')!, b = q.kps!.find((z) => z.name === 'right_hip')!; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
@@ -278,7 +343,7 @@ export async function readPlayers(src: string, a: AnalyticsResult, cal: Calibrat
     };
     o.onProgress?.(0, 'Following the other player…');
     const { done, usual } = await followParts({
-      cal, parts, near: a.poses, detect: engine.detect, read, still, slow, signal: o.signal,
+      cal, parts, near: a.poses, detect: engine.detect, read, still, slow, ball: a.ball.segments.flatMap((s) => s.points), signal: o.signal,
       onPart: (i) => {
         if (i === 0) restHz = Math.min(BETWEEN_HZ, restRate(parts, Math.max(1, engine!.cost().msEach), BUDGET_MS, slow));
         o.onProgress?.((i + 1) / parts.length, 'Following the other player…');

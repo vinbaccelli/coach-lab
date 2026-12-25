@@ -16,7 +16,7 @@ const SEEN = 0.3;
 
 export interface Reach { /** Where the hands are: + = the picture's right, in shoulder-to-hip lengths from the middle of the body. */ hands: number; /** How far apart the two hands are. */ apart: number; /** Above the head: a serve or a smash. */ over: boolean; /** + = the body faces away from the camera, - = towards it. */ facing: number }
 
-export function reachAt(poses: readonly PoseSample[], t: number, mover: { x: number; lead: number } | null = null, slow = 1, side: RacketSide | null = null): Reach | null {
+export function reachAt(poses: readonly PoseSample[], t: number, mover: { x: number; lead: number } | null = null, slow = 1, side: RacketSide | null = null, ball: -1 | 0 | 1 | null = null): Reach | null {
   const w = 0.1 * Math.max(1, slow), hands: number[] = [], apart: number[] = [], facing: number[] = [], up: number[] = [], right: number[] = [], mid: Array<{ x: number; len: number }> = [];
   for (const p of poses) {
     if (!p.kps || Math.abs(p.t - t) > 1.5 * Math.max(1, slow)) continue;
@@ -39,8 +39,11 @@ export function reachAt(poses: readonly PoseSample[], t: number, mover: { x: num
   if (side && beside + side.above >= SEEN) {
     // The racket itself was seen moving: it says the side, not a free arm stretched out the other way. Above the head only when the racket hand AND the racket are there.
     const lean = (side.right - side.left) / Math.max(1e-6, beside), over = right.length > 0 && median(right) > 0.2 && side.above >= 0.5 && side.above > 0.5 * beside;
-    return { hands: beside >= SEEN && Math.abs(lean) >= 0.5 ? Math.sign(lean) * Math.max(0.3, h !== null && h * lean > 0 ? Math.abs(h) : 0) : 0, apart: apart.length ? median(apart) : 0, over, facing: facing.length ? median(facing) : 0 };
+    // The ball at the hand is the second witness: alone it is enough, against the racket nothing is said.
+    const says = beside >= SEEN && Math.abs(lean) >= 0.5 ? Math.sign(lean) : 0, way = ball && says && ball !== says ? 0 : says || ball || 0;
+    return { hands: way * Math.max(0.3, h !== null && h * way > 0 ? Math.abs(h) : 0), apart: apart.length ? median(apart) : 0, over, facing: facing.length ? median(facing) : 0 };
   }
+  if (ball) return { hands: 0.3 * ball, apart: apart.length ? median(apart) : 0, over: false, facing: facing.length ? median(facing) : 0 };
   // Both agree or one is missing: the mean. They disagree: the movement counts when nobody else moved near them (a person walking behind pulled it to
   // their side once), else the hands when they are clearly out to one side, else nothing is said.
   const v = h === null ? r : r === null ? h : h * r >= 0 ? (h + r) / 2 : mover!.lead >= ALONE && Math.abs(h) < 0.5 ? r / 2 : Math.abs(h) >= 0.5 && mover!.lead < ALONE ? h / 2 : 0;

@@ -29,13 +29,13 @@ const LAND_MIN_S = 0.12, LAND_MAX_S = 2.6;
 /** A place this far outside the court is a wrong place, not a landing (m). */
 const OUT_M = 2.5;
 
-export function twoPlayers(o: { cal: Calibration; contacts: readonly Contact[]; near: readonly PoseSample[]; far: FarRead | null; bounces: ReadonlyArray<{ t: number; x: number; y: number }>; ends?: readonly number[]; slow?: number }): TwoPlayers {
+export function twoPlayers(o: { cal: Calibration; contacts: readonly Contact[]; near: readonly PoseSample[]; far: FarRead | null; bounces: ReadonlyArray<{ t: number; x: number; y: number }>; ends?: readonly number[]; slow?: number; /** See standAt. */ sole?: number }): TwoPlayers {
   const slow = Math.max(1, o.slow ?? 1), ends = o.ends ?? [];
   const readOf = (t: number) => o.far?.strokes.find((s) => Math.abs(s.t - t) < 0.02) ?? null;
   const contacts = [...o.contacts].sort((a, b) => a.t - b.t).filter((c) => c.who === 'near' || readOf(c.t)?.theirs !== false);
   const hits: PlayerHit[] = contacts.map((c, id) => {
     const own = c.who === 'near' ? o.near : o.far?.poses ?? [], opp = c.who === 'near' ? o.far?.poses ?? [] : o.near;
-    return { id, t: c.t, side: c.who, player: playerAt(c.who, c.t, ends), kind: c.who === 'near' ? c.kind : readOf(c.t)?.kind ?? c.kind, stand: standAt(o.cal, own, c.t, c.who, slow), other: standAt(o.cal, opp, c.t, c.who === 'near' ? 'far' : 'near', slow), heard: c.sound };
+    return { id, t: c.t, side: c.who, player: playerAt(c.who, c.t, ends), kind: c.who === 'near' ? c.kind : readOf(c.t)?.kind ?? c.kind, stand: standAt(o.cal, own, c.t, c.who, slow, o.sole), other: standAt(o.cal, opp, c.t, c.who === 'near' ? 'far' : 'near', slow, o.sole), heard: c.sound };
   });
   const bounces = [...o.bounces].sort((a, b) => a.t - b.t);
   const landings: Landing[] = [];

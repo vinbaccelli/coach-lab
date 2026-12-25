@@ -37,7 +37,7 @@ export function besideBody(before: Picture, now: Picture, after: Picture, p: { x
 }
 /** The same, on each side of the picture, and `above` the head. The side the racket moves on was the right one at 99% of 180 strokes; the hands of so small a skeleton at 76%. */
 export interface RacketSide { left: number; right: number; above: number }
-export function racketAt(before: Picture, now: Picture, after: Picture, p: { x: number; y: number }, body: number, hide: Rect | null = null): RacketSide | null {
+export function racketAt(before: Picture, now: Picture, after: Picture, p: { x: number; y: number }, body: number, hide: Rect | null = null, others: ReadonlyArray<Pick<Person, 'x' | 'y' | 'body'>> = []): RacketSide | null {
   if (before.w !== now.w || after.w !== now.w || before.h !== now.h || after.h !== now.h) return null;
   const k = now.scale, b = body * k, cx = (p.x - now.x) * k, cy = (p.y - now.y) * k;
   const out: RacketSide = { left: 0, right: 0, above: 0 };
@@ -47,6 +47,8 @@ export function racketAt(before: Picture, now: Picture, after: Picture, p: { x: 
     if (!high && Math.abs(x - cx) <= 0.26 * b) continue;
     if (!high) n++;
     if (hide) { const vx = now.x + x / k, vy = now.y + y / k; if (vx >= hide.x && vx <= hide.x + hide.w && vy >= hide.y && vy <= hide.y + hide.h) { if (!high) hidden++; continue; } }
+    // Somebody else's own body moving beside them is not their racket.
+    if (others.length) { const vx = now.x + x / k, vy = now.y + y / k; if (others.some((o) => Math.abs(vx - o.x) < 0.24 * o.body && Math.abs(vx - o.x) < Math.abs(vx - p.x) && vy > o.y - 0.55 * o.body && vy < o.y + 0.55 * o.body)) { if (!high) hidden++; continue; } }
     const i = y * now.w + x, g = grey(now, i), d = Math.min(Math.abs(g - grey(before, i)), Math.abs(g - grey(after, i)));
     if (d >= MOVED) out[high ? 'above' : x < cx ? 'left' : 'right'] += d / (b * b);
   }
@@ -76,4 +78,44 @@ function moverOf(before: Picture, now: Picture, after: Picture, body: number, hi
   let low = h - 1, acc = 0;
   for (; low > 0; low--) { acc += rows[low]; if (acc > 0.03 * m) break; }
   return { x: now.x + mx / m / scale, bottom: now.y + low / scale, amount: top / (body * scale) ** 2, lead: top / Math.max(1, other) };
+}
+
+/**
+ * The ball at the hit: at 35 of 46 far hits of our clips the app's own ball track passes within 0.6 body heights of the hitter's hand; elsewhere it is far off or not
+ * seen. So a ball at one person's hand says who hit, and on which side of the body; a ball somewhere else says nothing.
+ */
+export interface BallAt { t: number; x: number; y: number }
+export function ballAtHand(ball: readonly BallAt[], t: number, people: readonly Person[]): { who: number; side: -1 | 0 | 1 } | null {
+  let best: { who: number; side: -1 | 0 | 1 } | null = null, near = 0.95, second = Infinity;
+  people.forEach((p, who) => {
+    let d = Infinity, x = 0;
+    for (const b of ball) if (Math.abs(b.t - t) <= 0.07) for (const h of p.hands) { const q = Math.hypot(b.x - h.x, b.y - h.y) / p.body; if (q < d) { d = q; x = b.x; } }
+    if (d < near) { if (best) second = near; near = d; const off = (x - p.x) / p.body; best = { who, side: Math.abs(off) < 0.15 ? 0 : off < 0 ? -1 : 1 }; } else second = Math.min(second, d);
+  });
+  return best && second > near + 0.25 ? best : null; // between two people it does not tell
+}
+/** Somebody at a hit: middle of the body, height, and both hands (video px). */
+export interface Person { x: number; y: number; body: number; hands: Array<{ x: number; y: number }> }
+/**
+ * Whose racket moves? What changed in this very moment is given, point by point, to the person it belongs to: the one whose hand or body is nearest, in body heights.
+ * What lies on a body itself counts little (running, turning), what is out at the hand and beyond counts in full.
+ */
+export function swingShares(before: Picture, now: Picture, after: Picture, people: readonly Person[], hide: Rect | null = null): number[] {
+  const out = people.map(() => 0);
+  if (!people.length || before.w !== now.w || after.w !== now.w || before.h !== now.h || after.h !== now.h) return out;
+  for (let y = 0, i = 0; y < now.h; y++) for (let x = 0; x < now.w; x++, i++) {
+    const vx = now.x + x / now.scale, vy = now.y + y / now.scale;
+    if (hide && vx > hide.x && vx < hide.x + hide.w && vy > hide.y && vy < hide.y + hide.h) continue;
+    let best = -1, near = 0.75, on = false;
+    people.forEach((p, k) => {
+      if (Math.abs(vx - p.x) > 1.4 * p.body || Math.abs(vy - p.y) > 1.4 * p.body) return;
+      const trunk = Math.hypot(Math.max(0, Math.abs(vx - p.x) - 0.1 * p.body), Math.max(0, Math.abs(vy - p.y) - 0.45 * p.body)) / p.body, hand = Math.min(...p.hands.map((q) => Math.hypot(vx - q.x, vy - q.y))) / p.body;
+      const d = Math.min(1.6 * trunk, hand); // the racket goes on from the hand: a hand is asked first
+      if (d < near) { near = d; best = k; on = trunk < 0.12; }
+    });
+    if (best < 0) continue;
+    const g = grey(now, i), d = Math.min(Math.abs(g - grey(before, i)), Math.abs(g - grey(after, i)));
+    if (d >= MOVED) out[best] += ((on ? 0.2 : 1) * d) / (people[best].body * now.scale) ** 2;
+  }
+  return out;
 }

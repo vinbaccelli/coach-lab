@@ -197,3 +197,31 @@ export function moversNear(pic: Picture, view: StillView, hip: Pt, reach: number
   }
   return out.map((c) => pic.x + (x0 + c) / pic.scale);
 }
+
+/** Everybody who moves in a picture, from what differs from the still view: where, and how low their feet are (video px). Up to `most`, the biggest first. */
+export function moversIn(pic: Picture, view: StillView, body: number, hide: Rect | null = null, most = 5): Array<{ x: number; feet: number }> {
+  if (!sameSize(pic, view.still)) return [];
+  const { w, h, scale } = pic, on = new Uint8Array(w * h), col = new Float32Array(w), v = view.still.rgba, half = Math.max(1, Math.round(0.18 * body * scale));
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    if (hide) { const vx = pic.x + x / scale, vy = pic.y + y / scale; if (vx > hide.x && vx < hide.x + hide.w && vy > hide.y && vy < hide.y + hide.h) continue; }
+    if (off(pic, 4 * i, v[4 * i], v[4 * i + 1], v[4 * i + 2]) > SAME + 6) { on[i] = 1; col[x]++; }
+  }
+  const sum = Array.from(col, (_, c) => { let s = 0; for (let k = Math.max(0, c - half); k <= Math.min(w - 1, c + half); k++) s += col[k]; return s; }), at: number[] = [], out: Array<{ x: number; feet: number }> = [];
+  while (at.length < most) {
+    let best = -1;
+    for (let c = 0; c < w; c++) if ((best < 0 || sum[c] > sum[best]) && at.every((q) => Math.abs(q - c) > 0.45 * body * scale)) best = c;
+    if (best < 0 || sum[best] < 0.16 * (2 * half + 1) * body * scale) break;
+    at.push(best);
+    let low = -1;
+    for (let y = h - 1; y >= 0 && low < 0; y--) { let n = 0; for (let x = Math.max(0, best - half); x <= Math.min(w - 1, best + half); x++) n += on[y * w + x] + (y > 0 ? on[(y - 1) * w + x] : 0); if (n >= Math.max(3, 0.25 * half)) low = y; }
+    if (low > 0) out.push({ x: pic.x + best / scale, feet: pic.y + low / scale });
+  }
+  return out;
+}
+/** Is somebody else who moves right beside this body (0.35-1 body heights, shoulders to knees)? An arm with a racket is thinner than that. */
+export function company(pic: Picture, view: StillView, hip: Pt, body: number): boolean {
+  if (!sameSize(pic, view.still)) return false;
+  const { x0, x1, y0, y1 } = cells(pic, { x: hip.x - body, y: hip.y - 0.32 * body, w: 2 * body, h: 0.6 * body }), v = view.still.rgba, cx = (hip.x - pic.x) * pic.scale, b = body * pic.scale, side = [0, 0];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (Math.abs(x - cx) < 0.35 * b) continue; const i = 4 * (y * pic.w + x); if (off(pic, i, v[i], v[i + 1], v[i + 2]) > SAME + 6) side[x < cx ? 0 : 1]++; }
+  return Math.max(...side) > 0.1 * b * b;
+}

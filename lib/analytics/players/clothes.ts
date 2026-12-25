@@ -71,3 +71,18 @@ export function clothesDiff(a: Clothes, b: Clothes): number {
 export function usualClothes(all: readonly Clothes[]): Clothes | null {
   return all.length ? ((all.some((c) => c.length > 6) ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : [0, 1, 2, 3, 4, 5]).map((i) => median(all.flatMap((c) => (i < c.length ? [c[i]] : []))))) : null;
 }
+
+/** How far two people's clothes are apart as one number: shirt and shorts, legs half. For "nearer to whom?", not for "the same?". */
+export function apartness(a: Clothes, b: Clothes): number {
+  const [s, h, l] = partsDiff(a, b);
+  return Math.sqrt(s * s + h * h + 0.25 * l * l);
+}
+/** Do these clothes fit one of the `rivals` (other people seen in this rally) better than the player? A tie is the player's. */
+export function ratherSomebodyElse(c: Clothes, wear: Clothes, rivals: readonly Clothes[], margin = 0.15): boolean {
+  const own = apartness(wear, c);
+  return rivals.some((r) => { const gap = apartness(wear, r); return gap >= TELLS && apartness(r, c) < own - margin * gap; });
+}
+/** Two people whose clothes are nearer to each other than this cannot be told apart by them (the same man differs from himself by 10 in the middle, 21 in one of ten). */
+export const TELLS = 12;
+/** Somebody seen at one hit only has to differ this much: an arm across the chest alone makes the player himself look 20-30 different at a hit. */
+export const TELLS_ONCE = 35;

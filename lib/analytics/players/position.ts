@@ -26,7 +26,14 @@ const AROUND_S = 0.17;
 /** A hole in the skeleton at the hit is bridged when they were seen this close before AND after it (s). */
 const BRIDGE_S = 0.25;
 
-export function standAt(cal: Calibration, poses: readonly PoseSample[], t: number, side: Side, slow = 1): Stand | null {
+/**
+ * The skeleton's foot points lie above the sole, by this share of a body's height. Read by eye at 21 hits of both players: without it every one came out too far back
+ * (middle 0.38 m far, 0.15 m near). Set on two clips; on the other two the far players' middle error went from 0.36 to 0.10 m.
+ */
+export const SOLE = 0.019;
+
+/** `sole`: how far below the lowest foot point the floor is (body heights): SOLE for real skeletons, 0 when the feet are given exactly. */
+export function standAt(cal: Calibration, poses: readonly PoseSample[], t: number, side: Side, slow = 1, sole = 0): Stand | null {
   const win = AROUND_S * Math.max(1, slow);
   const seen = poses.filter((p) => p.kps && Math.abs(p.t - t) <= BRIDGE_S * Math.max(1, slow)).map((p) => ({ t: p.t, f: floorPoint(p.kps) })).filter((p): p is { t: number; f: Pt } => !!p.f && sideOf(applyH(cal.toCourt, p.f)) === side).sort((a, b) => a.t - b.t);
   const before = seen.filter((p) => p.t <= t).pop(), after = seen.find((p) => p.t > t), nearest = Math.min(before ? t - before.t : Infinity, after ? after.t - t : Infinity);
@@ -36,7 +43,7 @@ export function standAt(cal: Calibration, poses: readonly PoseSample[], t: numbe
   const u = before && after ? (t - before.t) / (after.t - before.t) : 0, x = before && after ? before.f.x + u * (after.f.x - before.f.x) : (before ?? after)!.f.x;
   // The lowest row the feet reach: the second lowest of them, so that one bad picture does not decide.
   const rows = near.map((p) => p.f.y).sort((a, b) => b - a), low = rows[Math.min(1, rows.length - 1)];
-  const image = { x, y: low }, court = applyH(cal.toCourt, image), above = applyH(cal.toCourt, { x: image.x, y: image.y - 1 });
+  const image = { x, y: low + sole * (bodyPx(cal, { x, y: low }) ?? 0) }, court = applyH(cal.toCourt, image), above = applyH(cal.toCourt, { x: image.x, y: image.y - 1 });
   if (!court || !above) return null;
   const line = Math.abs(above.y - court.y), tall = bodyPx(cal, image) ?? 1;
   // Feet that move up and down by more than 6% of the body: some of it may be a jump whose landing was not seen.
