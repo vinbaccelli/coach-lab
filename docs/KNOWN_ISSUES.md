@@ -3165,3 +3165,17 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 **Checked.** Chromium at iPhone 13 size: six points, a finished game and the open note box came back the same after a reload and after the page was closed.
 
 **Still open.** The app's screen recorder keeps its video in memory only: a crash loses that recording (found in the same audit, not changed). Safari may clear a site's storage after 7 days without a visit.
+
+---
+
+## 143 — AI Analytics: ball lost where the video has a missing picture (FIXED)
+
+**Found:** 2026-12-25 on SwingVision's clay film: 24 pictures a second, and nearly half of them the same picture again.
+
+**Root cause.** Repeated pictures are rightly skipped. Then `evenFrameTimes` spread the times of the pictures left as if they were all one interval apart. That is right for a 24 fps film shown at 60 Hz, wrong where a picture is missing: a ball that moved for two intervals seemed to have moved in one, and the piece of flight was thrown away. A slow device that skips pictures gives the same.
+
+**Fix.** `frameSampling.ts` `someMissing`: mostly one interval apart, now and then exactly two or more = the times are left as they are.
+
+**Measured (21 landings by time and side, network of 25 December at 0.5).** 5 before, 9 after. One film; a small number. Clips without missing pictures are read as before.
+
+**Also learned.** The earlier clay exam counted the repeated pictures as new ones, which the app never does. It was unfair to every network; the numbers in 141 for clay are from that exam.

@@ -219,6 +219,14 @@ test('frame sampling: the finder compares pictures about 0.05 s apart, 1 to 6 fr
   assert.equal(detectionLag(NaN), 1);
 });
 
+test('frame sampling: a skipped picture stays a gap, the times around it are not bent (KNOWN_ISSUES 143)', () => {
+  const skipped = new Set([15, 22, 23, 31, 40]), t = [...Array(60).keys()].filter((i) => !skipped.has(i)).map((i) => i / 24);
+  assert.ok(evenFrameTimes(t).every((x, i) => Math.abs(x - t[i]) < 1e-9));
+  // A phone's small timing noise without a gap is still evened out.
+  const noisy = [...Array(40).keys()].map((i) => i / 60 + (i % 2 ? 0.0008 : 0)), e = evenFrameTimes(noisy);
+  assert.ok(Math.max(...e.slice(1).map((x, i) => Math.abs(x - e[i] - 1 / 60))) < 0.0004);
+});
+
 test('frame sampling: a 24 fps film shown at 60 Hz (gaps of 2 and 3 frames) gets even times; a real gap keeps its time', () => {
   // Pictures at container frames 0,2,5,7,10,...: one film frame apart, but the media times alternate 2 and 3 frames.
   const t: number[] = []; let f = 0;
