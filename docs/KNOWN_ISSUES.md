@@ -3081,3 +3081,15 @@ Now: whoever stands still is painted over before the engine looks, clothes count
 **Proposed fix.** Check `poseWorker.ts` in a production build with the graphics chip off; if it fails, the same one line.
 
 **Severity.** Low: only devices without a usable graphics chip.
+
+---
+
+## 137 — AI Analytics: the sound of a short section is refused as "not this video" when the skeleton missed most strokes (FIXED behind the switch that is OFF, to be checked on the film where it was found)
+
+**Found:** 2026-12-25, on a 23 s section of an unseen court: no hits and no second player at all.
+
+**Root cause.** The proof needed finished strokes near the sounds. Also, serves had already been moved onto their click and so agreed with any sound.
+
+**Fix.** docs/SOUND_HITS_2026-12-24.md, part 8.
+
+**Still open.** Sections of 10 s with a weak skeleton are mostly still refused.

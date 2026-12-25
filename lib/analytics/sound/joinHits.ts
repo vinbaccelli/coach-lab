@@ -161,6 +161,56 @@ export function soundFits(clicks: readonly HeardClick[], shots: readonly Shot[])
   return best >= 2 && best >= 0.4 * use.length && best >= 1 + (3 * luck) / n;
 }
 
+/** The combined proof (`pictureFits`): what one agreement between sound and picture counts, and how far above chance the sum must be. */
+const PROOF = { arm: 1, peak: 1, stroke: 2, serve: 3, bounce: 2, over: 3 };
+/** Never compared with more than this much of the recording on each side (s). */
+const CHANCE_MAX_S = 30;
+/**
+ * The same question when the pictures show few finished strokes (a short section, a skeleton with holes). Everything that should happen together is
+ * counted at the delays that can be right: a fast arm at the hits heard (a slow one counts against), the arm's top speeds, strokes, serves, and landings seen when
+ * the ground is heard. The same sum at many delays that cannot be right shows what luck gives on this very clip: the true one must be `over` spreads above it.
+ */
+export function pictureFits(input: { clicks: readonly HeardClick[]; shots: readonly Shot[]; poses: readonly PoseSample[]; speeds: readonly (number | null)[]; ball: BallTrackResult | null; ground: readonly GroundClick[]; serves: readonly { up: number; t: number }[] }): boolean {
+  const { serves } = input, times = (a: number[]) => a.sort((p, q) => p - q).map((t) => ({ t }));
+  const sure = times(input.clicks.filter((c) => c.p > 0.5).map((c) => c.t)), low = times([...input.ground.filter((g) => g.ground >= 0.5).map((g) => g.t), ...sure.map((c) => c.t)]);
+  const arm = input.poses.flatMap((p, i) => (input.speeds[i] === null ? [] : [{ t: p.t, v: input.speeds[i]! }]));
+  if (sure.length < 4 || !arm.length) return false;
+  const peaks = arm.filter((a) => a.v >= 7 && !within(arm, a.t, 0.5).some((b) => b.v > a.v || (b.v === a.v && b.t < a.t)));
+  const strokes = input.shots.filter((x) => !x.serve && !serves.some((v) => x.t > v.up - 0.2 && x.t < v.t + 0.8)), bounces = (input.ball?.events ?? []).filter((e) => e.kind === 'bounce');
+  const near = (a: readonly { t: number }[], t: number, d: number) => { const k = nearest(a, t); return k !== null && Math.abs(k.t - t) <= d ? 1 : 0; };
+  const at = (d: number) => {
+    let sum = 0;
+    for (const c of sure) { let v: number | null = null; around(arm, c.t - d, 0.1, (q) => { if (v === null || q.v > v) v = q.v; }); if (v !== null) sum += PROOF.arm * clamp((v - 6) / 3, -1, 1); }
+    for (const q of peaks) sum += PROOF.peak * near(sure, q.t + d, 0.09);
+    for (const q of strokes) sum += PROOF.stroke * near(sure, q.t + d, 0.06);
+    for (const q of serves) sum += PROOF.serve * near(sure, q.t + d, 0.1);
+    for (const q of bounces) sum += PROOF.bounce * near(low, q.t + d, 0.035);
+    return sum;
+  };
+  const best = (off: number) => { let m = -Infinity; for (let d = 0; d <= 0.106; d += 0.015) m = Math.max(m, at(d + off)); return m; };
+  const chance: number[] = [], span = clamp(0.6 * (arm[arm.length - 1].t - arm[0].t), 3, CHANCE_MAX_S);
+  for (let o = 0.35; o < span; o += 0.11) chance.push(best(o), best(-o));
+  const mean = chance.reduce((a, b) => a + b, 0) / chance.length, spread = Math.sqrt(chance.reduce((a, b) => a + (b - mean) ** 2, 0) / chance.length);
+  return best(0) - mean > PROOF.over * Math.max(0.5, spread);
+}
+
+/**
+ * Quiet before a serve (s); how much earlier and later than the skeleton's moment the hit may be (s: with few pictures the hand's highest one comes up to 0.2 s
+ * before the contact); how many hits in turn must follow.
+ */
+const QUIET_S = 1.9, SERVED_EARLY_S = 0.08, SERVED_LATE_S = 0.2, FOLLOW = 4;
+/** One serve is enough when the sound does what only a rally after a serve does: quiet, a hit at the very moment of the serve, then hits in turn. */
+export function serveOpens(serves: readonly { t: number }[], clicks: readonly HeardClick[]): boolean {
+  const k = clicks.filter((c) => c.p > 0.5).map((c) => c.t).sort((a, b) => a - b);
+  return serves.some((s) => k.some((t, i) => {
+    const off = t - DEFAULT_DELAY - s.t;
+    if (off < -SERVED_EARLY_S || off > SERVED_LATE_S || t - (i ? k[i - 1] : 0) < QUIET_S) return false;
+    let n = 0, last = t;
+    for (let j = i + 1; j < k.length && n < FOLLOW; j++) { const g = k[j] - last; if (g < ACROSS_MIN_S) continue; if (g > ACROSS_TO_S) break; n++; last = k[j]; }
+    return n >= FOLLOW;
+  }));
+}
+
 /** Hits joined into rallies. `newBall(a, b)`: between these two hits of the other side the followed player did not swing: a new ball. */
 export function ralliesOf(contacts: readonly Pick<Contact, 't' | 'who'>[], newBall: (a: number, b: number) => boolean = () => false, gap = RALLY_GAP_S, serves: readonly number[] = []): Rally[] {
   const out: Rally[] = [];
@@ -190,7 +240,8 @@ export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: r
   if (!input.clicks?.length) return today('no sound');
   if (!clicks.some((c) => c.p > 0.5)) return today('no hits heard');
   if (poses.length > 0 && top < REAL_TIME_PEAK && !input.fits) return today('slow motion');
-  if (!input.fits && !soundFits(clicks, shots)) return today('not this video');
+  // Serves were already put on their click (serves.ts): they would agree with any sound.
+  if (!input.fits && !soundFits(clicks, shots.filter((x) => !x.serve)) && !serveOpens(input.serves ?? [], clicks) && !pictureFits({ clicks, shots, poses, speeds, ball: input.ball, ground: input.ground ?? [], serves: input.serves ?? [] })) return today('not this video');
 
   const delay = soundDelay(clicks, shots, input.ball, input.ground);
   /** Every place the ball was really seen, in the order of time. */
@@ -341,6 +392,7 @@ export function joinHits(input: { clicks: readonly HeardClick[] | null; shots: r
   // The followed player hit twice, as far apart as there and back, and the other's hit was too soft to hear: the ball came back, so it was hit.
   for (let i = contacts.length - 1; i > 0; i--) {
     const a = contacts[i - 1], b = contacts[i], g = b.t - a.t;
+    if (b.shot !== null && shots[b.shot].serve) continue; // a serve answers nothing
     if (a.who === 'near' && b.who === 'near' && g >= 2 * ACROSS_FROM_S && g <= RALLY_GAP_S + 0.3) contacts.splice(i, 0, { t: a.t + 0.47 * g, who: 'far', kind: 'unknown', sound: false, arm: false, ball: false, sure: 0.4, shot: null });
   }
   /** Seen by the skeleton all the time and no fast arm. */

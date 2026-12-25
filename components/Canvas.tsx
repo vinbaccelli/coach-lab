@@ -279,6 +279,8 @@ export interface ExportOverlayFrozen {
   box: VideoBox;
   videoW: number;
   videoH: number;
+  /** The racket on the picture when the export began (?try=racket). */
+  racket?: AiOverlayDraw | null;
   /** Strokes + locked angles on the canvas when captured. */
   drawingCount: number;
   readonly strokes: readonly unknown[];
@@ -4307,7 +4309,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           box: { ...videoBoundsRef.current },
           videoW: videoRef.current?.videoWidth ?? 0,
           videoH: videoRef.current?.videoHeight ?? 0,
-          drawingCount: strokesRef.current.length + angleMeasRef.current.length,
+          drawingCount: strokesRef.current.length + angleMeasRef.current.length + (racketOverlayRef.current ? 1 : 0),
+          racket: racketOverlayRef.current,
           strokes: [...strokesRef.current],
           angles: [...angleMeasRef.current],
           column: {
@@ -4375,6 +4378,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             const jointBallR = jointNodeRadius(dw, dh);
             for (const st of frozen.strokes as Stroke[]) drawStroke(ctx, st, tick, jointBallR, mediaTime);
             for (const m of frozen.angles as AngleMeas[]) drawAngleMeas(ctx, m);
+            // The racket and its speed (?try=racket), in the screen's own size.
+            if (frozen.racket && frozen.videoW > 0 && frozen.videoH > 0) {
+              ctx.save();
+              frozen.racket(ctx, mediaTime, { dx, dy, sx: dw / frozen.videoW, sy: dh / frozen.videoH });
+              ctx.restore();
+            }
           }
           // Skeleton: the AI-tracked pose for this media time (the screen's
           // track-scope rule), else the pose detected while exporting when the

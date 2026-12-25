@@ -41,3 +41,10 @@ export function playerTrack(list: ReadonlyArray<PlayerAt | null>): { h: number; 
     },
   };
 }
+
+/** Can a player this tall be the locked one? Somebody on the other side of the net has a very different size. No lock: yes. */
+export function fitsLock(h: number, box: { y0: number; y1: number } | null | undefined): boolean {
+  if (!box) return true;
+  const k = (box.y1 - box.y0) / 0.9 / h; // the box goes from the eyes to the feet; a crouch makes it smaller
+  return k > 0.5 && k < 1.7;
+}

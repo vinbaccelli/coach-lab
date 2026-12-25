@@ -268,3 +268,38 @@ Same film (green court, 640x360, 30 a second), first 70 s; the first rally check
 The proof first asked for (12% of the exchanges with a foreign sound) was met by this film (5 of 29) although only one court is seen; it is now 25% and at least 4. That limit was chosen with this film, so it is no longer a blind test for the sound. No missing landing is added here (the far ball is seen in too few pictures).
 A rally that starts with a serve now starts at the serve. When the far player serves, bounces that sound like hits are still counted.
 
+# Part 8: does the sound belong to the video, in short sections with a weak skeleton (2026-12-25)
+
+**Found on the unseen court:** a 23 s section with a serve and about 17 hits was refused ("not this video"): the skeleton had finished only 3 strokes, and the check needs
+finished strokes.
+
+**Now** (`joinHits.ts`), when the old check says no:
+1. `serveOpens`: 1.9 s of quiet, a hit 0.08 s before to 0.2 s after the skeleton's serve moment, then 4 hits in turn.
+2. `pictureFits`: a fast arm at the hits heard, the arm's top speeds, strokes, serves, and landings seen when the ground is heard are added up at the delays that can be right,
+   and compared with the same sum at up to 540 delays that cannot be. It must be 3 spreads above their mean.
+
+**A hole closed on the way:** serves are first put on the nearest click and then counted as agreeing with the sound, so they agreed with any sound. A far hit is no longer made up
+just before a serve either.
+
+**Measured both ways.** Every own clip whole and in 10, 15 and 25 s pieces; foreign = the pictures of one clip with the sound of every other. "Weak skeleton" = 13 pictures a second and
+every fourth stroke. Accepted, before -> now:
+
+| | own sound | foreign sound |
+|---|---|---|
+| whole clips | 7 -> 7 of 7 | 4 -> 3 of 42 |
+| whole, weak skeleton | 6 -> 7 of 7 | 4 -> 2 of 42 |
+| 25 s | 7 -> 7 of 8 | 2 -> 2 of 52 |
+| 25 s, weak | 6 -> 7 of 8 | 1 -> 1 of 52 |
+| 15 s | 17 -> 17 of 20 | 17 -> 16 of 332 |
+| 15 s, weak | 3 -> **11** of 20 | 6 -> 6 of 332 |
+| 10 s | 28 -> 28 of 36 | 61 -> 60 of 1092 |
+| 10 s, weak | 0 -> **5** of 36 | 1 -> 5 of 1092 |
+| 25 s with a serve, weak (composed matches) | 36 -> 24 of 36 | 93 -> 20 of 1065 |
+
+In the last row the old 36 came from the hole: it took almost any sound. The click times and strokes reported from the film are accepted now (as numbers; the film itself was not here).
+**Side effect:** next to a second court as loud as ours, 14 of 108 mixes were refused, now none; near hits found 87% -> 93%, but false hits per 100 are 16.9.
+With the stricter proof of a second court (4 and 25%) this version measures, false hits per 100: none 2.6, 16 dB softer 3.1, 8 dB softer 5.9, as loud 16.9. The tables of parts 4
+and 7 were made with 3 and 12%.
+**Not blind:** the limits were chosen on these same pieces. **Still open:** 10 s sections with a weak skeleton are mostly refused (31 of 36), and about 5% of foreign tennis sound is
+accepted in short sections, as before.
+

@@ -16,3 +16,4 @@ original clip, picture number = position in the decoded file; no pictures are st
 Show points from certainty 0.45; from 0.65 about half as many are wrong.
 
 **In the app**: behind `/analysis?try=racket` (docs/AUTO_SWING_PATH.md). `export_web.py` writes the app's weight file.
+In the app itself (2026-12-25) IMG_3904, never trained on, gives tip found 98.9%, direction within 15 degrees 98.9% (96 labels; second time this clip was opened; the model and its settings were not changed after it).

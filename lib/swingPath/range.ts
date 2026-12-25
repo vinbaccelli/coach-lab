@@ -136,3 +136,9 @@ export function checkSection(section: TimeRange | null, duration: number): Secti
   if (!(len >= MIN_SECTION_S)) return { ok: false, why: 'short' };
   return { ok: true, range };
 }
+
+/** "about 40 seconds", "about 3 minutes". */
+export function aboutTime(seconds: number): string {
+  if (seconds < 90) return `about ${Math.max(10, Math.round(seconds / 10) * 10)} seconds`;
+  return `about ${Math.max(2, Math.round(seconds / 60))} minutes`;
+}

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { likeness, oursByEar, patternOf, sourcePoint } from '@/lib/analytics/sound/ours';
-import { joinHits, ralliesOf, secondCourt } from '@/lib/analytics/sound/joinHits';
+import { joinHits, ralliesOf, secondCourt, serveOpens } from '@/lib/analytics/sound/joinHits';
 import type { HeardClick } from '@/lib/analytics/sound/hitSound';
 import type { PoseSample, Shot } from '@/lib/analytics/shots';
 
@@ -124,4 +124,41 @@ test('a ball bounced just before the serve is no stroke, even when the pictures 
   const r = joinHits({ clicks, shots, poses: still(0, 18), ball: null, fits: true, serves: [{ up: 4.4, t: near[0] }] });
   assert.equal(r.contacts.filter((c) => c.t < 4.8).length, 0);
   assert.equal(r.contacts.length, 10);
+});
+
+// A short section in which the skeleton missed most strokes (reported from an unseen court): does the sound still belong to the pictures?
+test('a serve heard at its moment after a quiet stretch, with hits in turn behind it, proves the sound; the same sound elsewhere does not', () => {
+  const clicks = [hit(0.5, 'near'), ...rally(3.46, 12, 'near', 'far')], serves = [{ up: 2.6, t: 3.42 }];
+  assert.equal(serveOpens(serves, clicks), true);
+  assert.equal(serveOpens(serves, clicks.map((c) => ({ ...c, t: c.t + 0.6 }))), false, 'late');
+  assert.equal(serveOpens(serves, [...clicks, hit(2.4, 'far')]), false, 'not quiet before');
+  assert.equal(serveOpens(serves, clicks.slice(0, 4)), false, 'nothing follows');
+  assert.equal(serveOpens([], clicks), false);
+  const shots = [stroke(3.42, true), stroke(6.03)]; // one finished stroke: too few for the old proof
+  // One swing the skeleton did see (a player who never moves an arm would be slow motion).
+  const poses = still(0, 24).map((q) => (Math.abs(q.t - 6.03) > 0.3 ? q : { ...q, kps: q.kps!.map((k) => (k.name === 'right_wrist' ? { ...k, x: 100 + 90 * Math.tanh((q.t - 6.03) * 12) } : k)) }));
+  const r = joinHits({ clicks, shots, poses, ball: null, serves });
+  assert.equal(r.why, undefined);
+  assert.equal(r.contacts.filter((c) => c.t > 3 && c.sound).length, 12);
+  assert.equal(r.contacts.filter((c) => c.t < 3 && !c.sound).length, 0, 'no answer is made up before a serve');
+});
+
+test('a fast arm at the hits heard proves the sound when no stroke was finished; sound out of step stays refused', () => {
+  const clicks = rally(1, 14, 'near', 'far'), swings = [0.97, 3.57, 6.17, 8.77, 11.37, 13.97, 16.57];
+  // The arm swings at irregular moments of its own: only the right delay puts a hit on every swing.
+  const late = [0, 0.35, -0.3, 0.2, -0.15, 0.3, -0.35], move = (t: number, i: number) => t + late[i];
+  const heard = clicks.map((c, i) => (i % 2 ? c : { ...c, t: move(c.t, i / 2) }));
+  const poses: PoseSample[] = Array.from({ length: 19 * 60 }, (_, i) => {
+    const t = i / 60, d = swings.map(move).reduce((q, h) => (Math.abs(t - h) < Math.abs(q) ? t - h : q), 9);
+    return { t, kps: still(t, t + 1 / 60)[0].kps!.map((k) => (k.name === 'right_wrist' ? { ...k, x: 100 + 90 * Math.tanh(d * 12), y: 150 } : k)) };
+  });
+  assert.equal(joinHits({ clicks: heard, shots: [], poses, ball: null }).why, undefined);
+  assert.equal(joinHits({ clicks: heard.map((c) => ({ ...c, t: c.t + 0.6 })), shots: [], poses, ball: null }).why, 'not this video');
+});
+
+test('a serve that was put on its click is no proof of that sound', () => {
+  // Hits everywhere: whatever the skeleton calls a serve lies beside one.
+  const clicks = Array.from({ length: 40 }, (_, i) => hit(0.4 + i * 0.45, i % 2 ? 'near' : 'far'));
+  const shots = [2.2, 7.15, 12.1].map((t) => stroke(t - 0.035, true));
+  assert.equal(joinHits({ clicks, shots, poses: still(0, 19), ball: null, serves: shots.map((s) => ({ up: s.t - 1, t: s.t })) }).delay, null);
 });

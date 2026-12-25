@@ -8134,6 +8134,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           addSwingPath={(pts, times) => canvasRef.current?.addSwingPath(pts, times) ?? false}
           addSwingPieces={(pts, times, breaks) => canvasRef.current?.addSwingPieces(pts, times, breaks) ?? false}
           poseAt={(t) => canvasRef.current?.getBakedPoseNear?.(t, 0.1) ?? null}
+          lockedBox={() => (skeletonLockedRef.current ? canvasRef.current?.getLockTarget?.()?.box ?? null : null)}
           setRacketOverlay={(draw) => canvasRef.current?.setRacketOverlay(draw)}
           onDone={setProcessingStatus}
           onState={setAutoSwingPath}

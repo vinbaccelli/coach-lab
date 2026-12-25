@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import type { AutoSwingPath } from '@/hooks/useAutoSwingPath';
+import { aboutTime } from '@/lib/swingPath/range';
 
 const TOUCH = 44;
 /**
@@ -64,6 +65,17 @@ export default function AutoSwingPathCard({ auto }: { auto: AutoSwingPath }) {
           </div>
           <div className="auto-swing-row" style={{ display: 'flex' }}>
             <button type="button" data-testid="auto-swing-cancel" onClick={auto.cancel} style={{ ...plain, flex: 1 }}>Cancel</button>
+          </div>
+        </div>
+      ) : auto.ask ? (
+        <div>
+          <div role="alert" data-testid="auto-swing-ask" style={{ fontSize: 13, lineHeight: 1.4, margin: '8px 0 0' }}>
+            {`This device is slow for this: ${aboutTime(auto.ask.seconds)} for this section. Every second picture takes ${aboutTime(auto.ask.everySecond)} and is a little less exact. Keep this page open.`}
+          </div>
+          <div className="auto-swing-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button type="button" data-testid="auto-swing-half" onClick={() => auto.startWith(2)} style={{ ...button, flex: 1, border: 'none', background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill)' }}>Every second picture</button>
+            <button type="button" data-testid="auto-swing-full" onClick={() => auto.startWith(1)} style={{ ...plain, flex: 1 }}>Every picture</button>
+            <button type="button" onClick={auto.cancel} style={plain}>Cancel</button>
           </div>
         </div>
       ) : (

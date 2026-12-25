@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildSwingPieces } from '@/lib/swingPath/buildPath';
 import { loadRacketHeadSource, type RacketHeadTrack } from '@/lib/swingPath/source';
-import { playerOf, playerTrack } from '@/lib/racket/player';
+import { fitsLock, playerOf, playerTrack } from '@/lib/racket/player';
 import { pictureTime } from '@/lib/racket/reader';
+import { aboutTime } from '@/lib/swingPath/range';
+import { racketTime } from '@/lib/racket/source';
 import { courtScale } from '@/lib/racket/courtScale';
 import { MARK_ORDER, markWorld, projectPoint } from '@/lib/analytics/calibration/camera';
 import { racketAt, racketRun, speedText, topSpeed } from '@/lib/racket/show';
@@ -85,4 +87,25 @@ test('without ?try=racket: no detector, and the page loads nothing of it', async
   assert.match(page, /const AutoSwingPathHost = dynamic\(\(\) => import\('@\/components\/AutoSwingPathHost'\), \{ ssr: false \}\);/);
   assert.match(page, /\{autoSwingOn && \(\s*<AutoSwingPathHost/);
   for (const f of ['app/analysis/page.tsx', 'components/Canvas.tsx', 'components/ToolPalette.tsx']) assert.doesNotMatch(readFileSync(f, 'utf8'), /^import (?!type).*(lib\/racket|lib\/swingPath|useAutoSwingPath|AutoSwingPathCard)/m, f);
+});
+
+test('slow device: told before it starts, every second picture saves the networks half of their time', () => {
+  const fast = racketTime(1.5, 1 / 60, 40), slow = racketTime(1.5, 1 / 60, 700);
+  assert.equal(fast.slow, false); assert.equal(slow.slow, true);
+  assert.ok(slow.everySecond < 0.6 * slow.seconds && slow.everySecond > 0.5 * slow.seconds);
+  assert.ok(Math.abs(racketTime(1.5, 1 / 240, 700).seconds - slow.seconds) < 1, 'a 240 a second file is looked at 60 times a second');
+  assert.equal(aboutTime(43), 'about 40 seconds'); assert.equal(aboutTime(100), 'about 2 minutes'); assert.equal(aboutTime(290), 'about 5 minutes');
+});
+
+test('the generated video draws the racket with the drawings', () => {
+  const src = readFileSync('components/Canvas.tsx', 'utf8'), body = /drawExportOverlay: \(ctx, mediaTime[\s\S]*?\n {6}\},\n/.exec(src)![0];
+  assert.match(body, /if \(opts\.drawings\) \{[\s\S]*frozen\.racket\(ctx, mediaTime/);
+});
+
+test('a locked player: somebody of another size is never taken for them', () => {
+  assert.equal(fitsLock(230, null), true);
+  assert.equal(fitsLock(230, { y0: 400, y1: 605 }), true, 'the near player');
+  assert.equal(fitsLock(230, { y0: 440, y1: 590 }), true, 'the near player, crouching');
+  assert.equal(fitsLock(230, { y0: 330, y1: 385 }), false, 'the far player');
+  assert.equal(fitsLock(65, { y0: 400, y1: 605 }), false, 'the near player locked, the far one found');
 });

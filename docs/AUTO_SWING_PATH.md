@@ -55,7 +55,12 @@ each with a certainty. The path follows the **tip**.
 - **Weights**: `public/models/racket/racket-v1.bin` (641 KB), made by `python ml/racket/export_web.py` from `ml/racket/weights` (numpy only).
   A new model needs a new file name. `export_web.py fixture` also writes the made-up picture and numbers of `tests/racket.test.ts`.
 - A video of about 30 pictures a second has no pictures 1/60 s apart: the model then compares pictures 1 and 2 away instead of 1 and 3.
-- The racket line and the speed are on the screen only; the generated AI Analytics video does not have them.
+- The racket line and the speed go into the generated video with the drawings (Canvas `drawExportOverlay`, `opts.drawings`; checked with
+  the Metrics export; AI Analytics' Generate calls the same function), when they are ticked in the card.
+- **Slow device.** Before the first run the networks are timed on this device. Above 0.5 s per picture (`SLOW_PICTURE_MS`) the card says about
+  how long the section takes and offers every second picture: the networks skip the ones between, which get their racket from the joining over time.
+- **Locked player.** AI Track's skeleton (so the locked player) is used where it covers the section. Without it the detector finds the
+  player itself, and stops with a message when that player's size cannot be the locked one's (`fitsLock`). Two players of one size are not told apart.
 
 ## Trying it without the detector
 

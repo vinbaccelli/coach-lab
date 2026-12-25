@@ -9,7 +9,7 @@ import type * as TF from '@tensorflow/tfjs-core';
 import type { RacketHeadSource, RacketHeadTrack, RacketHeadVideo } from '@/lib/swingPath/source';
 import { joinRacket, pictureCandidates, places, VIEW, windowAt, ZOOM, type Cand, type V2 } from '@/lib/racket/join';
 import { RACKET_MODEL_URL, RacketNet, readRacketModel, type RacketModel } from '@/lib/racket/net';
-import { playerOf, playerTrack, type Joint, type PlayerAt } from '@/lib/racket/player';
+import { fitsLock, playerOf, playerTrack, type Joint, type PlayerAt } from '@/lib/racket/player';
 import { aborted, PictureReader } from '@/lib/racket/reader';
 
 /** Points less certain than this are never shown (ml/racket/README.md). */
@@ -21,6 +21,17 @@ const CUT = 3, CUT_PX = 448;
 /** Slower than this per picture on the graphics chip (or a drawn-in-software one): try the processor. */
 const SLOW_MS = 300;
 
+/** Slower than this per picture (ms), the coach is told before it starts and may choose every second picture. */
+export const SLOW_PICTURE_MS = 500;
+/** Per picture: one wide window and, on our clips, about this many zoom windows; reading the picture comes on top (ms). */
+const ZOOMS = 1.1, READ_MS = 60, PLAYER_MS = 6000;
+
+/** How long a section takes. Pure. */
+export function racketTime(length: number, step: number, lookMs: number): { seconds: number; everySecond: number; slow: boolean } {
+  const stride = Math.max(1, Math.round(1 / 60 / step)), n = length / (step * stride) + 6, net = (lookMs / 2) * (1 + ZOOMS), read = READ_MS * n + PLAYER_MS;
+  return { seconds: (n * net + read) / 1000, everySecond: ((n / 2) * net + read) / 1000, slow: net + READ_MS > SLOW_PICTURE_MS };
+}
+
 let model: Promise<RacketModel> | null = null;
 function loadModel(): Promise<RacketModel> {
   return (model ??= fetch(RACKET_MODEL_URL).then(async (r) => { if (!r.ok) throw new Error(`racket model: ${r.status}`); return readRacketModel(await r.arrayBuffer()); })
@@ -28,11 +39,15 @@ function loadModel(): Promise<RacketModel> {
 }
 
 /** What the last run cost: for the measuring script and the console. */
-export interface RacketRunStats { backend: string; pictures: number; step: number; stride: number; poseMs: number; readMs: number; netMs: number; tailMs: number; totalMs: number; peakTensorMB: number }
+export interface RacketRunStats { backend: string; pictures: number; step: number; stride: number; poseMs: number; readMs: number; netMs: number; tailMs: number; totalMs: number; peakTensorMB: number; every: number; places: number; tensors: [first: number, last: number]; player: 'AI Track' | 'own' }
 export let lastRacketRun: RacketRunStats | null = null;
 
 /** The backend that won on this device: measured once per visit. */
 let chosen: string | null = null;
+/** One look with each network on it (ms). */
+let chosenMs = 0;
+/** The last video's time between pictures. */
+let stepOf: { src: string; step: number } | null = null;
 
 class Nets {
   private constructor(readonly tf: typeof TF, readonly wide: RacketNet, readonly zoom: RacketNet, readonly ratio: number[]) {}
@@ -50,16 +65,17 @@ class Nets {
       try { for (let i = 0; i < (chosen ? 1 : 2); i++) { if (signal.aborted) throw aborted(); const t0 = performance.now(); await n.wide.look(five, [w]); await n.zoom.look(five, [w]); ms = performance.now() - t0; } } catch (e) { n.dispose(); throw e; } finally { img.dispose(); }
       return { n, ms };
     };
-    if (chosen !== 'wasm') try { await import('@tensorflow/tfjs-backend-webgl'); gl = await time('webgl'); if (chosen || gl.ms <= SLOW_MS) { chosen = 'webgl'; return gl.n; } } catch (e) { if (signal.aborted) throw e; }
+    if (chosen !== 'wasm') try { await import('@tensorflow/tfjs-backend-webgl'); gl = await time('webgl'); if (chosen || gl.ms <= SLOW_MS) { if (!chosen) chosenMs = gl.ms; chosen = 'webgl'; return gl.n; } } catch (e) { if (signal.aborted) throw e; }
     try {
       const wasm = await import('@tensorflow/tfjs-backend-wasm');
       tf.env().set('WASM_HAS_MULTITHREAD_SUPPORT', false); // its helper threads are broken by the production build's minifier ("a is not defined"): it would never start
       wasm.setWasmPaths(`${window.location.origin}/tfjs-wasm/`);
       const cpu = await time('wasm');
-      if (!gl || cpu.ms < gl.ms) { gl?.n.dispose(); chosen = 'wasm'; return cpu.n; }
+      if (chosen) return cpu.n;
+      if (!gl || cpu.ms < gl.ms) { chosenMs = cpu.ms; gl?.n.dispose(); chosen = 'wasm'; return cpu.n; }
       cpu.n.dispose(); await tf.setBackend('webgl');
     } catch (e) { if (signal.aborted) throw e; if (gl) await tf.setBackend('webgl'); }
-    if (gl) chosen = 'webgl';
+    if (gl) { chosen = 'webgl'; chosenMs = gl.ms; }
     return gl?.n ?? null;
   }
   dispose(): void { this.wide.dispose(); this.zoom.dispose(); }
@@ -69,7 +85,7 @@ class Nets {
 async function findPlayer(reader: PictureReader, range: { start: number; end: number }, known: RacketHeadVideo['poseAt'], signal: AbortSignal, onProgress: (f: number) => void) {
   const n = Math.max(3, Math.ceil((range.end - range.start) * 15) + 1), times = Array.from({ length: n }, (_, i) => range.start + ((range.end - range.start) * i) / (n - 1));
   const given = known ? times.map((t) => playerOf(t, known(t))) : [];
-  if (given.length && given.filter(Boolean).length >= 0.9 * n) return playerTrack(given);
+  if (given.length && given.filter(Boolean).length >= 0.9 * n) return { track: playerTrack(given), from: 'AI Track' as const };
   const mp = await import('@/lib/mediapipePose'), params = mp.TRACK_QUALITY.fast, tracker = mp.newCropTracker(), found: Array<PlayerAt | null> = [];
   let finder: InstanceType<typeof import('@/lib/rtmpose/engine').PersonFinder> | null = null, looks = 0;
   try {
@@ -90,12 +106,20 @@ async function findPlayer(reader: PictureReader, range: { start: number; end: nu
       onProgress((i + 1) / n);
     }
   } finally { finder?.dispose(); }
-  return playerTrack(found);
+  return { track: playerTrack(found), from: 'own' as const };
 }
 
 export function racketSource(video: RacketHeadVideo): RacketHeadSource {
   return {
-    async track(range, signal, onProgress) {
+    async prepare(range, signal) {
+      const reader = new PictureReader(video.src, signal), tf = await import('@tensorflow/tfjs-core'), before = tf.getBackend();
+      try {
+        if (stepOf?.src !== video.src) { await reader.open(range.start); stepOf = { src: video.src, step: reader.step }; }
+        if (!chosen) (await Nets.create(signal))?.dispose();
+        return racketTime(range.end - range.start, stepOf!.step, chosenMs);
+      } finally { reader.close(); if (before && tf.getBackend() !== before) await tf.setBackend(before).catch(() => false); }
+    },
+    async track(range, signal, onProgress, every = 1) {
       const t0 = performance.now(), reader = new PictureReader(video.src, signal);
       let nets: Nets | null = null, before: string | undefined;
       const tfOf = await import('@tensorflow/tfjs-core');
@@ -108,27 +132,32 @@ export function racketSource(video: RacketHeadVideo): RacketHeadSource {
         // Pictures closer together than 1/60 s (slow-motion files): the model was made at that pace.
         const stride = Math.max(1, Math.round(1 / 60 / reader.step)), unit = reader.step * stride, pad = 3 * unit;
         const wide = { start: Math.max(0, range.start - pad), end: Math.min(reader.video.duration, range.end + pad) };
-        const player = await findPlayer(reader, wide, video.poseAt, signal, (f) => onProgress(0.15 * f));
+        const { track: player, from } = await findPlayer(reader, wide, video.poseAt, signal, (f) => onProgress(0.15 * f));
         const poseMs = performance.now() - t0;
         if (!player) return [];
+        // The coach locked somebody and AI Track has no skeleton of them here: never another player's racket.
+        if (from === 'own' && !fitsLock(player.h, video.lockedBox?.())) throw Object.assign(new Error('not the locked player'), { name: 'LockedPlayerError' });
         before = tfOf.getBackend();
         nets = await Nets.create(signal);
         if (!nets) throw new Error('no way to run the racket model on this device');
         const { tf, ratio } = nets, h = player.h, found: Array<{ t: number; cs: Cand[] }> = [];
         const ctx = canvas.getContext('2d', { willReadFrequently: nets.tf.getBackend() !== 'webgl' })!;
         ctx.imageSmoothingQuality = 'high';
-        let readMs = 0, netMs = 0, tailMs = 0, peak = 0, mark = performance.now();
+        let readMs = 0, netMs = 0, tailMs = 0, peak = 0, seen = 0, looked = 0, zooms = 0, firstTensors = 0, mark = performance.now();
         // How many pictures away the model's neighbours are: 3 pictures at 60 a second; a 30 a second video has only every other one.
         const off = unit > 1 / 45 ? FIVE.map((d) => Math.sign(d) * Math.min(Math.abs(d), 2)) : FIVE;
         const reach = Math.max(...off);
         const lookAt = async (i: number) => {
+          // Every second picture: the ones between still help as neighbours, and get their racket from the joining over time.
+          if (seen++ % every) { found.push({ t: ring[i].t, cs: [] }); return; }
           const p = ring[i], five = off.map((d) => ring[Math.min(ring.length - 1, Math.max(0, i + d))]), c = player.at(p.t), mid: V2 = [c.x, c.y];
           const a = performance.now(), win = windowAt(c.x, c.y, VIEW * h), [maps] = await nets!.wide.look(five, [win]);
           const b = performance.now(), wins = places(maps, win, h, mid, ratio).map((q) => windowAt(q[0], q[1], ZOOM * h));
           const d = performance.now(), z = await nets!.zoom.look(five, wins), e = performance.now();
           found.push({ t: p.t, cs: pictureCandidates(z.map((m, k) => ({ maps: m, win: wins[k] })), { maps, win }, mid, h, ratio) });
           netMs += b - a + e - d; tailMs += d - b + performance.now() - e;
-          peak = Math.max(peak, tf.memory().numBytes);
+          peak = Math.max(peak, tf.memory().numBytes); looked++; zooms += wins.length;
+          if (looked === 8) firstTensors = tf.memory().numTensors;
           onProgress(0.15 + 0.85 * Math.min(1, Math.max(0, (p.t - wide.start) / (wide.end - wide.start))));
           if (signal.aborted) throw aborted();
         };
@@ -148,13 +177,14 @@ export function racketSource(video: RacketHeadVideo): RacketHeadSource {
           mark = performance.now();
         });
         for (let i = 0; i < ring.length; i++) if (ring[i].t > done && inside(ring[i].t)) await lookAt(i); // the video ends inside the section
+        const lastTensors = tf.memory().numTensors;
         const joined = joinRacket(found.map((f) => f.cs), h, found.map((f) => f.t * 60), ratio);
         const out: RacketHeadTrack = found.map((f, i) => {
           const r = joined[i], c = player.at(f.t), foot = { x: c.x, y: c.y + 0.48 * h };
           return r ? { t: f.t, x: r[3].x, y: r[3].y, score: r[3].c, handle: { x: r[0].x, y: r[0].y, score: r[0].c }, foot } : { t: f.t, x: 0, y: 0, score: 0, foot };
         }).filter((p) => p.t >= range.start - 1e-3 && p.t <= range.end + 1e-3);
-        lastRacketRun = { backend: tf.getBackend(), pictures: found.length, step: reader.step, stride, poseMs, readMs, netMs, tailMs, totalMs: performance.now() - t0, peakTensorMB: peak / 1e6 };
-        if (process.env.NODE_ENV !== 'production') console.log('[racket]', JSON.stringify(lastRacketRun));
+        lastRacketRun = { backend: tf.getBackend(), pictures: found.length, step: reader.step, stride, poseMs, readMs, netMs, tailMs, totalMs: performance.now() - t0, peakTensorMB: peak / 1e6, every, places: zooms / looked, tensors: [firstTensors, lastTensors], player: from };
+        console.log('[racket]', JSON.stringify(lastRacketRun));
         return out;
       } finally {
         ring.forEach((p) => p.img.dispose()); ring = [];

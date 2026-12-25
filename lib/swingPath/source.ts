@@ -22,6 +22,8 @@ export interface RacketHeadPoint {
 export type RacketHeadTrack = RacketHeadPoint[];
 
 export interface RacketHeadSource {
+  /** How long this section will take here (seconds), and whether that is slow enough to say so and offer every second picture. */
+  prepare?(range: TimeRange, signal: AbortSignal): Promise<{ seconds: number; everySecond: number; slow: boolean }>;
   /**
    * Look at every picture of `range` (video seconds, both ends included).
    *  signal      stop soon after it aborts, free everything, and reject with an AbortError
@@ -29,12 +31,14 @@ export interface RacketHeadSource {
    * Rejects with an Error on a real failure. "Nothing seen" is not a failure: resolve with what there is, even [].
    * It must not touch the page's own video: read the file with its own element or decoder.
    */
-  track(range: TimeRange, signal: AbortSignal, onProgress: (fraction: number) => void): Promise<RacketHeadTrack>;
+  track(range: TimeRange, signal: AbortSignal, onProgress: (fraction: number) => void, /** 2 = look at every second picture only. */ every?: number): Promise<RacketHeadTrack>;
 }
 
 /** The video to read: its URL (blob: for an upload) and its size in pixels. */
 export interface RacketHeadVideo {
   src: string; width: number; height: number;
+  /** The locked player's box when the coach locked one (video pixels). */
+  lockedBox?: () => { y0: number; y1: number } | null;
   /** AI Track's skeleton at a time (read only), null where it has none: then the detector finds the player itself. */
   poseAt?: (t: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
 }

@@ -15,7 +15,8 @@ import type { RacketRun } from '@/lib/racket/show';
 import type { AiOverlayDraw } from '@/lib/analytics/overlay';
 import { tryFeature } from '@/lib/tryFeature';
 
-export const FAILURE_TEXT: Record<SwingPathFailure | 'no-detector' | 'error', string> = {
+export const FAILURE_TEXT: Record<SwingPathFailure | 'no-detector' | 'locked' | 'error', string> = {
+  locked: 'Your locked player was not found here. Run AI Track for them first, or lock the player again.',
   'not-seen': 'The racket was not seen well enough. Choose just one stroke, or trace it yourself with Swing path.',
   'no-swing': 'The racket hardly moves here. Move the green handles around the stroke.',
   'no-detector': 'Auto swing path is not available on this device. You can trace the path yourself with Swing path.',
@@ -43,6 +44,7 @@ interface Options {
   addSwingPieces: (pts: PathPt[], times: number[], breaks: number[]) => boolean;
   /** AI Track's skeleton at a time, null where it has none. */
   poseAt: RacketHeadVideo['poseAt'];
+  lockedBox: RacketHeadVideo['lockedBox'];
   /** What to draw of the racket on the picture (null = nothing). */
   setRacketOverlay: (draw: AiOverlayDraw | null) => void;
   onDone: (message: string) => void;
@@ -62,6 +64,9 @@ export interface AutoSwingPath {
   close: () => void;
   pickStroke: (n: number) => void;
   start: () => void;
+  /** This device is slow: how long the section takes (s) with every picture and with every second one. Asked before it starts. */
+  ask: { seconds: number; everySecond: number } | null;
+  startWith: (every: 1 | 2) => void;
   cancel: () => void;
   /** Our own racket model is on (?try=racket): the whole racket and its speed can be shown too. */
   racket: { show: boolean; speed: boolean; found: boolean; setShow: (on: boolean) => void; setSpeed: (on: boolean) => void } | null;
@@ -74,6 +79,7 @@ export function useAutoSwingPath(o: Options): AutoSwingPath {
   const [progress, setProgress] = useState<number | null>(null);
   const [strokes, setStrokes] = useState<StrokeChoice[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
+  const [ask, setAsk] = useState<AutoSwingPath['ask']>(null);
   const [duration, setDuration] = useState(0);
   const [racketOn, setRacketOn] = useState(false);
   useEffect(() => { setRacketOn(tryFeature('racket')); }, []);
@@ -85,7 +91,7 @@ export function useAutoSwingPath(o: Options): AutoSwingPath {
   const latest = useRef(o);
   latest.current = o;
 
-  const cancel = useCallback(() => { abortRef.current?.abort(); abortRef.current = null; setProgress(null); }, []);
+  const cancel = useCallback(() => { abortRef.current?.abort(); abortRef.current = null; setProgress(null); setAsk(null); }, []);
   const close = useCallback(() => { cancel(); setOpen(false); setProblem(null); }, [cancel]);
 
   // Another video, or leaving the page: the run belongs to the video it was started on.
@@ -112,7 +118,7 @@ export function useAutoSwingPath(o: Options): AutoSwingPath {
   const { videoSrc, section } = o;
   const check = useMemo(() => checkSection(section, duration), [section?.start, section?.end, duration]); // eslint-disable-line react-hooks/exhaustive-deps
   // A message about one section is not about the next.
-  useEffect(() => { setProblem(null); }, [section?.start, section?.end]);
+  useEffect(() => { setProblem(null); setAsk(null); }, [section?.start, section?.end]);
 
   const pick = useCallback((c: StrokeChoice) => { latest.current.setSection(c.range); }, []);
 
@@ -146,9 +152,9 @@ export function useAutoSwingPath(o: Options): AutoSwingPath {
     });
   }, [open, close, videoSrc, pick]);
 
-  const start = useCallback(() => {
+  const run = useCallback((every: 1 | 2 | null) => {
     if (abortRef.current || !check.ok || !videoSrc) return;
-    const { getVideo, addSwingPath, addSwingPieces, poseAt, onDone } = latest.current;
+    const { getVideo, addSwingPath, addSwingPieces, poseAt, lockedBox, onDone } = latest.current;
     const v = getVideo();
     if (!v || !v.videoWidth || !v.videoHeight) return;
     const picture = { width: v.videoWidth, height: v.videoHeight };
@@ -157,15 +163,20 @@ export function useAutoSwingPath(o: Options): AutoSwingPath {
     abortRef.current = ac;
     v.pause();
     setProblem(null);
+    setAsk(null);
     setProgress(0);
     void (async () => {
       let failure: keyof typeof FAILURE_TEXT | null = null;
       try {
-        const source = await loadRacketHeadSource({ src: videoSrc, ...picture, poseAt });
+        const source = await loadRacketHeadSource({ src: videoSrc, ...picture, poseAt, lockedBox });
         if (ac.signal.aborted) return;
         if (!source) failure = 'no-detector';
         else {
-          const track = await source.track(range, ac.signal, (f) => { if (!ac.signal.aborted) setProgress(Math.max(0, Math.min(1, f))); });
+          // A slow device: say how long it takes before starting.
+          const time = every === null ? await source.prepare?.(range, ac.signal) : null;
+          if (ac.signal.aborted) return;
+          if (time?.slow) { abortRef.current = null; setProgress(null); setAsk(time); return; }
+          const track = await source.track(range, ac.signal, (f) => { if (!ac.signal.aborted) setProgress(Math.max(0, Math.min(1, f))); }, every ?? 1);
           if (ac.signal.aborted) return;
           // Our own model says how certain each picture is: below its limit nothing is drawn, and holes stay holes.
           const own = track.some((p) => p.handle) ? await Promise.all([import('@/lib/racket/show'), import('@/lib/racket/source')]) : null;
@@ -188,8 +199,8 @@ export function useAutoSwingPath(o: Options): AutoSwingPath {
         }
       } catch (e) {
         if (ac.signal.aborted) return;
-        console.error('[auto swing path]', e);
-        failure = 'error';
+        if (e instanceof Error && e.name === 'LockedPlayerError') failure = 'locked';
+        else { console.error('[auto swing path]', e); failure = 'error'; }
       }
       abortRef.current = null;
       setProgress(null);
@@ -202,7 +213,7 @@ export function useAutoSwingPath(o: Options): AutoSwingPath {
     open, running: progress !== null, progress: progress ?? 0, strokes, chosenStroke: chosen?.n ?? null,
     check, hint: sectionHint(check, !!section), problem, toggle, close,
     pickStroke: (n) => { const c = strokes.find((s) => s.n === n); if (c) pick(c); },
-    start, cancel,
+    start: () => run(null), ask, startWith: run, cancel,
     racket: racketOn ? { show: showRacket, speed: showSpeed, found: runs.length > 0, setShow: setShowRacket, setSpeed: setShowSpeed } : null,
   };
 }
