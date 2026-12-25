@@ -38,6 +38,24 @@ export function clothesOf(pic: Picture, kps: readonly Kp[]): Clothes | null {
   return a && b ? [...a, ...b, ...(c ?? [])] : null;
 }
 
+/** Shirt and shorts of the left and of the right half of a body, as `clothesOf`: two people in one skeleton differ here first, the middle value of the whole hides it. */
+export function halvesOf(pic: Picture, kps: readonly Kp[]): Clothes[] {
+  const k = (n: string) => kps.find((q) => q.name === n) ?? null, out: Clothes[] = [];
+  const mid = (a: Kp, b: Kp) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const ls = k('left_shoulder'), rs = k('right_shoulder'), lh = k('left_hip'), rh = k('right_hip');
+  if (!ls || !rs || !lh || !rh) return out;
+  const top = mid(ls, rs), low = mid(lh, rh), px = 1 / pic.scale;
+  for (const [s, h, n] of [[ls, lh, k('left_knee')], [rs, rh, k('right_knee')]] as const) {
+    if (!n) continue;
+    const shirt: Array<[number, number]> = [], shorts: Array<[number, number]> = [];
+    for (const u of [0.2, 0.35, 0.5, 0.65, 0.8]) for (const v of [0.35, 0.65, 0.9]) { const x = s.x + (h.x - s.x) * u, y = s.y + (h.y - s.y) * u, mx = top.x + (low.x - top.x) * u, my = top.y + (low.y - top.y) * u; shirt.push([mx + (x - mx) * v, my + (y - my) * v]); }
+    for (const u of [0.05, 0.15, 0.25, 0.35, 0.45]) for (const d of [-0.5, 0.5]) shorts.push([h.x + (n.x - h.x) * u + d * px, h.y + (n.y - h.y) * u]);
+    const a = patch(pic, shirt), b = patch(pic, shorts);
+    if (a && b) out.push([...a, ...b]);
+  }
+  return out;
+}
+
 /** Shirt, shorts and legs, each on its own: 0 = the same. A part that was not seen counts as the same. */
 export function partsDiff(a: Clothes, b: Clothes): [number, number, number] {
   const d = (i: number) => (i + 2 < a.length && i + 2 < b.length ? Math.sqrt((0.5 * (a[i] - b[i])) ** 2 + 1.5 * ((a[i + 1] - b[i + 1]) ** 2 + (a[i + 2] - b[i + 2]) ** 2)) : 0);

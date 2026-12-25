@@ -16,7 +16,7 @@ import { smoothBakedTrack, type TrackSample } from '@/lib/trackSmoothing';
 import { bodyPx, farRect, type Rect } from '@/lib/analytics/players/court';
 import { PieceReader } from '@/lib/analytics/players/framePixels';
 import { usualClothes, type Clothes, type Picture } from '@/lib/analytics/players/clothes';
-import { followFarPlayer, isFarPlayer, sameParts, type DetectPose, type FollowResult } from '@/lib/analytics/players/follow';
+import { followFarPlayer, isFarPlayer, onlyThem, usualWidth, sameParts, type DetectPose, type FollowResult } from '@/lib/analytics/players/follow';
 import { SeededPose, type SeedBody } from '@/lib/analytics/players/seededPose';
 import { planParts, REST_HZ, restRate, wantPicture, type Part } from '@/lib/analytics/players/plan';
 import { findStanding, type StillView } from '@/lib/analytics/players/standing';
@@ -108,8 +108,8 @@ export function cleanPoses(raw: readonly PoseSample[]): PoseSample[] {
 }
 
 /** The strokes of the far player from what was followed around each hit. `theirs` false: the picture says no (nobody swung, or somebody else did). */
-export function readStrokes(parts: ReadonlyArray<{ t: number; poses: readonly PoseSample[]; follow: Pick<FollowResult, 'mover' | 'clothes'> & { racket?: number | null } }>, usual: Clothes | null, slow = 1): FarRead['strokes'] {
-  const reach: Array<Reach | null> = parts.map((p) => reachAt(p.poses, p.t, p.follow.mover, slow)), hand = farHand(reach);
+export function readStrokes(parts: ReadonlyArray<{ t: number; poses: readonly PoseSample[]; follow: Pick<FollowResult, 'mover' | 'clothes'> & { racket?: number | null; racketSide?: FollowResult['racketSide'] } }>, usual: Clothes | null, slow = 1): FarRead['strokes'] {
+  const reach: Array<Reach | null> = parts.map((p) => reachAt(p.poses, p.t, p.follow.mover, slow, p.follow.racketSide ?? null)), hand = farHand(reach);
   return parts.map((p, i) => {
     const swing = p.follow.mover ? swingAt(p.poses, p.t, p.follow.racket ?? null, slow) : 'no';
     const other = !!usual && !!p.follow.clothes && !sameParts(usual, p.follow.clothes), theirs = swing !== 'no' && !other;
@@ -123,6 +123,14 @@ export function wornByMost(all: readonly Clothes[]): Clothes | null {
   let best: Clothes[] = [];
   for (const c of all) { const same = all.filter((q) => sameParts(c, q, true)); if (same.length > best.length) best = same; }
   return best.length >= 3 ? usualClothes(best) : null;
+}
+
+/** What the people wear who were seen to swing: a line judge who moves their arms does not. Two who agree, or the only one; else what most parts say. */
+export function wornBySwingers(done: readonly FollowedPart[], slow = 1): Clothes | null {
+  const c = done.flatMap((d) => (d.follow.clothes && swingAt(d.poses, d.part.hit, d.follow.racket, slow) === 'yes' ? [d.follow.clothes] : []));
+  let best: Clothes[] = [];
+  for (const a of c) { const same = c.filter((q) => sameParts(a, q, true)); if (same.length > best.length) best = same; }
+  return best.length >= 2 || (c.length === 1 && best.length) ? usualClothes(best) : wornByMost(done.flatMap((d) => (d.follow.clothes ? [d.follow.clothes] : [])));
 }
 
 /** Pictures the still view is made of, and how far apart (s). */
@@ -168,17 +176,26 @@ export async function followParts(o: PartsInput): Promise<{ done: FollowedPart[]
     stop();
     return { part: p, follow, poses: facingCamera(follow.poses.map((kps, i) => ({ t: pics[i].t, kps }))) };
   };
-  const worn = () => wornByMost(done.flatMap((d) => (d.follow.clothes ? [d.follow.clothes] : [])));
-  let knew = 0;
+  const worn = () => wornBySwingers(done, slow), went: Array<Clothes | null> = [];
   for (let i = 0; i < o.parts.length; i++) {
-    const wear = worn();
-    if (!wear) knew = i + 1;
-    done.push(await one(o.parts[i], wear));
+    went[i] = worn();
+    done.push(await one(o.parts[i], went[i]));
     o.onPart?.(i);
   }
-  // The first parts were followed before the clothes were known: if one of them was somebody else, once more.
+  // Followed before the clothes were known, or by clothes that turned out to be somebody else's: once more.
   const usual = worn();
-  if (usual) for (let i = 0; i < knew; i++) { const c = done[i].follow.clothes; if (c && !sameParts(usual, c)) done[i] = await one(done[i].part, usual); }
+  if (usual) for (let i = 0; i < done.length; i++) {
+    const c = done[i].follow.clothes, w = went[i];
+    if (w ? !sameParts(usual, w) : c && !sameParts(usual, c)) done[i] = await one(done[i].part, usual);
+  }
+  // The last look: whatever moved there, a body in other clothes or put together from two people is not drawn. Nobody known at all: only where somebody swung.
+  const width = usualWidth(done.flatMap((d) => (usual && d.follow.clothes && sameParts(usual, d.follow.clothes) ? d.follow.sight ?? [] : [])));
+  for (const d of done) {
+    if (!usual) { if (swingAt(d.poses, d.part.hit, d.follow.racket, slow) !== 'yes') for (const q of d.poses) q.kps = null; continue; }
+    const ok = d.poses.map((q, i) => !q.kps || !d.follow.sight?.[i] || onlyThem(d.follow.sight[i]!, usual, width));
+    const all = d.poses.filter((q) => q.kps).length, none = ok.filter((q) => !q).length > 0.6 * all;
+    d.poses.forEach((q, i) => { if (none || !ok[i]) q.kps = null; });
+  }
   // Found again far from where they were lost, and maybe somebody else in the same colours: kept only when the next part, followed from its own hit, is there too.
   const hipX = (q: PoseSample) => { const a = q.kps!.find((z) => z.name === 'left_hip')!, b = q.kps!.find((z) => z.name === 'right_hip')!; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
   const sure = done.map((d) => d.poses.filter((q, i) => q.kps && !d.follow.doubt[i]));

@@ -58,16 +58,17 @@ def load_net(f):
     for h in json.loads(d[4:p]):
         k, i, o = h['k'], h['cin'], h['cout']; m = k * k * (i if h['dw'] else i * o)
         q = np.frombuffer(d, np.int8, m, p).astype('<f4'); p += m; g = np.frombuffer(d, '<f2', o, p).astype('<f4'); p += 2 * o; b = np.frombuffer(d, '<f2', o, p).astype('<f4'); p += 2 * o
-        w = (q.reshape(k, k, i, 1) * g[None, None, :, None]).transpose(2, 3, 0, 1) if h['dw'] else (q.reshape(k, k, i, o) * g).transpose(3, 2, 0, 1); S.setdefault(h['stage'], []).append((w, b, h['s']))
+        w = (q.reshape(k, k, i, 1) * g[None, None, :, None]).transpose(2, 3, 0, 1) if h['dw'] else (q.reshape(k, k, i, o) * g).transpose(3, 2, 0, 1); S.setdefault(h['stage'], []).append((w, b, h))
     assert p == len(d); n = make()
     def fold(mod, Q):
         for name, c in list(mod.named_children()):
             if isinstance(c, nn.BatchNorm2d): setattr(mod, name, nn.Identity())
             elif isinstance(c, nn.Conv2d):
-                w, b, st = Q.pop(0); assert c.weight.shape == w.shape and c.stride[0] == st; c.weight.data = torch.from_numpy(w.copy()); c.bias = nn.Parameter(torch.from_numpy(b.copy()))
+                w, b, h = Q.pop(0); assert c.kernel_size[0] == h['k'] and c.stride[0] == h['s'] and (c.groups > 1) == h['dw']  # the widths come from the file
+                n1 = nn.Conv2d(h['cin'], h['cout'], h['k'], h['s'], c.padding, groups=h['cin'] if h['dw'] else 1); n1.weight.data = torch.from_numpy(w.copy()); n1.bias.data = torch.from_numpy(b.copy()); setattr(mod, name, n1)
             else: fold(c, Q)
     for st in 'abcde': fold(getattr(n, st), S[st]); assert not S[st]
-    n.o.weight.data, n.o.bias.data = (torch.from_numpy(q.copy()) for q in S['o'][0][:2]); return n.eval()
+    w, b, h = S['o'][0]; n.o = nn.Conv2d(h['cin'], 1, 1); n.o.weight.data = torch.from_numpy(w.copy()); n.o.bias.data = torch.from_numpy(b.copy()); return n.eval()
 
 
 def focal(z, y):

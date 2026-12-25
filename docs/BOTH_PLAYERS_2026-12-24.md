@@ -117,3 +117,14 @@ of a minute; an engine at under 25 px; a court on which racket and wall have nea
 **Time and memory** (IMG_6705, 9 s, 3 far hits, light model, Chromium without a graphics chip, 4 cores): 40 s, now 29 s. Extra memory at the peak 780 MB, now 330 MB for a moment at the start, about 200 MB while it works.
 450 MB were whole video pictures kept by the browser after each was drawn to a canvas (`framePixels.ts`). **Not measured on a phone**; an iPhone may give its pictures in a form this cannot copy, then it draws as before.
 Between the hits the skeleton is now read 15 times a second, not 30.
+
+## Third version (25 December): what the repeat on the unseen court still showed
+Repeat of the blind part by the coordinating session, second version: no stroke at the two false hits, skeleton in 82% of the pictures (67% before). Still wrong: a skeleton on a line judge who MOVES (14.73 s), a body mixed from two
+people (11.97 s), a lunging forehand called backhand (3.76 s), a forehand called overhead because the free arm was high (11.97 s). That film is no longer blind for these.
+1. **Judge who moves.** The clothes are now learned from the parts in which somebody was seen to swing, and at the end every single picture is checked against them: other clothes, nothing is drawn. Nobody known: only parts with a swing are drawn.
+   Made-up scene, a judge who shifts from foot to foot, half of the hits false: on the judge 62 pictures, now 0; right in 42%, now 77%.
+2. **Mixed body.** Dropped when 1.5 times as wide as the player's own upper usual width (shoulders or hips), when one half wears another shirt, or when it is a little too wide and one half wears other shorts. Costs nothing on the full-size clips (99.6% of the pictures).
+3. **Side.** The side of the body on which the racket moves decides, not the hands: right at 99% of 180 strokes of our clips, the racket hand of the skeleton at 76%. Both sides move: not said. Overhead needs the racket hand clearly above the head and something moving up there (**no real overhead of a far player in our clips: tested on made-up bodies only**).
+   A left-hander needs clearer proof (0.8 instead of 0.35): a wrong "left" had turned eight strokes round in the scene with the moving judge.
+
+Not blind: all of this was written with these scenes and that report. Still weak: with somebody moving right beside the player many sides are not said (7 of 10 and 5 of 13 in two such scenes); in the two half-false scenes 1 of 6 false hits still got a stroke; two people in the same colours.

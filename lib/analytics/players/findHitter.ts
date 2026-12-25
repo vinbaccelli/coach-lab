@@ -32,17 +32,25 @@ export function movementAt(before: Picture, now: Picture, after: Picture, p: { x
  * Per pixel of body height squared, 0-255. 127 real strokes: 0.25-5.6, nine of ten over 0.85; running back or standing ready: half of them under 0.05, nine of ten under 0.9. Null = cannot be told.
  */
 export function besideBody(before: Picture, now: Picture, after: Picture, p: { x: number; y: number }, body: number, hide: Rect | null = null): number | null {
+  const r = racketAt(before, now, after, p, body, hide);
+  return r && r.left + r.right;
+}
+/** The same, on each side of the picture, and `above` the head. The side the racket moves on was the right one at 99% of 180 strokes; the hands of so small a skeleton at 76%. */
+export interface RacketSide { left: number; right: number; above: number }
+export function racketAt(before: Picture, now: Picture, after: Picture, p: { x: number; y: number }, body: number, hide: Rect | null = null): RacketSide | null {
   if (before.w !== now.w || after.w !== now.w || before.h !== now.h || after.h !== now.h) return null;
   const k = now.scale, b = body * k, cx = (p.x - now.x) * k, cy = (p.y - now.y) * k;
-  let s = 0, n = 0, hidden = 0;
-  for (let y = Math.max(0, Math.round(cy - 0.62 * b)); y <= Math.min(now.h - 1, cy + 0.12 * b); y++) for (let x = Math.max(0, Math.round(cx - 0.95 * b)); x <= Math.min(now.w - 1, cx + 0.95 * b); x++) {
-    if (Math.abs(x - cx) <= 0.26 * b) continue;
-    n++;
-    if (hide) { const vx = now.x + x / k, vy = now.y + y / k; if (vx >= hide.x && vx <= hide.x + hide.w && vy >= hide.y && vy <= hide.y + hide.h) { hidden++; continue; } }
+  const out: RacketSide = { left: 0, right: 0, above: 0 };
+  let n = 0, hidden = 0;
+  for (let y = Math.max(0, Math.round(cy - 1.3 * b)); y <= Math.min(now.h - 1, cy + 0.12 * b); y++) for (let x = Math.max(0, Math.round(cx - 0.95 * b)); x <= Math.min(now.w - 1, cx + 0.95 * b); x++) {
+    const high = y < cy - 0.62 * b;
+    if (!high && Math.abs(x - cx) <= 0.26 * b) continue;
+    if (!high) n++;
+    if (hide) { const vx = now.x + x / k, vy = now.y + y / k; if (vx >= hide.x && vx <= hide.x + hide.w && vy >= hide.y && vy <= hide.y + hide.h) { if (!high) hidden++; continue; } }
     const i = y * now.w + x, g = grey(now, i), d = Math.min(Math.abs(g - grey(before, i)), Math.abs(g - grey(after, i)));
-    if (d >= MOVED) s += d;
+    if (d >= MOVED) out[high ? 'above' : x < cx ? 'left' : 'right'] += d / (b * b);
   }
-  return hidden > 0.25 * n ? null : s / (b * b); // the near player is in front: a racket could not be seen
+  return hidden > 0.25 * n ? null : out; // the near player is in front: a racket could not be seen
 }
 
 function moverOf(before: Picture, now: Picture, after: Picture, body: number, hide: Rect | null, both: (a: number, b: number) => number): Mover | null {

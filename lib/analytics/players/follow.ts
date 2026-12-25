@@ -8,8 +8,8 @@
 import { applyH, type Calibration, type Pt } from '@/lib/analytics/calibration/court';
 import type { Kp } from '@/lib/analytics/shots';
 import { bodyPx, floorPoint, sideOf, type Rect } from '@/lib/analytics/players/court';
-import { clothesDiff, clothesOf, OTHER_CLOTHES, partsDiff, SAME_CLOTHES, usualClothes, type Clothes, type Picture } from '@/lib/analytics/players/clothes';
-import { besideBody, findHitter, movementAt, type Mover } from '@/lib/analytics/players/findHitter';
+import { clothesDiff, clothesOf, halvesOf, OTHER_CLOTHES, partsDiff, SAME_CLOTHES, usualClothes, type Clothes, type Picture } from '@/lib/analytics/players/clothes';
+import { findHitter, movementAt, racketAt, type Mover, type RacketSide } from '@/lib/analytics/players/findHitter';
 import { alwaysThere, moversNear, standingNear, withoutStanding, type StillView } from '@/lib/analytics/players/standing';
 import { COURT_LENGTH } from '@/lib/analytics/calibration/court';
 
@@ -36,6 +36,8 @@ const GIVE_UP_S = 0.6, RETRY_S = 0.1;
  * the player's own are within 25 / 24 / 37, a line judge in other clothes is 80 / 90 / 35 away. A body put together from two people fails on one part.
  */
 const PART: readonly number[] = [36, 38, 52], SURE: readonly number[] = [29, 31, 44];
+/** The same for one half of the body, which trembles more; and how much wider than usual (nine of ten pictures) a body may be. */
+const HALF_SHIRT = 45, HALF_SHORTS = 50, WIDE = 1.5;
 /** Lost longer than this: `SURE` counts, and so many pictures in a row must be them before the first is taken. */
 const LOST_S = 0.15, IN_A_ROW = 3, AWAY = 0.9;
 /** Nobody found at the hit itself (a lunge, a blur): the pictures just before and after it are tried (s). */
@@ -43,6 +45,8 @@ const START_AT = [0, -0.1, 0.1, -0.2, 0.2, -0.33, 0.33];
 
 const k = (p: readonly Kp[], n: string) => p.find((q) => q.name === n) ?? null;
 const hipOf = (p: readonly Kp[]): Pt | null => { const a = k(p, 'left_hip'), b = k(p, 'right_hip'); return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null; };
+
+const across = (p: readonly Kp[], n: string) => Math.abs((k(p, `left_${n}`)?.x ?? 0) - (k(p, `right_${n}`)?.x ?? 0));
 
 export type Refused = 'no body' | 'wrong side' | 'wrong size' | 'too far' | 'other clothes' | 'the near player' | 'stands still';
 export interface Look { ok: boolean; why?: Refused; hip?: Pt; feet?: Pt; body?: number; clothes?: Clothes | null }
@@ -61,6 +65,8 @@ export function isFarPlayer(cal: Calibration, pic: Picture, pose: readonly Kp[] 
   if (sideOf(applyH(cal.toCourt, feet)) !== 'far' && sideOf(applyH(cal.toCourt, { x: feet.x, y: feet.y + guess })) !== 'far') return { ok: false, why: 'wrong side' };
   const tall = bodyPx(cal, feet), sh = ((k(pose, 'left_shoulder')?.y ?? 0) + (k(pose, 'right_shoulder')?.y ?? 0)) / 2;
   if (!tall) return { ok: false, why: 'wrong side' };
+  // Twice as wide as anybody: two people in one skeleton. (99.9% of 5,000 far poses: under 0.34 and 0.21.)
+  if (across(pose, 'shoulder') > 0.42 * tall || across(pose, 'hip') > 0.28 * tall) return { ok: false, why: 'wrong size' };
   // Shoulders to the lowest foot: 0.82 of a body standing, down to half of that in a low stretch.
   const has = (feet.y - sh) / tall;
   if (has < 0.4 || has > 1.12 || hip.y >= feet.y - 0.1 * tall || hip.y <= sh) return { ok: false, why: 'wrong size' };
@@ -87,12 +93,17 @@ export interface FollowInput {
   view?: StillView | null;
   signal?: AbortSignal;
 }
+export interface Sight { clothes: Clothes | null; halves: Clothes[]; shoulders: number; hips: number }
 export interface FollowResult {
   /** One per picture; null = not seen (hidden, out of the picture, or not sure). */
   poses: Array<Kp[] | null>;
   mover: Mover | null;
   /** What moved beside their body at the hit (besideBody): a racket, or nothing. Null = not seen then. */
   racket: number | null;
+  /** On which side of the body, and above the head. */
+  racketSide?: RacketSide | null;
+  /** Per picture: what the body wore, whole and in halves, and how wide it was (body heights): for a last look once the player is known (onlyThem). */
+  sight?: Array<Sight | null>;
   /** What the followed person wears (middle value of all pictures). */
   clothes: Clothes | null;
   /** Pictures after a loss from which they came back more than a body away: only worth something when the neighbouring part says the same. */
@@ -105,9 +116,10 @@ export async function followFarPlayer(o: FollowInput): Promise<FollowResult> {
   const { cal, pics, at } = o, n = pics.length, view = o.view ?? null;
   let held: { i: number; pic: Picture } | null = null;
   const clean = (i: number): Picture => { if (!view?.people.length) return pics[i]; if (held?.i !== i) held = { i, pic: withoutStanding(pics[i], view) }; return held.pic; };
-  const poses: Array<Kp[] | null> = pics.map(() => null), refused: FollowResult['refused'] = {}, doubt = pics.map(() => false);
+  const poses: Array<Kp[] | null> = pics.map(() => null), refused: FollowResult['refused'] = {}, doubt = pics.map(() => false), sight: Array<Sight | null> = pics.map(() => null);
+  const note = (i: number, f: { pose: Kp[]; body: number; clothes: Clothes | null; pic: Picture }) => { sight[i] = { clothes: f.clothes, halves: halvesOf(f.pic, f.pose), shoulders: across(f.pose, 'shoulder') / f.body, hips: across(f.pose, 'hip') / f.body }; };
   let looks = 0;
-  const out = (mover: Mover | null, clothes: Clothes | null): FollowResult => ({ poses, mover, racket: null, clothes, doubt, refused, looks });
+  const out = (mover: Mover | null, clothes: Clothes | null): FollowResult => ({ poses, mover, racket: null, racketSide: null, sight, clothes, doubt, refused, looks });
   if (at < 0 || at >= n) return out(null, null);
   const line = applyH(cal.toImage, { x: 4.115, y: COURT_LENGTH }), body = line && bodyPx(cal, line);
   if (!line || !body) return out(null, null);
@@ -121,7 +133,7 @@ export async function followFarPlayer(o: FollowInput): Promise<FollowResult> {
     for (const own of view && wear && standingNear(view, { x: box.cx, y: box.cy }) ? [false, true] : [false]) {
       looks++;
       const pic = own ? pics[i] : clean(i), pose = await o.detect(pic, box, fresh || own), r = isFarPlayer(cal, pic, pose, last, wear, nearAt(pic.t), view, sure || own);
-      if (r.ok) return { pose: pose!, hip: r.hip!, body: r.body!, clothes: r.clothes ?? null };
+      if (r.ok) return { pose: pose!, hip: r.hip!, body: r.body!, clothes: r.clothes ?? null, pic };
       refused[r.why!] = (refused[r.why!] ?? 0) + 1;
     }
     return null;
@@ -180,7 +192,7 @@ export async function followFarPlayer(o: FollowInput): Promise<FollowResult> {
   }
   }
   if (!first) return out(mover, null);
-  poses[from] = first.pose;
+  poses[from] = first.pose; note(from, first);
   let wear = o.wear ?? first.clothes;
   const worn: Clothes[] = first.clothes ? [first.clothes] : [];
 
@@ -229,7 +241,7 @@ export async function followFarPlayer(o: FollowInput): Promise<FollowResult> {
       if (sure && maybe.length < IN_A_ROW) continue;
       if (sure && Math.hypot(maybe[0].f.hip.x - safe.hip.x, maybe[0].f.hip.y - safe.hip.y) > AWAY * tall) far = true;
       for (const q of sure ? maybe : [{ i, f: found }]) {
-        poses[q.i] = q.f.pose; doubt[q.i] = far;
+        poses[q.i] = q.f.pose; note(q.i, q.f); doubt[q.i] = far;
         if (q.f.clothes) worn.push(q.f.clothes);
       }
       maybe = []; safe = { hip, tall, seenAt };
@@ -237,13 +249,31 @@ export async function followFarPlayer(o: FollowInput): Promise<FollowResult> {
       if (!o.wear && worn.length === 9) wear = usualClothes(worn);
     }
   }
-  let racket: number | null = null;
+  let racket: number | null = null, racketSide: RacketSide | null = null;
   for (const s of [-0.06, 0, 0.06]) {
     const i = closest(pics[at].t + s), k0 = poses[i] ?? poses[Math.max(0, i - 1)] ?? poses[Math.min(n - 1, i + 1)], hip = k0 && hipOf(k0), ls = k0 && k(k0, 'left_shoulder'), rs = k0 && k(k0, 'right_shoulder'), feet = floorPoint(k0 ?? null, 0.1), tall = feet && bodyPx(cal, feet);
     if (!hip || !ls || !rs || !tall) continue;
     const a = clean(closest(pics[i].t - 0.1)), b = clean(i), c = clean(closest(pics[i].t + 0.1));
-    const m = besideBody(a, b, c, { x: (2 * hip.x + ls.x + rs.x) / 4, y: hip.y }, tall, nearAt(pics[i].t));
-    if (m !== null) racket = Math.max(racket ?? 0, m);
+    const m = racketAt(a, b, c, { x: (2 * hip.x + ls.x + rs.x) / 4, y: hip.y }, tall, nearAt(pics[i].t));
+    if (m && m.left + m.right >= (racket ?? 0)) { racket = m.left + m.right; racketSide = m; }
   }
-  return { ...out(mover, usualClothes(worn)), racket };
+  return { ...out(mover, usualClothes(worn)), racket, racketSide };
+}
+
+/** The upper end of how wide the player's own body is (9 of 10 pictures), body heights. */
+export function usualWidth(all: ReadonlyArray<Sight | null>): { shoulders: number; hips: number } | null {
+  const s = all.filter((q): q is Sight => !!q);
+  if (s.length < 20) return null;
+  const top = (a: number[]) => a.sort((x, y) => x - y)[Math.floor(0.9 * a.length)];
+  return { shoulders: top(s.map((q) => q.shoulders)), hips: top(s.map((q) => q.hips)) };
+}
+/**
+ * The last look, once it is known what the player wears and how wide they are: is this body them, and only them? When the clothes say no, nothing is drawn,
+ * whatever moved there. One half in another shirt, or a body much too wide with one half in other shorts, is put together from two people.
+ */
+export function onlyThem(q: Sight, wear: Clothes, width: { shoulders: number; hips: number } | null): boolean {
+  if (!q.clothes || !sameParts(wear, q.clothes)) return false;
+  const wide = Math.max(width ? q.shoulders / Math.max(0.2, width.shoulders) : 0, width ? q.hips / Math.max(0.13, width.hips) : 0);
+  if (wide > WIDE) return false;
+  return q.halves.every((h) => { const d = partsDiff(wear, h); return d[0] <= HALF_SHIRT && (wide < 1.15 || d[1] <= HALF_SHORTS); });
 }
