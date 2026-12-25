@@ -3179,3 +3179,29 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 **Measured (21 landings by time and side, network of 25 December at 0.5).** 5 before, 9 after. One film; a small number. Clips without missing pictures are read as before.
 
 **Also learned.** The earlier clay exam counted the repeated pictures as new ones, which the app never does. It was unfair to every network; the numbers in 141 for clay are from that exam.
+
+---
+
+## 144 — AI Analytics: "Both players" stopped without a word a few seconds after an analysis (FIXED)
+
+**Found:** 2026-12-25 in the rehearsal of the whole chain, before anybody else met it. Caused the same day by 141.
+
+**Root cause.** The search for hidden bounces puts a new result object in the store a few seconds after the analysis. "Both players" took a new object for a new analysis: it aborted the reading, and a reading already finished was thrown away.
+
+**Fix.** `sameAnalysis` (`lib/analytics/placeBounces.ts`): the pictures read (`frames`) say which analysis it is, not the object around them.
+
+**Class of mistake.** Object identity used as "the same analysis". Anything new that replaces the stored result must be tried together with every step that runs after the analysis.
+
+---
+
+## 145 — AI Analytics from behind: a serve 40 km/h too slow or too fast although its landing was seen (FIXED, checked on made-up flights and two serves)
+
+**Found:** 2026-12-25 in the rehearsal of the whole chain on the green court: 141 km/h for a serve SwingVision gives 183.
+
+**Root cause.** The flight was tied to its landing only. From behind, the pixels hardly say how far away the ball is: a landing read half a metre or one picture off moved the start of the flight by metres, and with it the speed. Where the player stood was known and only used when no landing was seen.
+
+**Fix.** `flightToLanding(..., hit)`: the player's feet and body are a soft anchor at the other end (0.6 m across, 0.7 m along, 0.3 m in height), as in `flightFromHit`.
+
+**Measured.** 60 made-up shots with 1.5 px, 0.5 m and half a picture of error: middle speed error 11% before, 2% after; worst in ten 35% before, 6% after. That serve: 179 km/h.
+
+**What the number is.** The speed off the racket, like a radar. SwingVision does not say publicly whether theirs is that or the average until the bounce (15 to 20% less); a second serve suggests the average. Not checked against a radar.

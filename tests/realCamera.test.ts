@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calibrateCamera, markWorld, projectPoint, type Mark, type MarkName, type World } from '@/lib/analytics/calibration/camera';
 import { realCamera } from '@/lib/analytics/calibration/realCamera';
-import { flightBelievable, flightFromHit, flightToLanding, flyBack, pathNetCrossing } from '@/lib/analytics/flightLanding';
+import { flightBelievable, flightFromHit, flightToLanding, flyBack, flyOn, pathNetCrossing } from '@/lib/analytics/flightLanding';
 
 const SIZE = { w: 1280, h: 720 };
 /** A phone on a fence 6.5 m behind the near baseline, 3 m up, looking slightly down. */
@@ -68,4 +68,14 @@ test('flight from the hit when no landing was seen: speed and height over the ne
   assert.ok(Math.abs(f.path[f.path.length - 1].p.y - land.y) < 3, `lands ${f.path[f.path.length - 1].p.y}`);
   assert.equal(flightBelievable({ ...f, speedKmh: 288 }), false);
   assert.equal(flightBelievable({ ...f, path: f.path.map((q) => ({ ...q, p: { ...q.p, y: h.y + 2 * (q.p.y - h.y) } })) }), false, 'lands far behind the court');
+});
+
+test('flight tied to its landing AND to where it was struck: a serve keeps its speed when the bounce is read a little wrong', () => {
+  const from = { x: 4.4, y: 0.3, z: 2.8 }, v = [0.3, 46, -5.1], ts = Array.from({ length: 90 }, (_, i) => i / 60), fly = flyOn(from, v, 0.002, ts), e = fly.findIndex((q) => q.p.z < 0.033);
+  assert.ok(e > 10 && fly[e].p.y > 12 && fly[e].p.y < 24);
+  const real = 3.6 * Math.hypot(...v);
+  const obs = flyOn(from, v, 0.002, Array.from({ length: 30 }, (_, i) => 0.06 + i / 30).filter((t) => t < ts[e])).map((q, i) => { const c = projectPoint(P, q.p)!; return { t: 5.06 + i / 30, x: c.x + (i % 2 ? 1 : -1), y: c.y + (i % 3 ? 0.7 : -1.4) }; });
+  const miss = (late: number, short: number, hit?: World) => Math.abs(flightToLanding(P, obs, { t: 5 + ts[e] + late, x: fly[e].p.x, y: fly[e].p.y - short }, 5, 1, 3, hit)!.speedKmh / real - 1);
+  for (const [late, short] of [[0, 0], [1 / 60, 0], [0, 0.5]]) assert.ok(miss(late, short, from) < 0.06, `${late} s, ${short} m: ${miss(late, short, from)}`);
+  assert.ok(miss(1 / 60, 0.5, { x: 4.1, y: 0.6, z: 2.7 }) < miss(1 / 60, 0.5), 'everything wrong at once: still closer than without the hit');
 });

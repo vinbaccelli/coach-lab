@@ -48,12 +48,17 @@ function solve4(A: number[][], b: number[]): number[] | null {
   return M.map((r, i) => r[n] / r[i]);
 }
 
-/** One fit over `obs` (all before the landing). */
-function fit(P: Mat34, obs: readonly PixelObs[], land: { t: number; x: number; y: number }, slow: number): { q: number[]; rms: number } | null {
-  const ts = obs.map((o) => (o.t - land.t) / slow), side = land.y < NET_Y ? -1 : 1;
+/** The place of a hit is known this well (m): from the feet across and along the court, from the body in height. */
+const HIT_SURE = { x: 0.6, y: 0.7, z: 0.3 };
+/** Half a metre off counts as much as this many pixels. */
+const PULL_PX = 2;
+
+/** One fit over `obs` (all before the landing). `hit` = where the ball was struck, `whole` real seconds before the landing. */
+function fit(P: Mat34, obs: readonly PixelObs[], land: { t: number; x: number; y: number }, slow: number, whole: number, hit: World | null): { q: number[]; rms: number } | null {
+  const ts = [...obs.map((o) => (o.t - land.t) / slow), ...(hit ? [-whole] : [])], side = land.y < NET_Y ? -1 : 1;
   const miss = (q: number[]): number[] | null => {
     const r: number[] = []; if (Math.hypot(q[0], q[1], q[2]) > 80) return null;
-    for (const [i, b] of flyBack(land, q, q[3] * SPIN, ts).entries()) { const s = projectPoint(P, b.p); if (!s || !Number.isFinite(s.x + s.y)) return null; let dx = s.x - obs[i].x, dy = s.y - obs[i].y; const d = Math.hypot(dx, dy), k = d > 3 ? Math.sqrt(3 / d) : 1; dx *= k; dy *= k; r.push(dx, dy); } // one wrong place must not bend the flight
+    for (const [i, b] of flyBack(land, q, q[3] * SPIN, ts).entries()) { if (i === obs.length) { r.push((PULL_PX * (b.p.x - hit!.x)) / HIT_SURE.x, (PULL_PX * (b.p.y - hit!.y)) / HIT_SURE.y, (PULL_PX * (b.p.z - hit!.z)) / HIT_SURE.z); continue; } const s = projectPoint(P, b.p); if (!s || !Number.isFinite(s.x + s.y)) return null; let dx = s.x - obs[i].x, dy = s.y - obs[i].y; const d = Math.hypot(dx, dy), k = d > 3 ? Math.sqrt(3 / d) : 1; dx *= k; dy *= k; r.push(dx, dy); } // one wrong place must not bend the flight
     r.push(1.2 * (q[3] - 0)); return r;
   };
   let best: { q: number[]; e: number } | null = null;
@@ -76,34 +81,30 @@ function fit(P: Mat34, obs: readonly PixelObs[], land: { t: number; x: number; y
     if (!best || e < best.e) best = { q, e };
   }
   if (!best) return null;
-  const at = flyBack(land, best.q, best.q[3] * SPIN, ts), d = at.map((b, i) => { const s = projectPoint(P, b.p)!; return Math.hypot(s.x - obs[i].x, s.y - obs[i].y); }).sort((a, b) => a - b);
+  const at = flyBack(land, best.q, best.q[3] * SPIN, ts).slice(0, obs.length), d = at.map((b, i) => { const s = projectPoint(P, b.p)!; return Math.hypot(s.x - obs[i].x, s.y - obs[i].y); }).sort((a, b) => a - b);
   const kept = d.slice(0, Math.ceil(0.85 * d.length)); // the worst places in ten may be somebody's shoe
   return { q: best.q, rms: Math.sqrt(kept.reduce((s, v) => s + v * v, 0) / kept.length) };
 }
 
 /**
  * The flight from `from` (video s, the hit) to the landing (`land`: video s, court metres). `slow` = video seconds per real second.
+ * `hit` = where it was struck (the player's feet and body): from behind the pixels hardly say how far away a ball is, the hit does (KNOWN_ISSUES 145).
  * Null when it does not explain the pixels (more than `maxRmsPx`) or starts where nobody can hit a ball.
  */
-export function flightToLanding(P: Mat34, obs: readonly PixelObs[], land: { t: number; x: number; y: number }, from: number, slow = 1, maxRmsPx = 3): LandedFlight | null {
+export function flightToLanding(P: Mat34, obs: readonly PixelObs[], land: { t: number; x: number; y: number }, from: number, slow = 1, maxRmsPx = 3, hit: World | null = null): LandedFlight | null {
   const all = obs.filter((o) => o.t >= from && o.t < land.t - 0.005 * slow).sort((a, b) => a.t - b.t), whole = (land.t - from) / slow;
   if (whole < 0.2 || whole > 2.6) return null;
   // The places right after the hit are the least sure ones (the racket, the player): without them when the whole does not fit.
   for (const share of [1, 0.85, 0.7, 0.55]) {
     const used = all.filter((o) => o.t >= land.t - share * whole * slow);
     if (used.length < 6 || (land.t - used[0].t) / slow < 0.45 * whole) return null;
-    const f = fit(P, used, land, slow); if (!f || f.rms > maxRmsPx) continue;
+    const f = fit(P, used, land, slow, whole, hit); if (!f || f.rms > maxRmsPx) continue;
     const N = Math.max(8, Math.ceil(whole * 60)), ts = Array.from({ length: N + 1 }, (_, i) => -whole * (1 - i / N)), b = flyBack(land, f.q, f.q[3] * SPIN, ts);
     if (!canBeHit(b[0].p)) continue;
     return { path: b.map((q, i) => ({ t: land.t + ts[i] * slow, ...q })), rmsPx: f.rms, n: used.length, spin: f.q[3] * SPIN, speedKmh: 3.6 * speedOf(b[0].v) };
   }
   return null;
 }
-
-/** The place of a hit is known this well (m): from the feet across and along the court, from the body in height. */
-const HIT_SURE = { x: 0.6, y: 0.7, z: 0.3 };
-/** Half a metre off counts as much as this many pixels. */
-const PULL_PX = 2;
 
 /** Forwards from the hit: the ball at the real times `ts` (seconds after it, any order). */
 export function flyOn(from: World, vel: readonly number[], spin: number, ts: readonly number[]): Array<{ p: World; v: World }> {

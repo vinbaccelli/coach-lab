@@ -111,9 +111,11 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     // A real camera and a bounce on the court: the flight is tied to its landing (flightLanding.ts). The free fit below is only for a camera without a size.
     if (cal?.P && cal.real) {
       const ground = bounce && floor ? applyH(floor.toCourt, { x: bounce.x, y: bounce.y }) : null;
-      const fl = ground ? flightToLanding(cal.P, obs, { t: bounce!.t, x: ground.x, y: ground.y }, s.t, k, flightMissPx(a)) : null;
-      // The landing was not seen, or does not fit: from the hit, whose place the player's feet and body give (the ball is hit a little in front of them).
-      const own = !fl && feetOnCourt ? flightFromHit(cal.P, flightPixels(a, s.t, limit), { t: s.t, x: feetOnCourt.x, y: feetOnCourt.y + (hitterNear ? 0.4 : -0.4), z: contactHeightM(s.contactHeight) }, k, flightMissPx(a)) : null;
+      // Where it was struck: the player's feet and body (the ball is hit a little in front of them).
+      const hitAt = feetOnCourt ? { x: feetOnCourt.x, y: feetOnCourt.y + (hitterNear ? 0.4 : -0.4), z: contactHeightM(s.contactHeight) } : null;
+      const fl = ground ? flightToLanding(cal.P, obs, { t: bounce!.t, x: ground.x, y: ground.y }, s.t, k, flightMissPx(a), hitAt) : null;
+      // The landing was not seen, or does not fit: from the hit alone.
+      const own = !fl && hitAt ? flightFromHit(cal.P, flightPixels(a, s.t, limit), { t: s.t, ...hitAt }, k, flightMissPx(a)) : null;
       const flight = fl && fl.speedKmh > 10 && fl.speedKmh < 260 ? fl : own && flightBelievable(own) ? own : null;
       if (flight) {
         speedKmh = flight.speedKmh; speedSource = '3d';
