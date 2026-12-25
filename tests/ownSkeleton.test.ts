@@ -19,6 +19,10 @@ test('joining: knees that trade names for three pictures are put right', () => {
   const r = joinSkeleton(track(40, (i, set) => { if (i >= 18 && i < 21) { const [a, b] = [BODY[13], BODY[14]]; set(13, 0, b[0] + i, b[1], 0.5); set(13, 1, a[0] + i, a[1], 0.4); set(14, 0, a[0] + i, a[1], 0.5); set(14, 1, b[0] + i, b[1], 0.4); } }));
   for (let i = 17; i < 22; i++) for (const j of [13, 14]) assert.ok(off(r, i, j) < 1, `picture ${i} joint ${j}: ${off(r, i, j)}`);
 });
+test('joining: arms the net names the wrong way round for ten pictures of a swing keep their side', () => {
+  const r = joinSkeleton(track(60, (i, set) => { if (i >= 25 && i < 35) for (const [l, q] of [[5, 6], [7, 8], [9, 10]]) { const a = BODY[l], b = BODY[q]; set(l, 0, b[0] + i, b[1], 0.9); set(q, 0, a[0] + i, a[1], 0.9); } }));
+  for (let i = 0; i < 60; i++) for (let j = 5; j < 11; j++) assert.ok(off(r, i, j) < 2, `${i} ${j} ${off(r, i, j)}`);
+});
 test('joining: a gap of 5 pictures is bridged, one of 12 stays empty', () => {
   const hole = (len: number) => joinSkeleton(track(60, (i, set) => { if (i >= 20 && i < 20 + len) for (let k = 0; k < PLACES; k++) set(9, k, BODY[9][0] + i, BODY[9][1], 0.01); }));
   assert.ok(off(hole(5), 22, 9) < 1); assert.ok(Number.isNaN(hole(12).xy[(26 * 17 + 9) * 2]));
