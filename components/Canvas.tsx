@@ -241,6 +241,8 @@ interface StrokeSwing   {
   pts: Pt[]; color: string; lw: number; opacity?: number; dashed?: boolean; arrowAtEnd?: boolean; spinning?: boolean;
   /** Video time (s) of each click, parallel to `pts`: the path is drawn only between the first and the last (lib/drawingTools.ts swingPathVisibleAt). Absent on paths drawn before times were stored, and on sources with no video clock: always drawn, as before. */
   times?: number[];
+  /** Indices of `pts` where a new piece begins: the racket was not seen in between, so nothing is drawn there. */
+  breaks?: number[];
 }
 interface StrokeJointChain {
   tool: 'jointChain';
@@ -319,6 +321,15 @@ export interface CanvasHandle {
   redo: () => void;
   getDetectedSwings: () => SwingSegment[];
   drawSwingFromSegment: (segment: SwingSegment, color: string) => void;
+  /**
+   * Add a finished swing path from points in VIDEO pixels and their video times (Auto swing path): the same stroke, in the
+   * current style, as the one the coach's own taps make. False when there is no picture to place it on.
+   */
+  addSwingPath: (pts: ReadonlyArray<{ x: number; y: number }>, times: readonly number[]) => boolean;
+  /** The same path with holes (?try=racket): `breaks` are the indices where a new piece begins; nothing is drawn between pieces. */
+  addSwingPieces: (pts: ReadonlyArray<{ x: number; y: number }>, times: readonly number[], breaks: readonly number[]) => boolean;
+  /** The racket on the picture (?try=racket), drawn in video pixels like the AI Analytics effects and apart from them. Null = nothing. */
+  setRacketOverlay: (draw: AiOverlayDraw | null) => void;
   setRacketTrail: (trail: RacketTrail | null) => void;
   getSkeletonFrames: () => Array<{ timeSeconds: number; keypoints: Array<{ x: number; y: number; score: number; name: string }> }>;
   /** Run pose detection ON DEMAND at a specific video time (for StroMotion
@@ -2062,7 +2073,9 @@ function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, animFrame = 0, joi
 
   } else if (s.tool === 'swingPath' || s.tool === 'manualSwing') {
     const sw = s as StrokeSwing;
-    drawSmoothPath(ctx, sw.pts, sw.color, sw.lw, strokeOpacity(sw), sw.dashed ?? false, sw.arrowAtEnd === true, sw.spinning === true);
+    const cuts = sw.breaks?.length ? [0, ...sw.breaks, sw.pts.length] : null;
+    if (cuts) for (let i = 0; i + 1 < cuts.length; i++) drawSmoothPath(ctx, sw.pts.slice(cuts[i], cuts[i + 1]), sw.color, sw.lw, strokeOpacity(sw), sw.dashed ?? false, sw.arrowAtEnd === true && i + 2 === cuts.length, sw.spinning === true);
+    else drawSmoothPath(ctx, sw.pts, sw.color, sw.lw, strokeOpacity(sw), sw.dashed ?? false, sw.arrowAtEnd === true, sw.spinning === true);
     ctx.restore();
     return;
 
@@ -3109,6 +3122,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     /** Read-only overlay drawn while a locked AI Track pass runs. */
     const aiTrackFollowRef = useRef<{ box: { x0: number; y0: number; x1: number; y1: number }; label: string } | null>(null);
     const aiAnalyticsOverlayRef = useRef<AiOverlayDraw | null>(null);
+    const racketOverlayRef = useRef<AiOverlayDraw | null>(null);
     const aiPickerRef = useRef<((p: { x: number; y: number; time: number }) => void) | null>(null);
     const aiPickCursorRef = useRef<string | null>(null);
     /** Where the video sits in the canvas (the same map the overlay is drawn with), from the last frame. */
@@ -4050,6 +4064,37 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         });
         pushHistory();
       },
+      addSwingPath: (videoPts, times) => {
+        const v = videoRef.current, canvas = canvasRef.current;
+        if (!v || !canvas || !v.videoWidth || !v.videoHeight || videoPts.length < 2 || times.length !== videoPts.length) return false;
+        const box = letterboxRect(cssW(canvas), cssH(canvas), v.videoWidth, v.videoHeight);
+        const k = box.dw / v.videoWidth;
+        const opts = drawingOptsRef.current;
+        // The same stroke finishManualSwingPath makes.
+        strokesRef.current = [
+          ...strokesRef.current,
+          {
+            tool: 'manualSwing',
+            pts: videoPts.map((p) => ({ x: box.dx + p.x * k, y: box.dy + p.y * k })),
+            color: opts.color,
+            lw: opts.lineWidth,
+            dashed: opts.dashed ?? false,
+            arrowAtEnd: opts.arrowAtEnd === true,
+            spinning: circleSpinningRef.current || undefined,
+            times: [...times],
+          },
+        ];
+        pushHistory();
+        return true;
+      },
+      addSwingPieces(videoPts, times, breaks) {
+        const added = strokesRef.current.length;
+        if (!this.addSwingPath(videoPts, times)) return false;
+        // Only the new stroke object gets its breaks, before anything else can copy it.
+        if (breaks.length) (strokesRef.current[added] as StrokeSwing).breaks = [...breaks];
+        return true;
+      },
+      setRacketOverlay: (draw) => { racketOverlayRef.current = draw; renderDirtyRef.current = true; },
       setRacketTrail: (trail: RacketTrail | null) => {
         racketTrailRef.current = trail;
       },
@@ -7865,6 +7910,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
                 },
               });
             } catch { /* skip this frame's effects */ }
+            ctx.restore();
+          }
+          if (racketOverlayRef.current) {
+            ctx.save();
+            try { racketOverlayRef.current(ctx, video.currentTime, { dx, dy, sx, sy }); } catch { /* skip this frame */ }
             ctx.restore();
           }
           const follow = aiTrackFollowRef.current;

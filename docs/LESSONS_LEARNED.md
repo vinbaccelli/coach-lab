@@ -985,3 +985,9 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** To look for a second person, the engine was also shown the places beside the player. There it sometimes returned the SAME man with his joints shifted, and that copy was taken for somebody else.
 **Fix.** The places beside are only looked at when the hand of the one in the middle does not move.
 **Class of mistake.** Fixing what a made-up test shows without running the real clips again. Every change of a rule reruns all of them.
+
+## 031 — The player was "not there" because the video was still seeking
+**Symptom.** Racket model behind `?try=racket`: 14 of 23 strokes gave nothing at all, different ones each run; the rest were right.
+**Verified root cause.** The new picture reader took the picture's own report (`requestVideoFrameCallback`) as the end of a seek. That report often comes before `seeked`, while `readyState` is still 1, and `detectPosePreciseTracked` returns null for such a video.
+**Fix.** `lib/racket/reader.ts` waits for both. Then 21 of 23; the other two were KNOWN_ISSUES 108 (small player not found in the whole picture), solved with the app's person finder as a start. Now 23 of 23.
+**Class of mistake.** "The picture is there" and "the element is ready" are two events, in no fixed order; and a helper that answers "nobody" when it means "not ready".

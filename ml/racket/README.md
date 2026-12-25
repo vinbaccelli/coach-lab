@@ -13,4 +13,6 @@ original clip, picture number = position in the decoded file; no pictures are st
 0.07 player heights: 95.6 / 98.4 / 96.5 / 88.4 / 89.4%. Details: `results.txt`.
 
 **What fails.** On clay a shoe or the racket's shadow; a racket hidden behind the body is sometimes still shown; the free arm on IMG_6664; the handle end.
-Show points from certainty 0.45; from 0.65 about half as many are wrong. Not in the app yet.
+Show points from certainty 0.45; from 0.65 about half as many are wrong.
+
+**In the app**: behind `/analysis?try=racket` (docs/AUTO_SWING_PATH.md). `export_web.py` writes the app's weight file.

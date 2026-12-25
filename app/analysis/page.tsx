@@ -45,7 +45,7 @@ import YouTubeEmbed from '@/components/YouTubeEmbed';
 import EmbedCapturePanel from '@/components/EmbedCapturePanel';
 import type { ToolType, DrawingOptions } from '@/lib/drawingTools';
 import { downloadDataURL, captureFrame } from '@/lib/drawingTools';
-import { ENABLE_GOOGLE_EXPORTS, ENABLE_YOUTUBE_UPLOAD, GOOGLE_EXPORT_SCOPES, REPORTS_IN_APP } from '@/lib/featureFlags';
+import { AUTO_SWING_PATH_DEMO, ENABLE_AUTO_SWING_PATH, ENABLE_GOOGLE_EXPORTS, ENABLE_YOUTUBE_UPLOAD, GOOGLE_EXPORT_SCOPES, REPORTS_IN_APP } from '@/lib/featureFlags';
 import { createPlayer, saveScreenshotToPlayer } from '@/lib/reports/saveScreenshot';
 import SavingNotice from '@/components/reports/SavingNotice';
 import { useYouTubeConnection } from '@/hooks/useYouTubeConnection';
@@ -281,6 +281,8 @@ function reloadResetDone(): boolean {
 }
 
 // Dynamic import prevents TensorFlow / Fabric from loading server-side
+// Only loaded with its switch on (lib/featureFlags.ts ENABLE_AUTO_SWING_PATH, or ?try=racket).
+const AutoSwingPathHost = dynamic(() => import('@/components/AutoSwingPathHost'), { ssr: false });
 const CanvasOverlay = dynamic(() => import('@/components/Canvas'), { ssr: false });
 
 // Tools that draw on the canvas and own the draw "context" (style controls).
@@ -6127,6 +6129,13 @@ function Home() {
     canvasRef.current?.drawSwingFromSegment(swings[idx], '#FF8C00');
   }, [videoRef, youtubeVideoIdA]);
 
+  // ── Auto swing path ── the coach picks the section, the app draws the path as a normal swing path (hooks/useAutoSwingPath).
+  const [racketTry, setRacketTry] = useState(false);
+  useEffect(() => { setRacketTry(tryFeature('racket')); }, []);
+  const autoSwingOn = ENABLE_AUTO_SWING_PATH || AUTO_SWING_PATH_DEMO || racketTry;
+  const autoSwingOffered = autoSwingOn && stroMotionHtml5Only && !stroMotionActive;
+  const [autoSwingPath, setAutoSwingPath] = useState<{ open: boolean; toggle: () => void }>({ open: false, toggle: () => undefined });
+
   // ── Racket Multiplier ─────────────────────────────────────────────────────
   const handleRacketMultiplier = useCallback(async () => {
     const swings = canvasRef.current?.getDetectedSwings() ?? [];
@@ -7480,6 +7489,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     ballTrailMode,
     onBallTrailModeChange:           setBallTrailMode,
     onAutoSwing:                     handleAutoSwing,
+    onAutoSwingPath:                 autoSwingOffered ? autoSwingPath.toggle : undefined,
+    autoSwingPathActive:             autoSwingPath.open,
     onRacketMultiplier:              handleRacketMultiplier,
     circleSpinning,
     onCircleSpinningChange:          handleCircleSpinningChange,
@@ -8112,6 +8123,21 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
             ×
           </button>
         </div>
+      )}
+      {autoSwingOn && (
+        <AutoSwingPathHost
+          videoSrc={autoSwingOffered ? videoSrc : null}
+          getVideo={() => videoRef.current}
+          section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
+          setSection={(r) => { setMetricsSectionStart(r.start); setMetricsSectionEnd(r.end); setMetricsTrimUserAdjusted(true); }}
+          showHandles={() => setMetricsSectionOpened(true)}
+          addSwingPath={(pts, times) => canvasRef.current?.addSwingPath(pts, times) ?? false}
+          addSwingPieces={(pts, times, breaks) => canvasRef.current?.addSwingPieces(pts, times, breaks) ?? false}
+          poseAt={(t) => canvasRef.current?.getBakedPoseNear?.(t, 0.1) ?? null}
+          setRacketOverlay={(draw) => canvasRef.current?.setRacketOverlay(draw)}
+          onDone={setProcessingStatus}
+          onState={setAutoSwingPath}
+        />
       )}
       {precisionDialog && (
         <PrecisionTrackDialog

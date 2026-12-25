@@ -3067,3 +3067,17 @@ proved (part 7), because on an unseen court without one they removed real hits.
 **Blind test on an unseen court (24 December, 640x360, 21 s, by eye): not ready.** The far skeleton jumped to a line judge when the player hit beside him and stayed there for 2.8 s; nothing was drawn at 2 of 6 real far hits; 2 strokes right, 2 wrong, 4 unknown. Two of the "far hits" were ball bounces before a serve (since fixed, 134).
 **Second version (25 December), tried on made-up scenes only; the blind film has to be repeated.** Root causes, each reproduced with a person put into the owner's clips: (1) the engine takes any body in its square, and the clothes were compared as one sum, so a body put together from two people passed; (2) one refused look at the hit lost the whole part, and feet one picture line too high were "off the court"; (3) a "swing" was the speed of a trembling wrist; (4) started on the near player's back, the engine gave the far one back to front all through a clip, so every side was wrong.
 Now: whoever stands still is painted over before the engine looks, clothes count part by part, three sure pictures after a loss, a stroke needs a racket moving beside the body, else "the picture shows no swing". Lessons: a person finder needs to know who is NOT wanted; test false hits while the player RUNS, not only while they wait (26 of 44 slipped through the first rule); a canvas fed from a video keeps every whole picture in memory.
+
+## 136 — TensorFlow.js's threaded processor backend does not start in a production build (AVOIDED in the racket model; elsewhere not checked)
+
+**Found:** 2026-12-25, racket model behind `?try=racket`.
+
+**Symptom.** On a cross-origin-isolated page, `tf.setBackend('wasm')` in a production build reports "Uncaught ReferenceError: a is not defined" from a `blob:` worker and does not come up. The development server is fine.
+
+**Root cause (from the error; the library's code was not traced).** The library starts its helper threads from a piece of its own code turned into text; the build's minifier has renamed names in it.
+
+**Fault assessment.** Build and library together. `lib/racket/source.ts` switches threads off (`WASM_HAS_MULTITHREAD_SUPPORT` = false). `lib/poseWorker.ts` `initWasm` uses the same backend without that; whether it is hit there was not checked (it gives up after a time limit, so it cannot hang).
+
+**Proposed fix.** Check `poseWorker.ts` in a production build with the graphics chip off; if it fails, the same one line.
+
+**Severity.** Low: only devices without a usable graphics chip.
