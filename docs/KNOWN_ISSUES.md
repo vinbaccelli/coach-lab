@@ -3093,3 +3093,16 @@ Now: whoever stands still is painted over before the engine looks, clothes count
 **Fix.** docs/SOUND_HITS_2026-12-24.md, part 8.
 
 **Still open.** Sections of 10 s with a weak skeleton are mostly still refused.
+
+---
+
+## 138 — Motion Layer: rackets cut off or lost by Auto-detect (IMPROVED behind a switch that is OFF, not checked on a phone)
+
+**Measured:** on 30 hand-traced pictures of three clips, today's route found nothing of the racket in 6 and lost more than a fifth of it in 15.
+
+**Root cause.** It works on one picture at a time, and a fast racket is a blur in a single picture.
+
+**Fix.** Our own network sees the pictures 1/12 s before and after too (`lib/stroMotionDraft/cutNet.ts`, `?try=cut`, `ml/cutout/README.md`). It replaces an outline only where both agree on the player.
+On the clip it never saw: a part missing in 0 of 10 pictures (5 before), lost in 0 (2 before).
+
+**Still open.** A wedge of court between arm and racket often stays in; clay is weaker; speed and memory on an iPhone are unknown.
