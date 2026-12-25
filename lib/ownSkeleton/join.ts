@@ -71,7 +71,7 @@ function solve(M: number[][], k: number): number[] | null {
 export function joinSkeleton({ n, xy, w, h, cuts = [], fps = 60 }: JoinInput, sureFrom = 0.12): Joined {
   const K = PLACES, P = new Float64Array(n * 34), Q = new Float64Array(n * 17), S = new Float64Array(n * 17), O = new Float64Array(n * 34).fill(NaN);
   if (!n) return { xy: O, sure: S };
-  const cut = new Set(cuts), f = 60 / fps, reach = REACH.map((r) => r * f), gap = Math.max(1, Math.round(0.1 * fps)), half = Math.max(2, Math.round((3 * fps) / 60));
+  const cut = new Set(cuts), f = 60 / fps, reach = REACH.map((r) => r * f), gap = Math.max(1, Math.round(0.1 * fps)), half = Math.max(2, Math.round((8 * fps) / 60)), side = Math.max(1, Math.round((3 * fps) / 60));
   const X = (i: number, j: number, k: number, a: number) => xy[((i * 17 + j) * K + k) * 2 + a] / h[i], U = (i: number, j: number, k: number) => -Math.log(w[(i * 17 + j) * K + k] + 2e-3);
   const move = (i: number, j: number, k: number, r: number) => { const t = new Float64Array(k * k); for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) t[a * k + b] = moveCost(Math.hypot(X(i - 1, j, a, 0) - X(i, j, b, 0), X(i - 1, j, a, 1) - X(i, j, b, 1)) / r); return t; };
   /** Joint j of picture i sits on place k; from 4 on: place k - 4 of the `other` side. */
@@ -154,7 +154,7 @@ export function joinSkeleton({ n, xy, w, h, cuts = [], fps = 60 }: JoinInput, su
     for (let i = 0; i < n; i++) {
       if (!(S[i * 17 + j] > 0)) continue;
       const o = (i * 17 + j) * 2; O[o] = x[2 * i] * h[i]; O[o + 1] = x[2 * i + 1] * h[i];
-      const v = i > 0 && i < n - 1 ? Math.hypot(x[2 * i + 2] - x[2 * i - 2], x[2 * i + 3] - x[2 * i - 1]) / 2 / f : 0, width = (1.6 / (1 + v / 0.012) + 0.6) / f, k = v > 0.006 ? 3 : 2;
+      const p0 = Math.max(0, i - side), p1 = Math.min(n - 1, i + side), v = Math.hypot(x[2 * p1] - x[2 * p0], x[2 * p1 + 1] - x[2 * p0 + 1]) / Math.max(1, p1 - p0) / f, width = (4 / (1 + v / 0.012) + 1) / f, k = v > 0.006 ? 3 : 2;
       const M = Array.from({ length: k }, () => new Array<number>(k + 2).fill(0));
       let many = 0;
       for (let t = Math.max(0, i - half); t <= Math.min(n - 1, i + half); t++) {

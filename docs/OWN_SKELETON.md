@@ -3,6 +3,7 @@
 **Checked by eye, 25 December.** The first joining lost the hitting arm in the forward swing of a forehand (IMG_3904). The repaired joining follows whole arms and legs: on 10 pictures of that swing the hitting arm is always there and the hand
 is closer to the real hand than with today's detector. Still wrong: for a few pictures around the hit the hitting shoulder sits on the other shoulder. IMG_3904 is not an untouched test any more.
 Labels made for the fast arm movements only (68 pictures, three clips left out of training and IMG_3904), wrists within 5% / 10%, ours against today's: 74/92 to 45/71, 61/80 to 39/65, 87/97 to 47/76, 86/100 to 57/93; swapped joints 2 to 35. These labels are ours.
+**Steadier joining (25 December, evening).** Jumps on the four hard-court clips fell from 106 to 8 and the shake by a third, with the same accuracy; still 1.4 to 3 times the shake of today's detector. Tables: `BENCHMARKS_2026-12-26.md` 2.
 It gives no heel and toe points, so Foot Lines stay off.
 
 **What it is.** A small net of our own design (854,905 numbers), trained from zero on our own clips. 1,096 pictures were labelled by eye; the 96 of IMG_3904 were kept out of training. No outside weights, data or labels. It follows the near player by itself and joins the pictures over time.
