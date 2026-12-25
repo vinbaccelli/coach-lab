@@ -112,9 +112,18 @@ def small_video(c, rng):
     return np.clip(x + rng.normal(0, rng.uniform(0, .02), x.shape).astype(np.float32), 0, 1)
 
 
+def closer(c, balls, rng):
+    """The same piece filmed from closer (1.3 to 2.6 times): the network must know big, fast, smeared balls too. Around the ball when there is one."""
+    n = c.shape[1]; k = int(n / rng.uniform(1.3, 2.6))
+    q = balls[0] if balls else (rng.uniform(0, n), rng.uniform(0, n)); x0, y0 = (int(np.clip(v - rng.uniform(.15, .85) * k, 0, n - k)) for v in q)
+    x = F.interpolate(torch.from_numpy(c[:, y0:y0 + k, x0:x0 + k].transpose(0, 3, 1, 2).copy()), size=(n, n), mode='bilinear', align_corners=False).numpy().transpose(0, 2, 3, 1)
+    return x, [((bx - x0 + .5) * n / k - .5, (by - y0 + .5) * n / k - .5) for bx, by in balls if x0 <= bx < x0 + k and y0 <= by < y0 + k]
+
+
 def batches(data, neg, pal, rng, n=32 * 128 ** 2 // CROP ** 2, idle=None):
     """idle: [(pictures n x 3 x h x w x 3, per picture the places the detector wrongly liked)] from clips with no ball in play."""
     yy, xx = np.mgrid[0:CROP, 0:CROP].astype(np.float32)
+    at = 1 if os.environ.get('MID') else 2  # MID=1: the answer belongs to the middle picture (one before and one after are seen), else to the last
     names = [c for c in CLIPS if c in data]; share, negs = float(os.environ.get('IDLE', .3)), float(os.environ.get('NEG', .15))  # a clip named twice in CLIPS is shown twice as often
     while True:
         X, Y = [], []
@@ -139,11 +148,12 @@ def batches(data, neg, pal, rng, n=32 * 128 ** 2 // CROP ** 2, idle=None):
                 m = rng.uniform(1.5, 30); th = rng.uniform(0, 2 * math.pi); v = m * np.array([math.cos(th), math.sin(th)]); p = rng.uniform(10, CROP - 10, 2)
                 rad = rng.choice([rng.uniform(.8, 2.4), rng.uniform(2.4, 6)]); bl = rng.uniform(0, min(8, .4 * m)); col = pal[rng.integers(len(pal))] * rng.uniform(.8, 1.15); wash = rng.uniform(0, .45); al = rng.uniform(.6, 1)
                 for j in range(3):
-                    q = p - (2 - j) * v; a = 0
+                    q = p - (at - j) * v; a = 0
                     for u in (-.5, -.25, 0, .25, .5): a = a + np.clip(rad + .5 - np.hypot(xx - q[0] - u * bl * v[0] / m, yy - q[1] - u * bl * v[1] / m), 0, 1)
                     a = (a / 5 * al)[..., None]; bg = c[j, int(p[1]), int(p[0])]; c[j] = c[j] * (1 - a) + np.clip((1 - wash) * col + wash * bg, 0, 1) * a
                 balls.append(tuple(p))
             if rng.random() < .5: c = c[:, :, ::-1]; balls = [(CROP - 1 - x, y) for x, y in balls]
+            if rng.random() < float(os.environ.get('CLOSER', 0)): c, balls = closer(c.astype(np.float32), balls, rng)
             if rng.random() < float(os.environ.get('SMALL', 0)): c = small_video(c.astype(np.float32), rng)
             c = np.clip(c * rng.uniform(.7, 1.3) * rng.uniform(.93, 1.07, 3) + rng.uniform(-.06, .06), 0, 1)
             X.append(c.transpose(0, 3, 1, 2).reshape(9, CROP, CROP)); Y.append(target(balls))

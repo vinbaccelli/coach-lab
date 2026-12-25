@@ -2,24 +2,26 @@
 python pc_long.py <work folder>      (<work folder>/clips holds the four IMG clips, CLAY_back.mp4, CLAY_side.mp4 and, if it is there, IMG_6490.mp4)
 Since 24 Dec 2026: labels by picture number (labels_by_picture.json; time x 60 had put many one picture off, KNOWN_ISSUES 125), longer runs, first one
 model on all clips, then the same with one clip left out.
+Since 25 Dec 2026: the 24-hour run showed that more steps of the old recipe do not help. Now the answer belongs to the MIDDLE picture (one before, one after), a
+quarter of the pieces is filmed "from closer", half are shrunk videos; first the model on all clips, then the check on clips it never saw. Folder long3.
 Each run trains the detector (heatmap.py) from zero with one clip left out, on recoloured courts and shrunk video, then looks at the clip it
 never saw and scores it. Recipes come one after the other over all five clips, so stopping early still leaves whole comparisons.
-Everything goes in <work folder>/long2; the scores are in long2/results.txt. Nothing is sent anywhere.
+Everything goes in <work folder>/long3; the scores are in long3/results.txt. Nothing is sent anywhere.
 """
 import json, math, os, subprocess, sys, time
 import numpy as np, torch, torch.nn as nn
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-ROOT = os.path.abspath(sys.argv[1]); WORK = os.path.join(ROOT, 'long2'); os.makedirs(WORK, exist_ok=True)
+ROOT = os.path.abspath(sys.argv[1]); WORK = os.path.join(ROOT, 'long3'); os.makedirs(WORK, exist_ok=True)
 # Videos of other courts, for exams only: never trained on (not our footage). name: (filter to a 1280 x 720 court picture, pictures between the three that go in)
 EXAMS = {'exam_green': ('scale=1280:720:flags=lanczos', 2), 'exam_clay': ('crop=1024:576:128:0,scale=1280:720:flags=lanczos', 1)}
-STEPS, SAVE_EVERY, Z = int(os.environ.get('STEPS', 30000)), 100, 320
+STEPS, SAVE_EVERY, Z = int(os.environ.get('STEPS', 20000)), 100, 320
 CLIPS = {'6664': ('IMG_6664', 1280, 720, 60), '6705': ('IMG_6705', 1280, 720, 60), '6768': ('IMG_6768', 1280, 720, 60), '3904': ('IMG_3904', 884, 1280, 60000 / 1001),
          'cb': ('CLAY_back', 720, 1280, 60), 'cs': ('CLAY_side', 720, 1280, 60)}
 if os.path.exists(os.path.join(ROOT, 'clips', 'IMG_6490.mp4')): CLIPS['6490'] = ('IMG_6490', 720, 1280, 30)
 LAG = {'6490': 1}  # pictures between the three that go in: 3 at 60 a second, 1 at 30
 os.environ['CLIPS'] = ','.join(CLIPS); import heatmap as H; H.G = WORK + os.sep
 # name, network, share of recoloured pictures, share of shrunk pictures, seed
-RECIPES = [('long', 'lite', .6, .4, 0), ('second', 'lite', .6, .4, 1)]
+RECIPES = [('mid', 'lite', .5, .5, 0), ('mid2', 'lite', .5, .5, 1)]
 TESTS = ['none', '6705', '6768', 'cb']  # none = trained on every clip: the one for the app; the others say how good it is on a clip it never saw
 TRUTH = os.path.join(HERE, 'data', 'truth'); J = lambda n: json.load(open(os.path.join(TRUTH, n)))
 try: import imageio_ffmpeg; FF = imageio_ffmpeg.get_ffmpeg_exe()
@@ -43,11 +45,11 @@ def labels(c):
     """{picture number: (x, y)} for the ball, {picture number: [(x, y)]} for known wrong spots."""
     q = J('labels_by_picture.json')[CLIPS[c][0]]; pos, neg = {f: (x, y) for f, x, y in q['ball']}, {}
     for f, x, y in q['not']: neg.setdefault(f, []).append((x, y))
-    return {f: p for f, p in pos.items() if f >= 2 * LAG.get(c, 3)}, neg
+    return {f: p for f, p in pos.items() if f >= LAG.get(c, 3)}, neg
 
 
 def cut(c):
-    """Of every labelled picture (and the two before it, 3 pictures apart) two 320 px pieces: around the ball, and anywhere; 160 px pieces at wrong spots."""
+    """Of every labelled picture (and the ones 3 pictures before and after it) two 320 px pieces: around the ball, and anywhere; 160 px pieces at wrong spots."""
     done = H.G + f'hm_{c}_meta.npz'
     if os.path.exists(done): return
     name, w, h, fps = CLIPS[c]; pos, neg = labels(c); L, buf, P, N = LAG.get(c, 3), [], [], []; r = np.random.default_rng(2)
@@ -56,7 +58,7 @@ def cut(c):
     for f, a in enumerate(pictures(c)):
         buf = (buf + [a])[-2 * L - 1:]
         if len(buf) < 2 * L + 1: continue
-        tr = buf[::L]
+        tr = buf[::L]; f -= L  # the middle picture is the labelled one
         if f in pos:
             x, y = pos[f]
             for x0, y0 in ((x - r.uniform(50, Z - 50), y - r.uniform(50, Z - 50)), (r.uniform(0, w - Z), r.uniform(0, h - Z))):
@@ -66,7 +68,7 @@ def cut(c):
         for x, y in neg.get(f, []):
             x0, y0 = int(np.clip(x - 80, 0, w - 160)), int(np.clip(y - 80, 0, h - 160)); N.append(np.stack([z[y0:y0 + 160, x0:x0 + 160] for z in tr]))
     F.flush()
-    if len(P) < 2 * len(pos): sys.exit(f'{name}: only {len(P)} of {2 * len(pos)} pieces cut, the video could not be read to its end. Nothing is trained on half a clip.')
+    if len(P) < 2 * len(pos) - 6: sys.exit(f'{name}: only {len(P)} of {2 * len(pos)} pieces cut, the video could not be read to its end. Nothing is trained on half a clip.')
     np.savez(done, P=np.array(P), N=np.array(N, dtype=np.uint8) if N else np.zeros((0, 3, 160, 160, 3), np.uint8)); say(name, 'pieces', len(P), 'of', 2 * len(pos), 'wrong spots', len(N))
 
 
@@ -77,7 +79,7 @@ def train(tag, held, seed):
     H.CLIPS = [c for c in data for _ in range(1 if c in ('cs', '6490') else 2)]; neg = np.concatenate([d[2] for d in data.values()]); pal = []
     for Fm, P, _ in data.values():
         for k in range(0, len(P), 2):
-            x, y = int(P[k][1]), int(P[k][2]); q = np.asarray(Fm[k, 2, max(0, y - 2):y + 3, max(0, x - 2):x + 3]).reshape(-1, 3) / 255.
+            x, y = int(P[k][1]), int(P[k][2]); q = np.asarray(Fm[k, 1, max(0, y - 2):y + 3, max(0, x - 2):x + 3]).reshape(-1, 3) / 255.
             if len(q): pal.append(q[np.argmax((q[:, 0] + q[:, 1]) / 2 - q[:, 2])])
     torch.manual_seed(seed); net = H.make(); opt = torch.optim.AdamW(net.parameters(), 2e-3, weight_decay=1e-3); n, run = 0, 0.; slow = {k: v.clone() for k, v in net.state_dict().items()}
     if os.path.exists(ck): s = torch.load(ck); net.load_state_dict(s['net']); opt.load_state_dict(s['opt']); n, run, slow = s['n'], s['run'], s['slow']
@@ -101,6 +103,7 @@ def look(tag, held):
     for f, a in enumerate(pictures(held)):
         buf = (buf + [a])[-7:]; R.append([[round(x), round(y), round(p, 3)] for x, y, p in H.peaks(net, np.stack([buf[0], buf[3], buf[6]]), 5) if p >= .08] if len(buf) == 7 else [])
         if f % 300 == 299: say(f'{tag} {held}: looked at {f + 1} pictures, {(time.time() - t0) / (f + 1):.2f} s each')
+    R = R[3:] + [[]] * 3  # the answer belongs to the middle picture
     json.dump(R, open(out + '.new', 'w')); os.replace(out + '.new', out); pos, neg = labels(held); near = lambda q, x, y: math.hypot(q[0] - x, q[1] - y) <= 12
     P = [(R[f], p) for f, p in pos.items() if f < len(R)]; W = [(R[f], p) for f, L in neg.items() if f < len(R) for p in L]
     line = f'{tag} {held}: strongest place is the ball {sum(bool(r) and r[0][2] >= .3 and near(r[0], *p) for r, p in P)}/{len(P)}, found at 0.3 {sum(any(q[2] >= .3 and near(q, *p) for q in r) for r, p in P)}/{len(P)}, fooled at {sum(any(q[2] >= .3 and near(q, *p) for q in r) for r, p in W)}/{len(W)} wrong spots, places shown per picture {sum(q[2] >= .3 for r in R for q in r) / len(R):.2f}'
@@ -122,18 +125,23 @@ def exam(tag, held):
             R.append([[round(x), round(y), round(q, 3)] for x, y, q in H.peaks(net, np.stack(buf[::L]), 5) if q >= .08] if len(buf) == 2 * L + 1 else [])
             if len(R) % 500 == 0: say(f'exam {name}, {tag}: {len(R)} pictures')
         if not R: say(f'exam {name}: the video could not be read'); continue
-        json.dump(R, open(out + '.new', 'w')); os.replace(out + '.new', out); say(f'exam {name}, {tag}: done, {len(R)} pictures')
+        R = R[L:] + [[]] * L; json.dump(R, open(out + '.new', 'w')); os.replace(out + '.new', out); say(f'exam {name}, {tag}: done, {len(R)} pictures')
 
 
-if __name__ == '__main__':
+def main():
     if os.name == 'nt':  # keep the computer awake while this window runs (ends with it)
         import ctypes; ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
     for c in CLIPS: cut(c)
     for tag, heat, court, small, seed in RECIPES:
-        os.environ.update(HEAT=heat, COURT=str(court), SMALL=str(small), NEG='.2')
+        os.environ.update(HEAT=heat, COURT=str(court), SMALL=str(small), NEG='.2', MID='1', CLOSER='.25')
         for held in TESTS:
             train(tag, held, seed)
             if held != 'none': look(tag, held)
             if held in ('none', 'cb'): exam(tag, held)  # neither has seen the two exam courts
         say('=== recipe', tag, 'done on all clips ===')
     say('ALL DONE')
+
+
+if __name__ == '__main__':
+    try: main()
+    except BaseException as e: say('STOPPED:', type(e).__name__, e); raise
