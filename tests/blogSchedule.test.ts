@@ -6,7 +6,7 @@ import path from 'node:path';
 import { parseMeta } from '@/lib/blog/frontMatter';
 import { getPublishedPosts, getPostBySlug, getUsedCategories } from '@/lib/blog/posts.server';
 import { buildSitemap } from '@/lib/seo/sitemap';
-import { GET } from '@/app/api/cron/revalidate-blog/route';
+import { cronRefusal } from '@/lib/blog/cronAuth';
 
 const GOOD = { title: 'T', description: 'D', category: 'articles' };
 const AT = '2026-12-29T09:00:00+01:00';
@@ -34,7 +34,7 @@ test('a post is public only from publishAt on, and never while draft', () => {
     assert.deepEqual(getUsedCategories(dir, Date.parse('2026-01-01T00:00:00Z')), []);
     const [due] = getPublishedPosts(dir, at);
     const map = buildSitemap({ posts: [due], categories: [], coachSlugs: [] });
-    assert.equal(map.find((e) => e.url.endsWith('/blog/due'))?.lastModified, AT);
+    assert.equal(map.find((e) => e.url.endsWith('/academy/due'))?.lastModified, AT);
   } finally {
     rmSync(dir, { recursive: true });
   }
@@ -49,7 +49,7 @@ test('video: a YouTube embed URL with its upload date, or nothing', () => {
 });
 
 test('SECURITY: the cron route refuses everything without the exact secret', async () => {
-  const call = (auth?: string) => GET(new Request('https://x.test/', auth ? { headers: { authorization: auth } } : {}));
+  const call = async (auth?: string) => cronRefusal(new Request('https://x.test/', auth ? { headers: { authorization: auth } } : {}))!;
   const before = process.env.CRON_SECRET;
   try {
     delete process.env.CRON_SECRET;
