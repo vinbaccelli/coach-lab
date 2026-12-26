@@ -3205,3 +3205,17 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 **Measured.** 60 made-up shots with 1.5 px, 0.5 m and half a picture of error: middle speed error 11% before, 2% after; worst in ten 35% before, 6% after. That serve: 179 km/h.
 
 **What the number is.** The speed off the racket, like a radar. SwingVision does not say publicly whether theirs is that or the average until the bounce (15 to 20% less); a second serve suggests the average. Not checked against a radar.
+
+---
+
+## 146 — AI Analytics from behind: far landings 2 to 3 m too deep or too short, "out" for a ball that was in, 214 km/h for a backhand (IMPROVED)
+
+**Found:** 2026-12-25, whole-app run on IMG_6664, landings looked at picture by picture.
+
+**Root cause.** At the far baseline one picture line is a third of a metre. Right there the white tape of the net hides the ball for a few pictures. The tracker puts the bounce where the path was last seen or next found (four to five lines off in the middle of nine cases read by eye); a wrong place also makes a wrong speed.
+
+**Fix.** `placeBounces.ts`: the path before and after (141) now also gives its own place for a bounce that WAS seen; the two are mostly wrong in opposite directions, so the middle is taken (one to two lines off in the same nine cases). More than 1 m apart: in or out is only said when the ball was played back. A bounce more than 2.5 m behind the court that the path does not prove gets no in or out.
+
+**Measured.** Green court against SwingVision, bounces found by both ways: near 0.25 -> 0.20 m (17), far 0.25 -> 0.27 m (9); with the older network near 0.25 -> 0.18 (16), far 0.26 -> 0.17 (7). IMG_6664 17.1 s: 214 -> 166 km/h. My reading of the nine cases also used the ball's places, so it is not fully independent.
+
+**Cost.** The search after an analysis: 28 s clip 8.3 -> 6.1 s, 46 s clip 6.8 -> 12.3 s on a desktop, in steps of about 10 ms; places above 35 a second are no longer used.

@@ -186,11 +186,15 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
         inside = inX && inY;
         // On the far court 2 px are over half a metre of DEPTH (sideways it is a few centimetres): a ball that looks a little long but was
         // played back was in. A wide ball stays out.
-        const next = confirmed[i + 1];
-        if (!inside && inX && hitterNear && next && next.t - s.t < CAME_BACK_S * k && court.y > COURT_LENGTH && court.y < COURT_LENGTH + OUT_M) inside = true;
+        const next = confirmed[i + 1], cameBack = inX && hitterNear && !!next && next.t - s.t < CAME_BACK_S * k && court.y > NET_Y && court.y < COURT_LENGTH + OUT_M;
+        if (!inside && cameBack && court.y > COURT_LENGTH) inside = true;
+        // Worked out from the path before and after (bounceBetween.ts), or seen where the path does not agree: up to 2.5 m deep or short. In or out is only
+        // said when that cannot change it, or for a seen one when the ball was played back.
+        const nearLine = Math.min(Math.abs(court.y - (hitterNear ? COURT_LENGTH : 0)), Math.abs(court.y - NET_Y)) < PLACED_DEPTH_M;
+        if (!tapped && first && nearLine && (first.placed || (first.unsure && !cameBack))) inside = null;
+        // Seen far behind the court, and the path does not prove it: from behind that is a ball lost at the net's white tape and found again later.
+        if (!tapped && first && a.placedFor && !first.placed && !first.was && hitterNear && court.y > COURT_LENGTH + OUT_M) inside = null;
       }
-      // Worked out from the path before and after (bounceBetween.ts): up to 2.5 m deep or short. In or out is only said when that cannot change it.
-      if (court && !tapped && first?.placed && Math.min(Math.abs(court.y - (hitterNear ? COURT_LENGTH : 0)), Math.abs(court.y - NET_Y)) < PLACED_DEPTH_M) inside = null;
       landing = { t: bounce.t, image: { x: bounce.x, y: bounce.y }, court, inside };
     }
     return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, clearanceApprox, crossing, maxHeightM, apex, bounceSource: bounce ? (tapped ? 'you' : 'tracker') : null, landing };

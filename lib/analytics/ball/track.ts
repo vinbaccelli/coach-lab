@@ -69,6 +69,9 @@ export interface BallEvent {
   heard?: number;
   /** Not called by the tracker: the path before and after proves it (lib/analytics/bounceBetween.ts). */
   placed?: boolean;
+  /** Seen by the tracker, put between its place and the one the path gives (placeBounces.ts): `was` = where the tracker had it; `unsure` = the two are far apart. */
+  was?: { t: number; x: number; y: number };
+  unsure?: boolean;
 }
 
 export interface BallTrackResult { segments: BallSegment[]; events: BallEvent[] }

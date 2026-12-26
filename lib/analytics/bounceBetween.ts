@@ -40,11 +40,19 @@ export function bounceBetween(P: Mat34, a: readonly PixelObs[], b: readonly Pixe
   return null;
 }
 
+/** At most about 35 places a real second, the first one kept, never fewer than MIN_PLACES + 2. */
+function thin(o: PixelObs[], slow: number): PixelObs[] {
+  const out: PixelObs[] = []; for (const q of o) if (!out.length || Math.abs(q.t - out[out.length - 1].t) >= 0.028 * slow) out.push(q);
+  return out.length >= MIN_PLACES + 2 ? out : o;
+}
+
 function one(P: Mat34, a: readonly PixelObs[], b: readonly PixelObs[], floor: (p: { x: number; y: number }) => { x: number; y: number } | null, slow: number, maxRmsPx: number, before: number, after: number): FoundBounce | null {
   if (!a.length || !b.length) return null;
   const endA = a[a.length - 1].t, startB = b[0].t; if ((startB - endA) / slow > MAX_HOLE_S || startB <= endA) return null;
-  const A = a.filter((o) => o.t >= endA - before * slow), B = b.filter((o) => o.t <= startB + after * slow);
+  let A = a.filter((o) => o.t >= endA - before * slow), B = b.filter((o) => o.t <= startB + after * slow);
   if (A.length < MIN_PLACES || B.length < MIN_PLACES || (endA - A[0].t) / slow < MIN_SEEN_S || (B[B.length - 1].t - startB) / slow < MIN_SEEN_S) return null;
+  // Sixty places a second say no more than thirty here, and cost twice the time (a phone).
+  A = thin(A.reverse(), slow).reverse(); B = thin(B, slow);
   const obs = [...A, ...B], nA = A.length;
   // Unknowns: moment (real s after the end of a), place x y, landing velocity x y z, share of falling speed given back, share kept along the ground, turn sideways.
   const model = (q: number[]) => {
@@ -96,7 +104,7 @@ function fallPx(o: readonly PixelObs[]): number { const n = o.length, mt = o.red
 /** A ball in the air only ever speeds up downwards. Sent up by this much (picture heights per real second) it met the ground, a racket or a body. */
 const KICK = 0.05;
 /** Known bounces and hits this close (real s): nothing to look for. */
-const KNOWN_S = 0.3;
+export const KNOWN_S = 0.3;
 
 /** Every bounce the path itself proves, between or inside its pieces, away from the ones already known (`known`: video s). `px` = the picture's height. */
 export function hiddenBounces(P: Mat34, places: readonly PixelObs[], known: readonly number[], floor: (p: { x: number; y: number }) => { x: number; y: number } | null, height: number, slow = 1, maxRmsPx = 3): FoundBounce[] {

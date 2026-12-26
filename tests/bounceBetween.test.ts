@@ -52,3 +52,17 @@ test('the analysis stays the same one when bounces are added to it: the other pl
   const a = one(), placed = (await placeBounces(a, cal, 1, () => false, () => Promise.resolve()))!;
   assert.notEqual(placed, a); assert.ok(sameAnalysis(a, placed)); assert.ok(!sameAnalysis(one(), placed), 'another analysis'); assert.ok(!sameAnalysis(a, null));
 });
+
+test('a bounce that was seen AND is proven by the path goes to the middle of the two; far apart: not sure; other marks: worked out again from the tracker\'s place', async () => {
+  const land = { x: 2, y: 20 }, pts = rally(5, land, [0.8, 19, -7], 0.2, 1), at = projectPoint(P, { ...land, z: 0 })!;
+  const seen = (dy: number, t = 5.03) => ({ w: 1280, h: 720, frames: [], shots: [], ball: { segments: [{ start: pts[0].t, end: pts[pts.length - 1].t, points: pts }], events: [{ kind: 'bounce', t, x: at.x, y: at.y + dy, angleDeg: 0 }] } }) as unknown as AnalyticsResult;
+  const go = async (r: AnalyticsResult) => (await placeBounces(r, cal, 1, () => false, () => Promise.resolve()))!;
+  const off = (r: AnalyticsResult) => { const c = floor(r.ball.events[0])!; return Math.hypot(c.x - land.x, c.y - land.y); };
+  const raw = seen(5), one = await go(raw), e = one.ball.events[0];
+  assert.equal(one.ball.events.length, 1, 'the same bounce, not a second one'); assert.ok(off(one) < 0.7 * off(raw), `${off(raw)} -> ${off(one)}`);
+  assert.deepEqual(e.was, { t: 5.03, x: at.x, y: at.y + 5 }); assert.equal(e.unsure, true); assert.ok(!e.placed);
+  const again = await go(one); assert.ok(Math.abs(again.ball.events[0].y - e.y) < 1e-9, 'not halved a second time');
+  assert.ok(!(await go(seen(0.5))).ball.events[0].unsure);
+  assert.equal((await go(seen(5, 7))).ball.events.find((q) => q.t === 7)?.was, undefined, 'another moment: as it was');
+});
+
