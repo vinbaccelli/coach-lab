@@ -52,3 +52,5 @@
 .blog-main h2, .blog-main h3, .blog-main h4 { font-weight: 650; }
 .blog-card h2 { font-weight: 650; }
 .blog-main strong, .blog-prose strong { font-weight: 650; }
+
+.blog-video { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 12px; }

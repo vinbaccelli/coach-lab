@@ -30,19 +30,27 @@ export function loadPostsFromDir(dir: string): Post[] {
       const words = plainText(blocks).split(/\s+/).filter(Boolean).length;
       return { ...meta, blocks, readingMinutes: Math.max(1, Math.round(words / 200)) } satisfies Post;
     });
-  return posts.sort((a, b) => (a.date === b.date ? a.slug.localeCompare(b.slug) : b.date.localeCompare(a.date)));
+  return posts.sort((a, b) => publishTime(b) - publishTime(a) || a.slug.localeCompare(b.slug));
 }
 
-/** Published posts, newest first. Drafts (`draft: true`) are excluded everywhere. */
-export function getPublishedPosts(dir: string = BLOG_DIR): Post[] {
-  return loadPostsFromDir(dir).filter((p) => !p.draft);
+/** When a post goes public. Posts without `publishAt` use the start of their `date` in Rome (winter offset). */
+function publishTime(p: PostMeta): number {
+  return Date.parse(p.publishAt ?? `${p.date}T00:00:00+01:00`);
 }
 
-export function getPostBySlug(slug: string, dir: string = BLOG_DIR): Post | undefined {
-  return getPublishedPosts(dir).find((p) => p.slug === slug);
+/**
+ * Public posts, newest first: not a draft, and due. Drafts (`draft: true`) and
+ * future posts are excluded everywhere.
+ */
+export function getPublishedPosts(dir: string = BLOG_DIR, now: number = Date.now()): Post[] {
+  return loadPostsFromDir(dir).filter((p) => !p.draft && publishTime(p) <= now);
+}
+
+export function getPostBySlug(slug: string, dir: string = BLOG_DIR, now: number = Date.now()): Post | undefined {
+  return getPublishedPosts(dir, now).find((p) => p.slug === slug);
 }
 
 /** Categories that have at least one published post. */
-export function getUsedCategories(dir: string = BLOG_DIR): CategoryKey[] {
-  return [...new Set(getPublishedPosts(dir).map((p) => p.category))];
+export function getUsedCategories(dir: string = BLOG_DIR, now: number = Date.now()): CategoryKey[] {
+  return [...new Set(getPublishedPosts(dir, now).map((p) => p.category))];
 }

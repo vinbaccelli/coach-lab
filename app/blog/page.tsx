@@ -4,11 +4,14 @@ import JsonLd from '@/components/blog/JsonLd';
 import PostCard from '@/components/blog/PostCard';
 import { CATEGORIES, type CategoryKey } from '@/lib/blog/categories';
 import { getPublishedPosts, getUsedCategories } from '@/lib/blog/posts.server';
-import { absoluteUrl, DEFAULT_OG_IMAGE, DEFAULT_OG_IMAGE_SIZE, SITE_NAME } from '@/lib/seo/site';
+import { absoluteUrl, BLOG_OG_IMAGE, BLOG_OG_IMAGE_SIZE, SITE_NAME } from '@/lib/seo/site';
 
 const TITLE = 'AngleMotion Academy: tennis video analysis';
 const DESCRIPTION =
   'Guides to analyzing tennis strokes on video: how to film, how to measure angles, and how to use the AngleMotion tools.';
+
+// Regenerated at most every 15 minutes, so a scheduled post (`publishAt`) appears without a deploy.
+export const revalidate = 900;
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -20,9 +23,9 @@ export const metadata: Metadata = {
     url: absoluteUrl('/blog'),
     title: TITLE,
     description: DESCRIPTION,
-    images: [{ url: absoluteUrl(DEFAULT_OG_IMAGE), ...DEFAULT_OG_IMAGE_SIZE }],
+    images: [{ url: absoluteUrl(BLOG_OG_IMAGE), ...BLOG_OG_IMAGE_SIZE }],
   },
-  twitter: { card: 'summary_large_image', title: TITLE, description: DESCRIPTION },
+  twitter: { card: 'summary_large_image', title: TITLE, description: DESCRIPTION, images: [absoluteUrl(BLOG_OG_IMAGE)] },
 };
 
 export default function BlogIndex() {

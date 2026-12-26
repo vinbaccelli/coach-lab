@@ -359,7 +359,7 @@ function MotionLayerClip() {
   );
 }
 
-export default function LandingPage({ prices }: { prices: PlanPrices }) {
+export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices; posts?: { slug: string; title: string }[] }) {
   const FAQS = buildFaqs(prices);
   const maxSaving = maxYearlySavingsPct(prices);
   const [annual, setAnnual] = useState(true);
@@ -567,6 +567,15 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
           {/* Every paid tier: the Academy is a Light feature (lib/plans.ts,
               lib/entitlements.ts). */}
           <p className="am-note">Included with every plan.</p>
+          {/* The public blog (app/blog) is free to read; the members' Academy above is not. */}
+          <p className="am-p"><a href="/blog">Read the free articles</a></p>
+          {posts.length > 0 && (
+            <ul className="am-p">
+              {posts.map((p) => (
+                <li key={p.slug}><a href={`/blog/${p.slug}`}>{p.title}</a></li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 
@@ -928,7 +937,7 @@ const CSS = `
 .am-step-t { margin: 0 0 8px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }
 
 /* ACADEMY */
-.am-academy { }
+.am-academy a { color: #007AFF; text-decoration: underline; text-underline-offset: 3px; }
 
 /* FOUNDER REVIEWS
    Ruled cells rather than floating cards: the spine's own language, and it

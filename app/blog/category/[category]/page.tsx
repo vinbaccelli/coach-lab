@@ -4,9 +4,13 @@ import { notFound } from 'next/navigation';
 import PostCard from '@/components/blog/PostCard';
 import { CATEGORIES, isCategory } from '@/lib/blog/categories';
 import { getPublishedPosts, getUsedCategories } from '@/lib/blog/posts.server';
-import { absoluteUrl, DEFAULT_OG_IMAGE, DEFAULT_OG_IMAGE_SIZE, SITE_NAME } from '@/lib/seo/site';
+import { absoluteUrl, BLOG_OG_IMAGE, BLOG_OG_IMAGE_SIZE, SITE_NAME } from '@/lib/seo/site';
 
-export const dynamicParams = false;
+// A category's first post can be a scheduled one, so categories not known at build time must be allowed.
+// Unknown or empty categories still 404 below.
+export const dynamicParams = true;
+// Regenerated at most every 15 minutes, so a scheduled post (`publishAt`) appears without a deploy.
+export const revalidate = 900;
 
 export function generateStaticParams() {
   return getUsedCategories().map((category) => ({ category }));
@@ -22,8 +26,8 @@ export async function generateMetadata({ params }: { params: Promise<{ category:
     title,
     description,
     alternates: { canonical: url },
-    openGraph: { type: 'website', siteName: SITE_NAME, url, title, description, images: [{ url: absoluteUrl(DEFAULT_OG_IMAGE), ...DEFAULT_OG_IMAGE_SIZE }] },
-    twitter: { card: 'summary_large_image', title, description },
+    openGraph: { type: 'website', siteName: SITE_NAME, url, title, description, images: [{ url: absoluteUrl(BLOG_OG_IMAGE), ...BLOG_OG_IMAGE_SIZE }] },
+    twitter: { card: 'summary_large_image', title, description, images: [absoluteUrl(BLOG_OG_IMAGE)] },
   };
 }
 

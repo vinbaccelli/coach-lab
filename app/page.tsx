@@ -6,6 +6,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getLivePrices } from '@/lib/billing/livePrices';
 import JsonLd from '@/components/blog/JsonLd';
 import { absoluteUrl, SITE_NAME } from '@/lib/seo/site';
+import { getPublishedPosts } from '@/lib/blog/posts.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,7 +42,10 @@ export default async function HomePage() {
             { '@context': 'https://schema.org', '@type': 'WebSite', name: SITE_NAME, url: absoluteUrl('/') },
           ]}
         />
-        <LandingPage prices={await getLivePrices()} />
+        <LandingPage
+          prices={await getLivePrices()}
+          posts={getPublishedPosts().slice(0, 3).map(({ slug, title }) => ({ slug, title }))}
+        />
       </>
     );
   }

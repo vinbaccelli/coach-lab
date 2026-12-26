@@ -51,6 +51,22 @@ const nextConfig = {
   outputFileTracingExcludes: {
     '**': ['./node_modules/onnxruntime-node/bin/**'],
   },
+  // The apex domain sends everything to `www`, the canonical host (lib/seo/site.ts). `permanent` is a 308,
+  // which keeps the method and body. The query string is carried over.
+  async redirects() {
+    return [
+      {
+        source: '/:path*',
+        has: [{ type: 'host', value: 'anglemotion.com' }],
+        destination: 'https://www.anglemotion.com/:path*',
+        permanent: true,
+      },
+    ];
+  },
+  // Blog pages are regenerated on the server (ISR), so the Markdown files must ship with the functions.
+  outputFileTracingIncludes: {
+    '**': ['./content/blog/**/*'],
+  },
   async headers() {
     return [
       {

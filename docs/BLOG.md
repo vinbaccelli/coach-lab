@@ -6,7 +6,7 @@ A public blog at `/blog`, built to bring in organic search traffic and lead read
 
 ## How it works
 - Each article is a Markdown file in `content/blog/`. The file name is the URL: `content/blog/my-post.md` → `/blog/my-post`.
-- Pages are generated at build time (`generateStaticParams`, `dynamicParams = false`): no database, no CMS, no new dependency, no request-time work. An unknown slug is a real 404.
+- Pages are generated at build time and regenerated on the server at most every 15 minutes (`revalidate = 900`), so a scheduled post appears without a deploy. No database, no CMS. An unknown, draft or future slug is a real 404.
 - `lib/blog/markdown.ts` is a small, safe Markdown reader that builds a data tree (never an HTML string). Raw HTML in a post stays literal text; links and images accept only `/…`, `#…`, `https://…` and `mailto:`.
 - `app/sitemap.ts` and `app/robots.ts` are generated from the same lists, and `tests/seoSite.test.ts` checks them against the middleware's public-path list so a new route cannot drift out of sync.
 - `/blog` is in the middleware's public list (`middleware.ts`); nothing else about the auth gate changed.
@@ -18,11 +18,14 @@ Create `content/blog/<slug>.md`:
 ---
 title: At most 70 characters
 description: At most 160 characters; this is the search snippet
-date: 2026-11-19
+publishAt: 2026-12-29T09:00:00+01:00   (when it goes live; see Scheduling)
+date: 2026-11-19           (only for a post without publishAt)
 updated: 2026-12-01        (optional)
 category: tutorials
 author: Vin Baccelli       (optional; must exist in lib/blog/authors.ts)
-image: /blog/my-image.jpg  (optional; site path or https URL; default is the logo image)
+image: /blog/my-image.jpg  (optional; share image, site path or https URL; default /blog/og-default.jpg)
+video: https://www.youtube.com/embed/VIDEO_ID_11   (optional; needs videoDate)
+videoDate: 2026-12-01      (the day the video was uploaded to YouTube)
 draft: false               (true hides it everywhere, including the sitemap)
 ---
 Body in Markdown…
@@ -40,11 +43,30 @@ A post with a mistake fails the build and `npm test` (`tests/blogContent.test.ts
 - Quote a price only from the live Stripe prices, never from memory.
 - Reviews on the site are of the founder's coaching service, not of the app.
 
-## Publishing
-Open a pull request with the new file; the owner approves; merging deploys it. After it is live, check the URL, `/sitemap.xml`, and the page's title in the browser, and record the URL in the editorial tracker.
+## Publishing and scheduling
+A post is public when `draft` is not `true` and `publishAt` has passed. Until then it is missing from `/blog`, the category pages, the home page and the sitemap, and its URL is a 404.
+
+1. Muse (or you) adds `content/blog/<slug>.md` with `draft: true` and `publishAt`, in a pull request.
+2. Vin reads the exact article in that pull request and approves it.
+3. Change `draft: true` to `draft: false` in the same pull request. Any later edit to the text needs approval again.
+4. Merge before `publishAt`. Vercel deploys; the post stays hidden.
+5. It goes live on its own at `publishAt`. Check the URL and `/sitemap.xml`, then update `docs/BLOG-SCHEDULE.md`.
+
+`publishAt` must carry its offset: `+01:00` in Italian winter time, `+02:00` in summer time (from 28 March 2027).
+
+### What makes it go live
+- The blog pages and the sitemap regenerate after 15 minutes. The first visit after that still gets the old copy and starts the rebuild; the next one gets the new copy.
+- A Vercel cron (`vercel.json`) calls `/api/cron/revalidate-blog` at 07:05 and 08:05 UTC, which drops the cached copies. Two times so that 09:00 Rome is covered in winter and summer. On the Hobby plan a cron may run any time within its hour. Crons run on production only.
+- The cron needs the `CRON_SECRET` environment variable in Vercel (any long random string). Without it the route answers 401 and only the 15-minute rule applies.
+
+## Article rules
+- 800 to 1200 words of unique text (the pilot may be about 520). The build's floor is 150.
+- The public article teaches the checkpoint and the self-test. Hidden slides and the full chapter stay in the keyword PDF.
+- End with: comment the KEYWORD on Instagram, plus the free-hour and coach links. No prices.
+- Keywords, dates and blocked calls to action: `docs/BLOG-SCHEDULE.md`.
 
 ## Not included (on purpose, for later)
-Site search, RSS, comments, per-article images generated at build time, future-dated scheduling (publishing is the merge), and a real 404 for unknown non-blog URLs (KNOWN_ISSUES 085). A dedicated 1200×630 share image can replace the default by changing `DEFAULT_OG_IMAGE` in `lib/seo/site.ts`.
+Site search, RSS, per-article images generated at build time, and a real 404 for unknown non-blog URLs (KNOWN_ISSUES 085). The blog's default share image is `BLOG_OG_IMAGE` in `lib/seo/site.ts`.
 
-## Related setting outside the code
-Make `anglemotion.com` redirect to `www.anglemotion.com` in Vercel → Domains (KNOWN_ISSUES 086). Canonical tags already point to `www`.
+## Domain
+`anglemotion.com` redirects (308) to `www.anglemotion.com` in `next.config.js` (KNOWN_ISSUES 086). Do not also set a www-to-apex redirect in Vercel → Domains: the two would loop.

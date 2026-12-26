@@ -5,14 +5,20 @@ export interface PostMeta {
   slug: string;
   title: string;
   description: string;
-  /** `YYYY-MM-DD` */
+  /** `YYYY-MM-DD`. The day of `publishAt` when that is set. */
   date: string;
+  /** ISO date-time with its UTC offset: the post is hidden until then. */
+  publishAt?: string;
   updated?: string;
   category: CategoryKey;
   author: string;
   /** Site-relative image path, or an https URL. */
   image?: string;
   draft: boolean;
+  /** `https://www.youtube.com/embed/<id>`; set together with `videoDate`. */
+  video?: string;
+  /** `YYYY-MM-DD` the video was uploaded to YouTube. */
+  videoDate?: string;
 }
 
 export interface ParsedFile {
@@ -41,8 +47,14 @@ export function splitFrontMatter(raw: string): ParsedFile | null {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?(Z|[+-](0\d|1[0-4]):[0-5]\d)$/;
+const YOUTUBE_EMBED = /^https:\/\/www\.youtube(-nocookie)?\.com\/embed\/[A-Za-z0-9_-]{11}$/;
+
+/** A real calendar day (rejects 2027-02-30, which Date.parse would roll over). */
 function validDate(v: string): boolean {
-  return DATE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+  if (!DATE.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().startsWith(v);
 }
 
 /** Validates front matter and returns the post's metadata, or throws with the reason and the file. */
@@ -55,7 +67,12 @@ export function parseMeta(slug: string, data: Record<string, string>): PostMeta 
 
   const title = req('title');
   const description = req('description');
-  const date = req('date');
+  const publishAt = data.publishAt?.trim() || undefined;
+  if (publishAt) {
+    const m = DATE_TIME.exec(publishAt);
+    if (!m || !validDate(m[1])) fail('publishAt must be an ISO date-time with its offset, e.g. 2026-12-29T09:00:00+01:00');
+  }
+  const date = publishAt ? publishAt.slice(0, 10) : req('date');
   const category = req('category');
   if (title.length > 70) fail(`title is ${title.length} characters; keep it at 70 or fewer`);
   if (description.length > 160) fail(`description is ${description.length} characters; keep it at 160 or fewer`);
@@ -69,15 +86,24 @@ export function parseMeta(slug: string, data: Record<string, string>): PostMeta 
   const draft = (data.draft ?? 'false').trim().toLowerCase();
   if (draft !== 'true' && draft !== 'false') fail('draft must be true or false');
 
+  const video = data.video?.trim() || undefined;
+  const videoDate = data.videoDate?.trim() || undefined;
+  if (video && !YOUTUBE_EMBED.test(video)) fail('video must be https://www.youtube.com/embed/<11-character id>');
+  if (!video !== !videoDate) fail('video and videoDate go together');
+  if (videoDate && !validDate(videoDate)) fail('videoDate must be YYYY-MM-DD');
+
   return {
     slug,
     title,
     description,
     date,
+    publishAt,
     updated: data.updated?.trim() || undefined,
     category: category as CategoryKey,
     author: data.author?.trim() || 'Vin Baccelli',
     image: image || undefined,
     draft: draft === 'true',
+    video,
+    videoDate,
   };
 }

@@ -106,6 +106,9 @@ export default function AngleMotionAcademy() {
       {/* Admin upload button */}
       {admin && (
         <div style={{ marginBottom: 16 }}>
+          <p style={{ fontSize: 12, color: 'var(--cl-text-secondary)', margin: '0 0 8px' }}>
+            For public SEO articles use content/blog/ (see docs/BLOG.md).
+          </p>
           {!showUpload ? (
             <button
               type="button"
@@ -116,7 +119,7 @@ export default function AngleMotionAcademy() {
                 color: 'var(--cl-accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer', width: '100%',
               }}
             >
-              <Plus size={16} /> Add PDF resource
+              <Plus size={16} /> Add PDF resource (members only — not public/SEO)
             </button>
           ) : (
             <div style={{
