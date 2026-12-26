@@ -973,3 +973,21 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** The panel silently restored the user's earlier clicks for the same video file. Nobody had measured the tracker's own hit rate on a fixed clip, so the restored clicks were taken for a better tracker. Measured now: 31–35 % of sampled frames on the ball.
 **Fix.** No silent restore; a sampled hit-rate audit (48 frames, crops judged by eye) before and after any tracker change.
 **Class of mistake.** Judging a detector from how a session feels instead of a fixed measurement, and state that reappears with no visible sign. Any "better" claim about the tracker needs the before/after hit rate on the same clips.
+
+## 030 — "0 wrong of 84" was counted on pictures nobody had measured
+**Symptom.** The court finder reported all 21 pictures of CLAY_back as sure and none wrong; one of them had the service line 17 px off and the net floating in the air.
+**Verified root cause.** The count of wrong answers only looked at the one picture with marks set by eye; the other 20 counted as right because nothing contradicted them. The cause in the finder: a net half seen was enough, and a near service line that did not show was no reason to doubt.
+**Fix.** Every picture was drawn with its found court and looked at; the net and the near service line must show; regression tests on drawn courts that fooled earlier versions (tests/findCourt.test.ts).
+**Class of mistake.** Reading "no error found" as "no error" where nothing was compared.
+
+## 030 — A fix for a made-up case broke five real strokes
+**Symptom.** Both players: 46 of 47 far strokes read on the right side; after making the start safer for two people standing together (a unit test), five came out on the wrong side.
+**Verified root cause.** To look for a second person, the engine was also shown the places beside the player. There it sometimes returned the SAME man with his joints shifted, and that copy was taken for somebody else.
+**Fix.** The places beside are only looked at when the hand of the one in the middle does not move.
+**Class of mistake.** Fixing what a made-up test shows without running the real clips again. Every change of a rule reruns all of them.
+
+## 031 — The player was "not there" because the video was still seeking
+**Symptom.** Racket model behind `?try=racket`: 14 of 23 strokes gave nothing at all, different ones each run; the rest were right.
+**Verified root cause.** The new picture reader took the picture's own report (`requestVideoFrameCallback`) as the end of a seek. That report often comes before `seeked`, while `readyState` is still 1, and `detectPosePreciseTracked` returns null for such a video.
+**Fix.** `lib/racket/reader.ts` waits for both. Then 21 of 23; the other two were KNOWN_ISSUES 108 (small player not found in the whole picture), solved with the app's person finder as a start. Now 23 of 23.
+**Class of mistake.** "The picture is there" and "the element is ready" are two events, in no fixed order; and a helper that answers "nobody" when it means "not ready".

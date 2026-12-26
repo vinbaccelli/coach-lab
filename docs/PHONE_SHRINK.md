@@ -19,3 +19,7 @@ Measured on an iPhone (Chrome, 4K portrait, 14 s, 79 MB): 1080p H.264 encode run
 - The picked file is kept (a reference to the file on disk, not a copy in memory). In Metrics → Generate, a preset bigger than the working copy (1080p, Original) is rendered **from that original file**, so 1080p is real 1080p. With a smaller working copy the dialog defaults to 720p; 1080p is the coach's choice. The skeleton, drawings and snapshots are drawn the same way at any size (the overlay maps the on-screen video box to the output frame).
 - Measured (desktop Chromium, `?shrink=720`, 1080-short-side clip): working copy 1280x720, 1080p export 1918x1080 with the skeleton aligned.
 - Not measured: a real phone's memory limit for the 1080p render from the original.
+
+## Update 2026-12-22: the banner says what it does
+- The user asked for it back: "Shrinking to 720p… 34%" with a **Cancel shrinking** button (it opens the video at its full size). Same cancel as the old Skip. Not checked on a phone.
+- Approved 2026-12-22: `DEFAULT_PHONE_TIER` = 1920. A 1080p video opens as it is on a phone; only a bigger one shrinks, to 1080p. After a memory kill the phone still steps down (720p, then 540p), so a phone that was stopped before keeps its smaller size; `?shrink=1080` resets it. Not measured: memory on a phone with a 1080p working copy.

@@ -39,7 +39,7 @@ export type PoseKeypoint = { x: number; y: number; score: number; name: string }
  * coach has scrubbed elsewhere; the caller uses this to refuse a pose that
  * belongs to a frame no longer on screen.
  */
-export type PoseResultMeta = { videoTime: number; requestedAt: number };
+export type PoseResultMeta = { videoTime: number; requestedAt: number; /** Only with `pictureTime` set: the media time of the picture sent, and the result before smoothing. */ pictureT?: number; raw?: PoseKeypoint[] };
 type ResultCb = (keypoints: PoseKeypoint[] | null, meta?: PoseResultMeta) => void;
 
 let globalWorker: Worker | null = null;
@@ -88,6 +88,8 @@ export class PoseWorkerBridge {
   private disposed = false;
   private inFlight = false;
   private pendingResendVideo: HTMLVideoElement | null = null;
+  /** The media time of the picture `video` shows now (?try=live); null = not asked for. */
+  pictureTime: ((video: HTMLVideoElement) => number) | null = null;
   private frameCount = 0;
   private _frameSkip: number;
   private resultCb: ResultCb | null = null;
@@ -481,7 +483,7 @@ export class PoseWorkerBridge {
     if (!this.worker || !globalWorkerReady) return;
     this.inFlight = true;
     const frameId = this.frameCount;
-    this.inFlightMeta = { videoTime: video.currentTime, requestedAt: performance.now() };
+    this.inFlightMeta = { videoTime: video.currentTime, requestedAt: performance.now(), ...(this.pictureTime ? { pictureT: this.pictureTime(video) } : null) };
     this.inFlightId = frameId;
     this.inFlightPosted = false;
     this.armWatchdog(frameId);
@@ -564,7 +566,7 @@ export class PoseWorkerBridge {
       markDetectStart('poseWorkerBridge main-thread fallback');
       try {
         const tInf = performance.now(); // TEMP-DEBUG-POSE
-        const meta: PoseResultMeta = { videoTime: video.currentTime, requestedAt: performance.now() };
+        const meta: PoseResultMeta = { videoTime: video.currentTime, requestedAt: performance.now(), ...(this.pictureTime ? { pictureT: this.pictureTime(video) } : null) };
         const poses = await det.estimatePoses(video, { flipHorizontal: false });
         const raw = poses?.[0]?.keypoints as PoseKeypoint[] | undefined;
         poseDbg.result(!!raw?.length, performance.now() - tInf); // TEMP-DEBUG-POSE
@@ -605,6 +607,7 @@ export class PoseWorkerBridge {
       return;
     }
 
+    if (meta?.pictureT !== undefined) meta.raw = raw;
     const smoothed = this.smoother.apply(raw, performance.now());
     this.resultCb?.(smoothed as PoseKeypoint[], meta);
   }

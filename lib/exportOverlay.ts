@@ -13,6 +13,33 @@ import { computeJointAngles } from '@/lib/biomechanics/measurements';
 
 export type VideoBox = { dx: number; dy: number; dw: number; dh: number };
 
+/**
+ * Where the data column goes on the picture: `at` (its wanted top-left, same px as `box`) moved the least so that it is inside
+ * the picture and off every `avoid` rectangle (px from the box's own corner: the placement map, the stats card). The screen
+ * and the generated video both use it, so the column is where the coach saw it (KNOWN_ISSUES 119). No free place: only kept inside.
+ */
+export function placeColumn(at: { x: number; y: number }, size: { w: number; h: number }, box: VideoBox, avoid: readonly Rect[] = []): { x: number; y: number } {
+  const inside = (p: { x: number; y: number }) => ({
+    x: Math.max(box.dx, Math.min(p.x, box.dx + box.dw - size.w)),
+    y: Math.max(box.dy, Math.min(p.y, box.dy + box.dh - size.h)),
+  });
+  const home = inside(at);
+  const taken = avoid.filter((r) => r.w > 0 && r.h > 0).map((r) => ({ x0: box.dx + r.x, y0: box.dy + r.y, x1: box.dx + r.x + r.w, y1: box.dy + r.y + r.h }));
+  const free = (p: { x: number; y: number }) => taken.every((r) => p.x + size.w <= r.x0 + 0.5 || p.x >= r.x1 - 0.5 || p.y + size.h <= r.y0 + 0.5 || p.y >= r.y1 - 0.5);
+  if (free(home)) return home;
+  // The nearest free place always touches a taken rectangle on one side, or two of them in a corner.
+  const gap = Math.max(2, 0.01 * box.dh);
+  const xs = [home.x, ...taken.flatMap((r) => [r.x0 - size.w - gap, r.x1 + gap])], ys = [home.y, ...taken.flatMap((r) => [r.y0 - size.h - gap, r.y1 + gap])];
+  let best: { x: number; y: number } | null = null, bd = Infinity;
+  for (const x of xs) for (const y of ys) {
+    const p = { x, y }, q = inside(p);
+    if (Math.abs(q.x - x) > 0.5 || Math.abs(q.y - y) > 0.5 || !free(p)) continue;
+    const d = Math.hypot(x - home.x, y - home.y);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best ?? home;
+}
+
 /** Logical (x, y) → output (x * sx + tx, y * sy + ty). */
 export type OverlayTransform = { sx: number; sy: number; tx: number; ty: number };
 

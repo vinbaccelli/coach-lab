@@ -1,0 +1,20 @@
+10 pictures with a racket
+3904_00004 0.22 0.72 0.70 0.74 0.74 0.74 0.74 0.75
+3904_00012 0.04 0.59 0.24 0.85 0.85 0.82 0.82 0.75
+3904_00051 0.00 0.05 0.28 0.67 0.67 0.68 0.67 0.65
+3904_00084 0.01 0.68 0.70 0.82 0.82 0.79 0.73 0.69
+3904_00112 0.36 0.75 0.76 0.77 0.77 0.77 0.74 0.72
+3904_00150 0.00 0.70 0.13 0.68 0.68 0.70 0.68 0.69
+3904_00185 0.00 0.76 0.18 0.81 0.82 0.76 0.82 0.75
+3904_00215 0.09 0.82 0.39 0.68 0.68 0.69 0.66 0.66
+3904_00223 0.08 0.08 0.67 0.82 0.82 0.81 0.81 0.81
+3904_00241 0.10 0.82 0.81 0.80 0.80 0.80 0.84 0.79
+app person           body 0.685 edge 8.02px | racket 0.09 found 0.10 frame 0.08 strings 0.06 handle 0.34 junk 0.19 | >20% missing 10/10 lost 6
+today phone          body 0.683 edge 8.20px | racket 0.60 found 0.68 frame 0.63 strings 0.75 handle 0.51 junk 0.21 | >20% missing 5/10 lost 2
+empty court          body 0.980 edge 0.57px | racket 0.49 found 0.54 frame 0.53 strings 0.53 handle 0.56 junk 0.03 | >20% missing 7/10 lost 0
+aA7 320              body 0.874 edge 2.70px | racket 0.76 found 0.94 frame 0.86 strings 0.99 handle 0.89 junk 0.12 | >20% missing 0/10 lost 0
+aA7 320 tidy MAIN    body 0.874 edge 2.71px | racket 0.77 found 0.95 frame 0.86 strings 0.99 handle 0.89 junk 0.12 | >20% missing 0/10 lost 0
+MAIN in browser      body 0.858 edge 3.88px | racket 0.75 found 0.95 frame 0.88 strings 0.99 handle 0.90 junk 0.37 | >20% missing 0/10 lost 0
+aA7 288              body 0.869 edge 2.78px | racket 0.75 found 0.93 frame 0.86 strings 0.98 handle 0.85 junk 0.15 | >20% missing 0/10 lost 0
+p224 224             body 0.865 edge 2.85px | racket 0.73 found 0.93 frame 0.83 strings 0.97 handle 0.94 junk 0.14 | >20% missing 0/10 lost 0
+

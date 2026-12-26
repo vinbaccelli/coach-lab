@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { trackBall, fitPoly, evalPoly, derivPoly, type BallFrame } from '@/lib/analytics/ball/track';
+import { ballTurnsOnly } from '@/lib/analytics/ball/ballPieces';
 
 const W = 1920, H = 1080;
 const DIAG = Math.hypot(W, H);
@@ -218,6 +219,14 @@ test('frame sampling: the finder compares pictures about 0.05 s apart, 1 to 6 fr
   assert.equal(detectionLag(NaN), 1);
 });
 
+test('frame sampling: a skipped picture stays a gap, the times around it are not bent (KNOWN_ISSUES 143)', () => {
+  const skipped = new Set([15, 22, 23, 31, 40]), t = [...Array(60).keys()].filter((i) => !skipped.has(i)).map((i) => i / 24);
+  assert.ok(evenFrameTimes(t).every((x, i) => Math.abs(x - t[i]) < 1e-9));
+  // A phone's small timing noise without a gap is still evened out.
+  const noisy = [...Array(40).keys()].map((i) => i / 60 + (i % 2 ? 0.0008 : 0)), e = evenFrameTimes(noisy);
+  assert.ok(Math.max(...e.slice(1).map((x, i) => Math.abs(x - e[i] - 1 / 60))) < 0.0004);
+});
+
 test('frame sampling: a 24 fps film shown at 60 Hz (gaps of 2 and 3 frames) gets even times; a real gap keeps its time', () => {
   // Pictures at container frames 0,2,5,7,10,...: one film frame apart, but the media times alternate 2 and 3 frames.
   const t: number[] = []; let f = 0;
@@ -231,4 +240,80 @@ test('frame sampling: a 24 fps film shown at 60 Hz (gaps of 2 and 3 frames) gets
   const eg = evenFrameTimes(g);
   assert.ok(Math.abs(eg[31] - g[31]) < 0.03 && Math.abs(eg[29] - g[29]) < 0.03, 'times next to a real gap stay near their real times');
   assert.deepEqual(evenFrameTimes([0, 1, 2]), [0, 1, 2], 'too few pictures: unchanged');
+});
+
+test('real rally from behind: a ball hit right after its bounce still has its bounce, and a racket hit is never a bounce (KNOWN_ISSUES 118)', () => {
+  const F = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'tests/fixtures/ballTurns.json'), 'utf8')) as { fps: number; w: number; h: number; soon: unknown[][]; pair: unknown[][] };
+  const run = (rows: unknown[][]) => trackBall(rows.map(([t, ...c]) => ({ t: t as number, candidates: (c as number[][]).map(([x, y, score]) => ({ x, y, score })) })), { fps: F.fps, frameDiagPx: Math.hypot(F.w, F.h) }).events;
+  const at = (ev: ReturnType<typeof run>, t: number) => ev.filter((e) => Math.abs(e.t - t) < 0.07).map((e) => e.kind);
+  assert.deepEqual(at(run(F.soon), 2.72), ['bounce'], 'the ball travels only about 15 px between this bounce and the racket');
+  const pair = run(F.pair);
+  assert.deepEqual(at(pair, 19.68), ['bounce']);
+  assert.deepEqual(at(pair, 20.03), ['deflection'], 'it leaves faster than it came: the racket');
+});
+
+test('fast turns seen from behind: slower up than down is the ground, faster up than down is a racket, whichever way it drifts', () => {
+  const turn = (down: number, up: number, vx0: number, vx1: number): Path => (t) => (t <= 0.4 ? { x: 900 + vx0 * (t - 0.4), y: 800 + down * (t - 0.4) } : { x: 900 + vx1 * (t - 0.4), y: 800 - up * (t - 0.4) });
+  const kind = (...a: Parameters<typeof turn>) => trackBall(frames(turn(...a), 0, 0.8), OPTS).events.map((e) => e.kind);
+  assert.deepEqual(kind(900, 350, 60, -40), ['bounce'], 'the sideways drift changes sign, still the ground');
+  assert.deepEqual(kind(300, 1100, 60, 90), ['deflection'], 'same way sideways, but off the racket');
+});
+
+test('the far court seen from behind: a bounce of a few pixels is found, also when the ball is lost as it lands', () => {
+  // A shot going away: 60 px/s down, then up; 0.12 s hidden at the white line. One smooth curve passes through it.
+  const away: Path = (t) => ({ x: 900 + 20 * t, y: t <= 0.6 ? 400 + 260 * (t - 0.6) + 260 * (t - 0.6) ** 2 : 400 - 330 * (t - 0.6) + 260 * (t - 0.6) ** 2 });
+  for (const drop of [new Set<number>(), new Set([33, 34, 35, 36, 37, 38, 39])]) {
+    const b = trackBall(frames(away, 0.2, 1.05, { drop: new Set([...drop].map((i) => i - 12)) }), OPTS).events.filter((e) => e.kind === 'bounce');
+    assert.equal(b.length, 1, `hidden ${drop.size}`);
+    assert.ok(Math.abs(b[0].t - 0.6) < 0.04 && Math.abs(b[0].y - 400) < 6, `${b[0].t.toFixed(3)} ${b[0].y.toFixed(1)}`);
+  }
+  // The same height curve without a turn: no event.
+  assert.deepEqual(trackBall(frames((t) => ({ x: 900 + 20 * t, y: 400 + 260 * (t - 0.6) ** 2 }), 0.2, 1.05), OPTS).events, []);
+});
+
+test('a small turn only counts on the piece that is the ball (a fan’s ball in the stands does not bounce)', () => {
+  const seg = (track: number, x: number, conf: number) => ({ track, start: 0, end: 1, confidence: conf, rmsPx: 1, fitX: fitPoly([0, 1], [x, x], 1), fitY: fitPoly([0, 1], [0, 1], 1), points: Array.from({ length: 61 }, (_, i) => ({ t: i / 60, x: x + i * 4, y: 300 + i, score: 0.9, interpolated: false })) });
+  const r = { segments: [seg(0, 200, 0.9), seg(1, 1400, 0.2)], events: [{ kind: 'bounce' as const, t: 0.5, x: 320, y: 330, angleDeg: 90, small: true }, { kind: 'bounce' as const, t: 0.5, x: 1520, y: 330, angleDeg: 90, small: true }, { kind: 'deflection' as const, t: 0.2, x: 1448, y: 312, angleDeg: 90 }] };
+  assert.deepEqual(ballTurnsOnly(r, W).events.map((e) => e.x), [320, 1448], 'fast turns are not touched');
+});
+
+test('a ball coming towards a high camera bounces without going up the picture (KNOWN_ISSUES 120)', () => {
+  // 1280x720 at 30 pictures a second: down the picture at 600 px/s, from the bounce at 1.0 s only at 200, seen for 6 more pictures.
+  const o = { fps: 30, frameDiagPx: Math.hypot(1280, 720) };
+  const at = (path: Path, t1: number, seed: number) => { const r = rng(seed); return Array.from({ length: Math.round((t1 - 0.6) * 30) + 1 }, (_, i) => { const t = 0.6 + i / 30, q = path(t); return { t, candidates: q ? [{ x: q.x + r(), y: q.y + r(), score: 0.9 }] : [] }; }); };
+  const bounce: Path = (t) => ({ x: 700 + 160 * (t - 1), y: 440 + (t < 1 ? 600 * (t - 1) + 400 * (t - 1) ** 2 : 200 * (t - 1)) });
+  for (let seed = 1; seed <= 20; seed++) {
+    const e = trackBall(at(bounce, 1.2, seed), o).events;
+    assert.deepEqual(e.map((q) => q.kind), ['bounce'], `seed ${seed}`);
+    assert.ok(Math.abs(e[0].t - 1) < 0.04 && Math.hypot(e[0].x - 700, e[0].y - 440) < 14, `seed ${seed}: ${JSON.stringify(e[0])}`);
+  }
+  // Never: the same ball still falling (it only gets faster), or a track that ends on a racket standing still.
+  const falling: Path = (t) => ({ x: 700 + 160 * (t - 1), y: 440 + 600 * (t - 1) + 400 * (t - 1) ** 2 });
+  const racket: Path = (t) => (t < 1 ? falling(t) : { x: 702, y: 446 });
+  for (let seed = 1; seed <= 20; seed++) for (const path of [falling, racket]) assert.equal(trackBall(at(path, 1.2, seed), o).events.filter((q) => q.kind === 'bounce').length, 0, `seed ${seed}`);
+});
+
+test('a far bounce behind the net or the white line: came down, not seen for 0.27 s, went up again (KNOWN_ISSUES 123)', () => {
+  // 1280x720 at 60 a second, as on our back-view clips: the ball falls faster and faster to (660, 440) at 1.0 s and rises again.
+  const o = { fps: 60, frameDiagPx: Math.hypot(1280, 720) }, low = 440;
+  const y = (t: number) => (t < 1 ? low + 260 * (t - 1) - 250 * (t - 1) ** 2 : low - 260 * (t - 1) + 250 * (t - 1) ** 2);
+  const run = (path: Path, seed: number) => { const r = rng(seed); return trackBall(Array.from({ length: 73 }, (_, i) => { const t = 0.4 + i / 60, q = path(t); return { t, candidates: q ? [{ x: q.x + r(), y: q.y + r(), score: 0.9 }] : [] }; }), o).events; };
+  const hidden = (t: number) => t > 0.88 && t < 1.15;
+  for (let seed = 1; seed <= 20; seed++) {
+    const e = run((t) => (hidden(t) ? null : { x: 660 + 120 * (t - 1), y: y(t) }), seed);
+    assert.deepEqual(e.map((q) => q.kind), ['bounce'], `seed ${seed}`);
+    assert.ok(Math.abs(e[0].x - 660) < 8 && Math.abs(e[0].y - low) < 12, `seed ${seed}: ${JSON.stringify(e[0])}`);
+    // The rise leads to another place: another yellow thing, no bounce. Sent back sideways: a racket, no bounce.
+    assert.equal(run((t) => (hidden(t) ? null : { x: (t < 1 ? 660 : 760) + 120 * (t - 1), y: y(t) }), seed).length, 0, `elsewhere, seed ${seed}`);
+    assert.equal(run((t) => (hidden(t) ? null : { x: 660 + 300 * (t < 1 ? t - 1 : 1 - t), y: y(t) }), seed).filter((q) => q.kind === 'bounce').length, 0, `racket, seed ${seed}`);
+  }
+});
+
+test('30 pictures a second: three of them on one side of a far bounce are enough when the ball is fast', () => {
+  const o = { fps: 30, frameDiagPx: Math.hypot(1280, 720) };
+  const path: Path = (t) => (t > 1.12 ? null : { x: 630 + 90 * (t - 1), y: 297 - 250 * Math.abs(t - 1) });
+  for (let seed = 1; seed <= 20; seed++) {
+    const r = rng(seed), e = trackBall(Array.from({ length: 25 }, (_, i) => { const t = 0.6 + i / 30, q = path(t); return { t, candidates: q ? [{ x: q.x + 0.7 * r(), y: q.y + 0.7 * r(), score: 0.9 }] : [] }; }), o).events;
+    assert.deepEqual(e.map((q) => q.kind), ['bounce'], `seed ${seed}`);
+  }
 });

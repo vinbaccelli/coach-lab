@@ -9,6 +9,7 @@ import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import { DEFAULT_AI_OVERLAY, type AiOverlayOptions } from '@/lib/analytics/overlay';
 import type { Mark } from '@/lib/analytics/calibration/camera';
 import { EMPTY_MANUAL, type ManualBall } from '@/lib/analytics/manualBall';
+import type { PlayersResult } from '@/lib/analytics/players/readPlayers';
 
 /**
  * The court and net marks and the slow-motion factor belong to the CAMERA, not to one clip: they are kept when another clip
@@ -28,6 +29,10 @@ export interface AiAnalyticsState {
   options: AiOverlayOptions;
   /** What the user told the app about the ball (taps on bounces): kept for this video, wins over the tracker. */
   manual: ManualBall;
+  /** The other player (?try=players): their skeleton and strokes, only valid for the `result` it was read from. Never mixed into `result`. */
+  players?: PlayersResult | null;
+  /** Moments at which the user said the players had changed ends. */
+  ends?: number[];
 }
 
 let state: AiAnalyticsState = { src: null, court: { marks: [], slowFactor: 1 }, section: { start: null, end: null }, result: null, options: DEFAULT_AI_OVERLAY, manual: EMPTY_MANUAL };

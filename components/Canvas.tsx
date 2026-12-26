@@ -35,12 +35,14 @@ import { PRECISION_HOLD_MS as _PRECISION_HOLD_MS, PRECISION_HOLD_SLOP_PX as _PRE
 import { getPoseDetector } from '@/lib/poseDetection';
 import { refineBakedTrack, isLegacySkeleton } from '@/lib/skeletonRefine';
 import { continuePose } from '@/lib/liveDisplay';
+import { DrawPace, LiveTrack, pictureOnScreen } from '@/lib/liveTrack';
+import { tryFeature } from '@/lib/tryFeature';
 import { AheadBuffer, LookAheadVideo, leadSeconds, lookAheadDisabled, sampleHiddenNow, coverageDegraded, type AheadKp } from '@/lib/lookAheadPose';
 import { modeLabel, lookAheadDecodeOnly, lookAheadLeadOverride, liveEngineSwitch } from '@/lib/skeletonSwitches';
 import { poseBox, splitAtGaps, type LockTarget } from '@/lib/aiTrackLock';
 import { liveGateStep, type LiveGateState } from '@/lib/liveLockGate';
 import { eraseUnderRing } from '@/lib/eraser';
-import { liveColumnRows, overlayTransform, type ColumnRow, type VideoBox } from '@/lib/exportOverlay';
+import { LIVE_ANGLE_ROWS, liveColumnRows, overlayTransform, placeColumn, type ColumnRow, type Rect, type VideoBox } from '@/lib/exportOverlay';
 import { HelpCircle, Hand, Crosshair } from 'lucide-react';
 import { renderStroMotionComposite, exportStroMotionVideo, pickStroVideoMime, canvasSupportsVideoExport, temporalGhostOpacity, hashCanvasContent, recordExportParity, setStroMotionPreviewHash, type StroMotionResult, type StroMotionSubjectBox } from '@/lib/stroMotion';
 import { recordStage } from '@/lib/restartBreadcrumb';
@@ -239,6 +241,8 @@ interface StrokeSwing   {
   pts: Pt[]; color: string; lw: number; opacity?: number; dashed?: boolean; arrowAtEnd?: boolean; spinning?: boolean;
   /** Video time (s) of each click, parallel to `pts`: the path is drawn only between the first and the last (lib/drawingTools.ts swingPathVisibleAt). Absent on paths drawn before times were stored, and on sources with no video clock: always drawn, as before. */
   times?: number[];
+  /** Indices of `pts` where a new piece begins: the racket was not seen in between, so nothing is drawn there. */
+  breaks?: number[];
 }
 interface StrokeJointChain {
   tool: 'jointChain';
@@ -275,6 +279,8 @@ export interface ExportOverlayFrozen {
   box: VideoBox;
   videoW: number;
   videoH: number;
+  /** The racket on the picture when the export began (?try=racket). */
+  racket?: AiOverlayDraw | null;
   /** Strokes + locked angles on the canvas when captured. */
   drawingCount: number;
   readonly strokes: readonly unknown[];
@@ -317,6 +323,15 @@ export interface CanvasHandle {
   redo: () => void;
   getDetectedSwings: () => SwingSegment[];
   drawSwingFromSegment: (segment: SwingSegment, color: string) => void;
+  /**
+   * Add a finished swing path from points in VIDEO pixels and their video times (Auto swing path): the same stroke, in the
+   * current style, as the one the coach's own taps make. False when there is no picture to place it on.
+   */
+  addSwingPath: (pts: ReadonlyArray<{ x: number; y: number }>, times: readonly number[]) => boolean;
+  /** The same path with holes (?try=racket): `breaks` are the indices where a new piece begins; nothing is drawn between pieces. */
+  addSwingPieces: (pts: ReadonlyArray<{ x: number; y: number }>, times: readonly number[], breaks: readonly number[]) => boolean;
+  /** The racket on the picture (?try=racket), drawn in video pixels like the AI Analytics effects and apart from them. Null = nothing. */
+  setRacketOverlay: (draw: AiOverlayDraw | null) => void;
   setRacketTrail: (trail: RacketTrail | null) => void;
   getSkeletonFrames: () => Array<{ timeSeconds: number; keypoints: Array<{ x: number; y: number; score: number; name: string }> }>;
   /** Run pose detection ON DEMAND at a specific video time (for StroMotion
@@ -353,8 +368,10 @@ export interface CanvasHandle {
   discardBakeCapture: () => void;
   /** Finish the tracking pass (applies offline outlier repair + zero-lag
    *  smoothing); returns the number of samples kept (0 = failed). */
-  finishBakeCapture: (range: { start: number; end: number }, opts?: { splitGapSec?: number; locked?: boolean }) => number;
+  finishBakeCapture: (range: { start: number; end: number }, opts?: { splitGapSec?: number; locked?: boolean; joined?: boolean }) => number;
   clearBakedTrack: () => void;
+  /** Forget the tracked sections that touch [start, end] (AI Analytics: a pass that read a frozen picture, KNOWN_ISSUES 116). */
+  dropBakedRange: (start: number, end: number) => void;
   /** The locked player as captured when the coach locked (lib/aiTrackLock.ts), or null. */
   getLockTarget: () => LockTarget | null;
   /** Re-capture the lock from the skeleton shown now. keepPoint=false drops the click ("Yes ✓"). */
@@ -372,6 +389,12 @@ export interface CanvasHandle {
   setAiAnalyticsPicker: (pick: ((p: { x: number; y: number; time: number }) => void) | null, cursor?: string) => void;
   getBakedTrackInfo: () => { samples: number; start: number; end: number } | null;
   getBakedPoseAt: (t: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
+  /**
+   * Like getBakedPoseAt, but null unless the baked track has a real sample within `maxGapS` of t (no snapping across a stretch
+   * where the player was not found). AI Analytics reads the skeleton this way (KNOWN_ISSUES 111: one sample snapped over the
+   * whole clip drew a frozen skeleton). Read-only.
+   */
+  getBakedPoseNear: (t: number, maxGapS: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
   isRangeBaked: (start: number, end: number) => boolean;
   /**
    * Metrics export (components/metrics/MetricsExportPanel.tsx): draw the LIVE
@@ -411,7 +434,7 @@ export interface CanvasHandle {
        * `ownRows` + the joint angles of the baked pose at that time (liveColumnRows), "—" where
        * there is none. Drawn where the coach placed it on screen, kept inside the video.
        */
-      dataColumn?: { ownRows: readonly ColumnRow[]; title: string } | null;
+      dataColumn?: { ownRows: readonly ColumnRow[]; title: string; /** What the column keeps clear of, for a w x h picture. */ avoid?: (w: number, h: number) => Rect[] } | null;
     },
   ) => ExportOverlayFrozen;
   /** Begin rubber-band region selection for StroMotion; callback receives region in video-normalized 0..1 coords, or null if cancelled/too small */
@@ -502,6 +525,11 @@ export interface CanvasProps {
   onMeasurementCommit?: (measurement: { type: 'angle' | 'ruler' | 'arrowAngle'; value: number; unit: string }) => void;
   /** Measurements to render in the right-side column overlay */
   measurementColumnItems?: Array<{ id: string; label: string; value: number | null; unit: string }> | null;
+  /**
+   * The column on the screen is the one AI Analytics puts in the generated video: it shows the video's rows (the coach's rows and the
+   * four joint angles), stays on the picture, and keeps clear of `avoid` (the map, the stats card). KNOWN_ISSUES 119.
+   */
+  columnInVideo?: { avoid: (w: number, h: number) => Rect[] } | null;
   /**
    * Header label for the data column. Reflects the locked owner: the phase
    * label in snapshot mode, "FRAME N" in frame mode, or "DATA COLUMN" when live.
@@ -779,7 +807,7 @@ function skeletonJointRadius(w: number, h: number): number {
 
 function drawSkeletonOverlay(
   ctx: CanvasRenderingContext2D,
-  keypoints: Array<{ x: number; y: number; score: number; name: string }>,
+  keypoints: Array<{ x: number; y: number; score: number; name: string; a?: number }>,
   nativeW: number,
   nativeH: number,
   canvasW: number,
@@ -828,16 +856,20 @@ function drawSkeletonOverlay(
   ctx.strokeStyle = classicColors ? '#FFD700' : '#007AFF';
   ctx.lineWidth = 1;
 
+  const base = ctx.globalAlpha; // a joint may carry its own strength `a` while it fades (lib/liveTrack.ts)
   for (const [a, b] of [...LIMB_BONES, ...STRUCT_BONES]) {
     if (!isJointVisible(a, parts, keypoints[a]?.name) || !isJointVisible(b, parts, keypoints[b]?.name)) continue;
     const ka = keypoints[a];
     const kb = keypoints[b];
     if (!ka || !kb || ka.score < scoreThreshold || kb.score < scoreThreshold) continue;
+    ctx.globalAlpha = base * Math.min(ka.a ?? 1, kb.a ?? 1);
     ctx.beginPath();
     ctx.moveTo(ka.x * sx, ka.y * sy);
     ctx.lineTo(kb.x * sx, kb.y * sy);
     ctx.stroke();
   }
+
+  ctx.globalAlpha = base;
 
   // Central spine: dotted green line from midpoint of shoulders to midpoint of hips
   const lShoulder = keypoints[5], rShoulder = keypoints[6];
@@ -1002,6 +1034,7 @@ function drawSkeletonOverlay(
     if (!isJointVisible(i, parts, keypoints[i]?.name)) continue;
     const kp = keypoints[i];
     if (!kp || kp.score < scoreThreshold) continue;
+    ctx.globalAlpha = base * (kp.a ?? 1);
     ctx.beginPath();
     ctx.arc(kp.x * sx, kp.y * sy, jointRadius, 0, Math.PI * 2);
     if (classicColors) {
@@ -1018,6 +1051,7 @@ function drawSkeletonOverlay(
     ctx.lineWidth = SKELETON_JOINT_RIM_W;
     ctx.stroke();
   }
+  ctx.globalAlpha = base;
 
   if (showAngles) {
     const ANGLE_DEFS: { indices: [number, number, number]; label: string }[] = [
@@ -1186,6 +1220,19 @@ function dataColumnSize(n: number, s: number): { w: number; h: number } {
   const w = Math.round(MC_BASE_W * s);
   const lineH = Math.round(22 * s);
   return { w, h: n > 0 ? n * lineH + Math.round(28 * s) : Math.round(48 * s) };
+}
+
+/** The smallest the coach can make it: 60 px, about a sixth of a phone's picture. */
+const MC_MIN_SCALE = 0.4;
+
+/** The column on the screen: its size for `own` rows and its top-left (logical canvas px). `inVideo`: see the prop columnInVideo. */
+function columnOnScreen(
+  pos: { x: number; y: number }, s: number, own: number, W: number, H: number,
+  inVideo: { avoid: (w: number, h: number) => Rect[] } | null, box: VideoBox,
+): { x: number; y: number; w: number; h: number } {
+  const { w, h } = dataColumnSize(own + (inVideo ? LIVE_ANGLE_ROWS.length : 0), s);
+  const at = { x: Math.min(pos.x * W, W - w - 4), y: Math.min(pos.y * H, H - h - 4) };
+  return { ...(inVideo && box.dw > 0 && box.dh > 0 ? placeColumn(at, { w, h }, box, inVideo.avoid(box.dw, box.dh)) : at), w, h };
 }
 
 /**
@@ -2028,7 +2075,9 @@ function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, animFrame = 0, joi
 
   } else if (s.tool === 'swingPath' || s.tool === 'manualSwing') {
     const sw = s as StrokeSwing;
-    drawSmoothPath(ctx, sw.pts, sw.color, sw.lw, strokeOpacity(sw), sw.dashed ?? false, sw.arrowAtEnd === true, sw.spinning === true);
+    const cuts = sw.breaks?.length ? [0, ...sw.breaks, sw.pts.length] : null;
+    if (cuts) for (let i = 0; i + 1 < cuts.length; i++) drawSmoothPath(ctx, sw.pts.slice(cuts[i], cuts[i + 1]), sw.color, sw.lw, strokeOpacity(sw), sw.dashed ?? false, sw.arrowAtEnd === true && i + 2 === cuts.length, sw.spinning === true);
+    else drawSmoothPath(ctx, sw.pts, sw.color, sw.lw, strokeOpacity(sw), sw.dashed ?? false, sw.arrowAtEnd === true, sw.spinning === true);
     ctx.restore();
     return;
 
@@ -2405,6 +2454,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       showMeasurementOverlays = false,
       onMeasurementCommit,
       measurementColumnItems,
+      columnInVideo = null,
       measurementColumnTitle = 'DATA COLUMN',
       measurementColumnPos,
       onMeasurementColumnDrag,
@@ -2622,6 +2672,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // Column size multiplier (width + fonts scale together). Coach drags the
     // bottom-right corner to resize; in-session only.
     const mcScaleRef = useRef<number>(1);
+    const columnInVideoRef = useRef<typeof columnInVideo>(null);
+    /** The place and size of the video's column and of the Metrics column, while the other one is shown. */
+    const videoColumnRef = useRef<{ pos: { x: number; y: number }; scale: number } | null>(null);
+    const metricsColumnRef = useRef<{ pos: { x: number; y: number }; scale: number } | null>(null);
     const mcResizingRef = useRef<{ startX: number; startY: number; origScale: number } | null>(null);
     /** The column was pressed (its header): drag dots + resize grip show, and the corner resizes. Any other press clears it. */
     const mcSelectedRef = useRef(false);
@@ -2972,6 +3026,16 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
      * track or a restored pose written by anything else is never judged by it.
      */
     const livePoseStampRef = useRef<{ kps: PoseKeypoint[]; t: number; reqAt?: number } | null>(null);
+    // ?try=live (OFF by default): the live skeleton is kept by media time and drawn for the picture on screen (lib/liveTrack.ts). null = off, everything as before.
+    const liveTrackRef = useRef<LiveTrack | null>(null);
+    const shownMediaRef = useRef<number | null>(null); // media time of the last presented picture
+    const pushedPoseRef = useRef<unknown>(null);       // a pose pushed by an edit (setSkeletonKeypoints): it stays while the picture is paused
+    const liveEmitAtRef = useRef(0);
+    const liveDrawAtRef = useRef(0);
+    const drawPaceRef = useRef(new DrawPace());
+    useEffect(() => { if (tryFeature('live')) liveTrackRef.current = new LiveTrack(); }, []);
+    const aheadShownRef = useRef<number | null>(null); // the same for the hidden video that runs ahead (?lookahead=1)
+    const pictureT = (v: HTMLVideoElement) => (liveTrackRef.current ? pictureOnScreen(v === aheadVideoRef.current?.video ? aheadShownRef.current : shownMediaRef.current, v) : v.currentTime);
     const traceLastKpsRef = useRef<unknown>(null); // TEMP-DEBUG-POSE: the sample already counted as 'first drawn'
     // Temporary rollback switch (localStorage anglemotion:skeleton-legacy=1, read once at mount): previous live display blend.
     const legacyLiveDisplayRef = useRef(false);
@@ -2997,7 +3061,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     const aheadTickRef = useRef(0);
     const aheadStatsRef = useRef({ at: 0, dets: 0, draws: 0, hits: 0, dropped: 0, total: 0, startedAt: 0, totDraws: 0, totHits: 0 });
     useEffect(() => {
-      aheadEnabledRef.current = !lookAheadDisabled();
+      aheadEnabledRef.current = !lookAheadDisabled() || (tryFeature('ahead') && tryFeature('live') && !isLegacySkeleton()); // ?try=live,ahead
       aheadDecodeOnlyRef.current = lookAheadDecodeOnly();
       aheadLeadOverrideRef.current = lookAheadLeadOverride();
       poseDbg.event(modeLabel(aheadEnabledRef.current)); // TEMP-DEBUG-POSE: mode line
@@ -3060,6 +3124,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     /** Read-only overlay drawn while a locked AI Track pass runs. */
     const aiTrackFollowRef = useRef<{ box: { x0: number; y0: number; x1: number; y1: number }; label: string } | null>(null);
     const aiAnalyticsOverlayRef = useRef<AiOverlayDraw | null>(null);
+    const racketOverlayRef = useRef<AiOverlayDraw | null>(null);
     const aiPickerRef = useRef<((p: { x: number; y: number; time: number }) => void) | null>(null);
     const aiPickCursorRef = useRef<string | null>(null);
     /** Where the video sits in the canvas (the same map the overlay is drawn with), from the last frame. */
@@ -4001,10 +4066,41 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         });
         pushHistory();
       },
+      addSwingPath: (videoPts, times) => {
+        const v = videoRef.current, canvas = canvasRef.current;
+        if (!v || !canvas || !v.videoWidth || !v.videoHeight || videoPts.length < 2 || times.length !== videoPts.length) return false;
+        const box = letterboxRect(cssW(canvas), cssH(canvas), v.videoWidth, v.videoHeight);
+        const k = box.dw / v.videoWidth;
+        const opts = drawingOptsRef.current;
+        // The same stroke finishManualSwingPath makes.
+        strokesRef.current = [
+          ...strokesRef.current,
+          {
+            tool: 'manualSwing',
+            pts: videoPts.map((p) => ({ x: box.dx + p.x * k, y: box.dy + p.y * k })),
+            color: opts.color,
+            lw: opts.lineWidth,
+            dashed: opts.dashed ?? false,
+            arrowAtEnd: opts.arrowAtEnd === true,
+            spinning: circleSpinningRef.current || undefined,
+            times: [...times],
+          },
+        ];
+        pushHistory();
+        return true;
+      },
+      addSwingPieces(videoPts, times, breaks) {
+        const added = strokesRef.current.length;
+        if (!this.addSwingPath(videoPts, times)) return false;
+        // Only the new stroke object gets its breaks, before anything else can copy it.
+        if (breaks.length) (strokesRef.current[added] as StrokeSwing).breaks = [...breaks];
+        return true;
+      },
+      setRacketOverlay: (draw) => { racketOverlayRef.current = draw; renderDirtyRef.current = true; },
       setRacketTrail: (trail: RacketTrail | null) => {
         racketTrailRef.current = trail;
       },
-      getSkeletonFrames: () => skeletonFramesRef.current,
+      getSkeletonFrames: () => (liveTrackRef.current?.size ? liveTrackRef.current.frames() : skeletonFramesRef.current),
       /**
        * Pose for exactly `timeSec`.
        *
@@ -4091,6 +4187,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       getSkeletonKeypoints: () => latestKeypointsRef.current ? [...latestKeypointsRef.current] : null,
       setSkeletonKeypoints: (kps, provenance) => {
         latestKeypointsRef.current = kps ? [...kps] : null;
+        pushedPoseRef.current = latestKeypointsRef.current;
         // Stamp ownership synchronously (caller's mode), so a seek fired right
         // after a restore can't let live/cache overwrite the restored pose.
         poseProvenanceRef.current = provenance ?? poseModeRef.current;
@@ -4121,10 +4218,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         // Locked-player pass only: one track per stretch the player was in view,
         // so a stretch where they were not stays EMPTY (the lookup would snap
         // across a hole inside one track). Without opts: exactly as before.
+        // `joined` (?try=skeleton): our own skeleton is already joined over time; smoothing it again would only blur it.
         if (opts?.splitGapSec !== undefined) {
           const segs = splitAtGaps(kept, opts.splitGapSec).filter((g) => g.length >= 2);
           if (!segs.length) return 0;
-          const made = segs.map((g) => ({ samples: refineBakedTrack(g), start: g[0].t, end: g[g.length - 1].t, locked: opts.locked }));
+          const made = segs.map((g) => ({ samples: opts.joined ? g : refineBakedTrack(g), start: g[0].t, end: g[g.length - 1].t, locked: opts.locked }));
           bakedTracksRef.current = [
             ...bakedTracksRef.current.filter((b) => b.end < range.start - 0.05 || b.start > range.end + 0.05),
             ...made,
@@ -4172,6 +4270,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         if (canvasRef.current) canvasRef.current.style.cursor = aiPickCursorRef.current ?? '';
         renderDirtyRef.current = true;
       },
+      dropBakedRange: (start, end) => {
+        bakedTracksRef.current = bakedTracksRef.current.filter((b) => b.end < start - 0.05 || b.start > end + 0.05);
+        renderDirtyRef.current = true;
+      },
       clearBakedTrack: () => {
         bakedTracksRef.current = [];
         bakingRef.current = false;
@@ -4188,6 +4290,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         };
       },
       getBakedPoseAt: (t: number) => lookupBakedPose(t),
+      getBakedPoseNear: (t: number, maxGapS: number) => {
+        const b = findBakedTrack(t);
+        if (!b || !b.samples.length) return null;
+        const s = b.samples;
+        let lo = 0, hi = s.length - 1;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (s[mid].t < t) lo = mid + 1; else hi = mid; }
+        const gap = Math.min(Math.abs(s[lo].t - t), lo > 0 ? Math.abs(s[lo - 1].t - t) : Infinity);
+        return gap <= maxGapS ? lookupBakedPose(t) : null;
+      },
       /** True when one baked track fully covers [start, end] (small tolerance). */
       isRangeBaked: (start: number, end: number) =>
         bakedTracksRef.current.some((b) => b.start <= start + 0.05 && b.end >= end - 0.05),
@@ -4199,7 +4310,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           box: { ...videoBoundsRef.current },
           videoW: videoRef.current?.videoWidth ?? 0,
           videoH: videoRef.current?.videoHeight ?? 0,
-          drawingCount: strokesRef.current.length + angleMeasRef.current.length,
+          drawingCount: strokesRef.current.length + angleMeasRef.current.length + (racketOverlayRef.current ? 1 : 0),
+          racket: racketOverlayRef.current,
           strokes: [...strokesRef.current],
           angles: [...angleMeasRef.current],
           column: {
@@ -4215,8 +4327,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const { w, h } = dataColumnSize(rows.length, col.scale);
           const sx = Math.round(Math.min(col.x * col.canvasW, col.canvasW - w - 4));
           const sy = Math.round(Math.min(col.y * col.canvasH, col.canvasH - h - 4));
-          const x = Math.max(box.dx, Math.min(sx, box.dx + box.dw - w));
-          const y = Math.max(box.dy, Math.min(sy, box.dy + box.dh - h));
+          // Inside the picture, and clear of the map and the stats card when the caller draws them.
+          const { x, y } = placeColumn({ x: sx, y: sy }, { w, h }, box, opts.dataColumn?.avoid?.(box.dw, box.dh));
           drawDataColumnBox(c, rows, title, x, y, col.scale, false);
         };
         if (ctx && opts.hold) {
@@ -4267,6 +4379,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             const jointBallR = jointNodeRadius(dw, dh);
             for (const st of frozen.strokes as Stroke[]) drawStroke(ctx, st, tick, jointBallR, mediaTime);
             for (const m of frozen.angles as AngleMeas[]) drawAngleMeas(ctx, m);
+            // The racket and its speed (?try=racket), in the screen's own size.
+            if (frozen.racket && frozen.videoW > 0 && frozen.videoH > 0) {
+              ctx.save();
+              frozen.racket(ctx, mediaTime, { dx, dy, sx: dw / frozen.videoW, sy: dh / frozen.videoH });
+              ctx.restore();
+            }
           }
           // Skeleton: the AI-tracked pose for this media time (the screen's
           // track-scope rule), else the pose detected while exporting when the
@@ -4918,6 +5036,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         },
       });
       poseBridgeRef.current = bridge;
+      if (liveTrackRef.current) bridge.pictureTime = pictureT;
       poseLoopActiveRef.current = true;
 
       bridge.onResult((keypoints, meta?: PoseResultMeta) => {
@@ -4993,6 +5112,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           // Capability gate: the live worker owns the displayed pose whenever
           // it can render — in every analysis mode, not just live.
           if (liveSkeletonActive()) {
+            if (meta?.pictureT !== undefined) liveTrackRef.current?.push(meta.pictureT, meta.raw ?? keypoints, meta.requestedAt < lastSeekAtRef.current ? -1 : undefined);
             posePrevSampleRef.current = poseLatestSampleRef.current;
             poseLatestSampleRef.current = { kps: keypoints, ts: performance.now() };
             latestKeypointsRef.current = keypoints;
@@ -5094,6 +5214,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (!video) return;
 
       poseLoopActiveRef.current = true;
+      liveTrackRef.current?.clear(); // skeleton off and on = start over (the way out when it followed somebody else)
 
       const cancelScheduled = () => {
         const v = videoRef.current;
@@ -5176,6 +5297,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         mpLiveBusyRef.current = true;
         try {
           const mp = await import('@/lib/mediapipePose');
+          const shotT = pictureT(v), shotRun = liveTrackRef.current?.runId;
           const res = await mp.detectPoseLive(v);
           if (!res) { revertMediaPipeLive('init-failed'); return; }
           // The video had no decodable frame this instant (mid-seek, buffering, a
@@ -5250,6 +5372,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             // prev+latest is what the render loop interpolates between, so a
             // 15 Hz detection still displays at full framerate.
             posePrevSampleRef.current = poseLatestSampleRef.current;
+            liveTrackRef.current?.push(shotT, kps, shotRun);
             poseLatestSampleRef.current = { kps, ts: performance.now() };
             latestKeypointsRef.current = kps;
             noteLivePoseForLock(kps);
@@ -5284,7 +5407,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
                 try {
                   onProcessingStatus?.('Loading RTMPose…');
                   const { RtmposeEngine } = await import('@/lib/rtmpose/engine');
-                  const eng = new RtmposeEngine(which, { proxy: true });
+                  const eng = new RtmposeEngine(which, { proxy: true, likelyPlayer: !!liveTrackRef.current });
                   const info = await eng.init();
                   R.eng = eng;
                   poseDbg.set('mode', `RTMPose ${which.slice(-1)} · ${info.threads} thread${info.threads > 1 ? 's' : ''} · worker`); // TEMP-DEBUG-POSE
@@ -5305,10 +5428,15 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           if (v.readyState < 2 || v.videoWidth < 16) return;
           const capAt = performance.now(), capT = v.currentTime;
           if (Math.abs(capT - R.lastT) > 0.5) { R.eng.reset(); R.smoother?.reset(); } // a seek / a jump: forget the old box and smoothing
+          const lt = liveTrackRef.current;
+          const hint = lt && !v.paused && Math.abs(capT - R.lastT) > 0.05 ? lt.near(pictureT(v)) : null;
+          if (hint) R.eng.seed(hint); // known pictures were skipped: look where the player was seen
           R.lastT = capT;
-          const raw = await R.eng.detect(v);
+          let shotT = capT, shotRun = lt?.runId;
+          const raw = await R.eng.detect(v, lt ? () => { shotT = pictureT(v); shotRun = lt.runId; } : undefined);
           R.errs = 0;
           const ms = performance.now() - capAt;
+          if (lt) { aheadRttRef.current = aheadRttRef.current * 0.8 + 0.2 * Math.max(20, ms); aheadStatsRef.current.dets++; }
           if (!R.smoother) { const { OneEuroKeypointSmoother } = await import('@/lib/keypointSmooth'); R.smoother = new OneEuroKeypointSmoother(); }
           // sampling stats for the debug panel: detections/s and per-detection ms, every ~2 s
           R.ms.push(ms); R.n++;
@@ -5333,6 +5461,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           }
           if (liveSkeletonActive()) {
             posePrevSampleRef.current = poseLatestSampleRef.current;
+            lt?.push(shotT, raw, shotRun);
             poseLatestSampleRef.current = { kps, ts: performance.now() };
             latestKeypointsRef.current = kps;
             noteLivePoseForLock(kps);
@@ -5362,8 +5491,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           return;
         }
 
-        const id = v.requestVideoFrameCallback(() => {
+        const id = v.requestVideoFrameCallback((_now, meta) => {
           poseScheduleRef.current = null;
+          shownMediaRef.current = meta.mediaTime;
           sendFrame();
         });
         poseScheduleRef.current = { kind: 'rvfc', id };
@@ -5386,6 +5516,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           a = new LookAheadVideo();
           aheadVideoRef.current = a;
           a.start(v);
+          aheadShownRef.current = null;
+          const hv = a.video;
+          if (liveTrackRef.current && typeof hv?.requestVideoFrameCallback === 'function') {
+            const seen = (_n: number, m: { mediaTime: number }) => { if (aheadVideoRef.current?.video !== hv) return; aheadShownRef.current = m.mediaTime; hv.requestVideoFrameCallback(seen); };
+            hv.requestVideoFrameCallback(seen);
+          }
           poseDbg.event('look-ahead video started'); // TEMP-DEBUG-POSE
           // SAFETY: if the MAIN video stops advancing while it should play (a second decoder starving it, as seen on an
           // iPhone), release the hidden video at once and never create it again this session.
@@ -5401,14 +5537,21 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             }
           }, 250);
         }
+        if (liveTrackRef.current && drawPaceRef.current.heavy) {
+          poseDbg.event('look-ahead released: the main video loses pictures'); // TEMP-DEBUG-POSE
+          aheadBlockedRef.current = true;
+          stopAhead();
+          return null;
+        }
         if (a.failed) {
           poseDbg.event(`look-ahead failed (${a.failReason}) → previous live path`); // TEMP-DEBUG-POSE
           return null;
         }
         const leadOv = aheadLeadOverrideRef.current;
-        const lead = leadOv ?? leadSeconds(aheadRttRef.current, v.playbackRate || 1);
+        // ?try=live joins two results: the later one must be there too, one more round trip.
+        const lead = leadOv ?? leadSeconds(aheadRttRef.current * (liveTrackRef.current ? 2 : 1), v.playbackRate || 1, 40, liveTrackRef.current ? 1.2 : undefined);
         if (!aheadGapUntilRef.current) { aheadGapUntilRef.current = v.currentTime + lead; const q0 = v.getVideoPlaybackQuality?.(); aheadStatsRef.current = { at: performance.now(), dets: 0, draws: 0, hits: 0, dropped: q0?.droppedVideoFrames ?? 0, total: q0?.totalVideoFrames ?? 0, startedAt: performance.now(), totDraws: 0, totHits: 0 }; }
-        a.sync(v, lead);
+        a.sync(v, lead, liveTrackRef.current ? 1 : undefined);
         // TEMP-DEBUG-POSE: one state line every ~2 s so a phone screenshot shows what the hidden video is really doing
         const nowMs = performance.now();
         if (a.video && nowMs - aheadLogAtRef.current > 2000) {
@@ -5465,9 +5608,20 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         if (exactPoseLockRef.current) { scheduleNext(); return; }
         const bridge = poseBridgeRef.current;
         const v = videoRef.current;
+        // ?try=live: a picture seen before needs no detection; the time goes to the pictures not known yet.
+        const lt = liveTrackRef.current;
+        let src = v;
+        if (lt && v && !v.paused && !bakingRef.current) {
+          const t = pictureT(v);
+          // The second video only while the pictures to come are not known yet.
+          if (aheadEnabledRef.current && useRtmposeLive()) {
+            if (lt.covers(t, t + 1.2)) { if (aheadVideoRef.current) stopAhead(); } else src = ensureAhead(v) ?? v;
+          }
+          if (lt.knows(src === v ? t : pictureT(src!))) { scheduleNext(); return; }
+        }
         // EXPERIMENT: RTMPose owns the live pose (only with ?live=rtmpose-t|s).
         if (v && useRtmposeLive()) {
-          void runRtmposeLive(v);
+          void runRtmposeLive(src ?? v);
           scheduleNext();
           return;
         }
@@ -5548,7 +5702,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         poseDbg.event(`seek: requested pose for t=${v.currentTime.toFixed(2)}`); // TEMP-DEBUG-POSE
         detectStaticFrame();
       };
-      const onSeeking = () => { lastSeekAtRef.current = performance.now(); };
+      const onSeeking = () => { lastSeekAtRef.current = performance.now(); liveTrackRef.current?.jump(); };
       const onSeeked = () => {
         livePoseClockRef.current = performance.now();
         // A seek invalidates MediaPipe VIDEO mode's region of interest, so the next
@@ -5576,7 +5730,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       };
       // Resume-from-pause: snap the filter to the live frame instead of letting
       // a stale velocity estimate produce a jitter/lag burst on the first frames.
-      const onPlay = () => { if (aheadSoftBlockRef.current) { aheadSoftBlockRef.current = false; aheadBlockedRef.current = false; } livePoseClockRef.current = performance.now(); poseBridgeRef.current?.resetSmoothing(); stopAhead(); cancelScheduled(); scheduleNext(); };
+      const onPlay = () => { if (aheadSoftBlockRef.current) { aheadSoftBlockRef.current = false; aheadBlockedRef.current = false; } livePoseClockRef.current = performance.now(); poseBridgeRef.current?.resetSmoothing(); drawPaceRef.current.restart(); stopAhead(); cancelScheduled(); scheduleNext(); };
       // Returning from another app/tab: rVFC/rAF were throttled or dropped
       // while hidden — restart the loop (playing) or re-snap the static frame
       // (paused) so the skeleton never "disappears" after switching apps.
@@ -5661,6 +5815,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       const onReload = () => {
         poseSmoothPrevRef.current = null;
         poseBridgeRef.current?.resetSmoothing();
+        liveTrackRef.current?.clear(); // another video
       };
       v.addEventListener('loadeddata', onReload);
       return () => v.removeEventListener('loadeddata', onReload);
@@ -5870,8 +6025,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       videoFrameRvfcActiveRef.current = true;
       let cancelled = false;
       let id = 0;
-      const loop = () => {
+      const loop = (_now?: number, meta?: { mediaTime: number }) => {
         if (cancelled) return;
+        if (meta) shownMediaRef.current = meta.mediaTime;
         videoFrameDirtyRef.current = true;
         id = v.requestVideoFrameCallback(loop);
       };
@@ -6235,6 +6391,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       // the previous clip means nothing on this one (KNOWN_ISSUES 030).
       pendingFocusRef.current = null;
       lockTargetRef.current = null;
+      liveTrackRef.current?.clear(); shownMediaRef.current = null;
       liveGateRef.current.s = null; // the live lock gate's memory of the player belongs to the previous clip too
       lockCapturePendingRef.current = 0;
       aiTrackFollowRef.current = null;
@@ -6307,6 +6464,26 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     }, []);
 
     useEffect(() => { measurementColumnRef.current = measurementColumnItems ?? null; renderDirtyRef.current = true; }, [measurementColumnItems]);
+    // The video's column has its own place and size, kept while the page is open. First time: on the left (the stats card pushes it
+    // below; on a phone the zoom buttons cover the right edge and its resize corner), about a quarter of the picture wide.
+    useEffect(() => {
+      const was = !!columnInVideoRef.current, is = !!columnInVideo;
+      columnInVideoRef.current = columnInVideo;
+      renderDirtyRef.current = true;
+      if (was === is) return;
+      if (!is) {
+        videoColumnRef.current = { pos: mcPosRef.current, scale: mcScaleRef.current };
+        if (metricsColumnRef.current) { mcPosRef.current = metricsColumnRef.current.pos; mcScaleRef.current = metricsColumnRef.current.scale; }
+        return;
+      }
+      metricsColumnRef.current = { pos: mcPosRef.current, scale: mcScaleRef.current };
+      const box = videoBoundsRef.current, c = canvasRef.current, W = c ? cssW(c) : 0, H = c ? cssH(c) : 0;
+      if (videoColumnRef.current) { mcPosRef.current = videoColumnRef.current.pos; mcScaleRef.current = videoColumnRef.current.scale; }
+      else if (box.dw > 0 && W > 0 && H > 0) {
+        mcPosRef.current = { x: (box.dx + 0.015 * box.dw) / W, y: (box.dy + 0.015 * box.dw) / H };
+        mcScaleRef.current = Math.max(MC_MIN_SCALE, Math.min(1, (0.24 * box.dw) / MC_BASE_W));
+      }
+    }, [columnInVideo]);
     useEffect(() => { mcTitleRef.current = measurementColumnTitle; renderDirtyRef.current = true; }, [measurementColumnTitle]);
     useEffect(() => { if (measurementColumnPos) mcPosRef.current = measurementColumnPos; }, [measurementColumnPos]);
 
@@ -6394,6 +6571,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           skeletonEnabledRef.current &&
           poseModeRef.current === 'live' &&
           bakedCovers(video.currentTime);
+        // ?try=live: one drawing per presented picture, and while a joint still fades or eases.
+        const liveTrackActive =
+          !!liveTrackRef.current && !!video && skeletonEnabledRef.current && bakedTracksRef.current.length === 0 && liveSkeletonActive() &&
+          ((!video.paused && videoFrameDirtyRef.current) || liveTrackRef.current.settling) &&
+          performance.now() - liveDrawAtRef.current >= (video.paused ? 0 : drawPaceRef.current.gapMs(video.getVideoPlaybackQuality?.(), performance.now()));
 
         const needsRender =
           videoFrameChanged ||
@@ -6403,10 +6585,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           renderWaitersRef.current.length > 0 ||
           hasActiveInteraction ||
           bakedPlaybackActive ||
+          liveTrackActive ||
           webcamFrameDirtyRef.current ||
           (webcamActiveRef.current && webcamPipModeRef.current !== 'hidden');
 
         if (!needsRender) return;
+        liveDrawAtRef.current = performance.now();
 
         const videoPaintable =
           renderVideoRef.current &&
@@ -6807,9 +6991,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         const bakedPose =
           skeletonAuthorised && skeletonDimsOk &&
           !exactPoseLockRef.current && poseModeRef.current === 'live' && video && !bakingRef.current
-            ? (lookupBakedPose(video.currentTime)
+            ? (lookupBakedPose(pictureT(video))
               // look-ahead: a pose detected for THIS video time, one round trip before the playhead got here
-              ?? (!video.paused && aheadVideoRef.current?.ready && !aheadDecodeOnlyRef.current ? (() => {
+              ?? (!liveTrackRef.current && !video.paused && aheadVideoRef.current?.ready && !aheadDecodeOnlyRef.current ? (() => {
                 const hit = aheadBufRef.current.lookup(video.currentTime);
                 aheadStatsRef.current.draws++; if (hit) aheadStatsRef.current.hits++;
                 return hit;
@@ -6845,6 +7029,14 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           (!skeletonSuppressedRef.current || !!bakedPose) &&
           skeletonDimsOk
         ) {
+          // ?try=live: in LIVE mode, with no AI Track, the pose comes from the results kept by media time: the one of the picture on screen,
+          // or nothing. Same gate as every live display write (liveSkeletonActive); a pose pushed by an edit on a paused picture stays.
+          const liveTrack = liveTrackRef.current;
+          const liveOwns = !!liveTrack && !!video && !bakedPose && !bakingRef.current && bakedTracksRef.current.length === 0 && liveSkeletonActive()
+            && !(video.paused && !!latestKeypointsRef.current && latestKeypointsRef.current === pushedPoseRef.current);
+          const livePose = liveOwns ? liveTrack!.poseAt(pictureT(video!), performance.now()) as PoseKeypoint[] | null : null;
+          if (liveOwns && aheadVideoRef.current?.ready) { aheadStatsRef.current.draws++; if (liveTrack!.lastRecalled) aheadStatsRef.current.hits++; }
+          if (livePose) { latestKeypointsRef.current = livePose; livePoseStampRef.current = { kps: livePose, t: pictureT(video!) }; }
           // Once ANY section is tracked, the skeleton shows ONLY inside tracked
           // sections (per coach request) — outside them it hides instead of
           // falling back to live jitter. Track another section to extend.
@@ -6889,7 +7081,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             !bakedPose && !!video && video.paused && liveSkeletonActive() &&
             !!stamp && stamp.kps === latestKeypointsRef.current &&
             pausedDrift > PAUSED_POSE_MAX_DRIFT_S;
-          const hiddenAsStale = hiddenAsStalePlaying || hiddenAsStalePaused;
+          const hiddenAsStale = liveOwns ? !livePose && liveTrack!.size > 0 : hiddenAsStalePlaying || hiddenAsStalePaused;
           if (hiddenAsStale !== staleHiddenRef.current) { // TEMP-DEBUG-POSE
             staleHiddenRef.current = hiddenAsStale;
             poseDbg.event(hiddenAsStale
@@ -6898,8 +7090,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           }
           // Look-ahead healthy and playing: the live pose is no longer updated, so with no look-ahead result near the
           // playhead the right thing is to draw NOTHING, never the stale live pose (it would sit off the player).
-          const aheadOwnsDisplay = !bakedPose && !!video && !video.paused && !!aheadVideoRef.current?.ready && !aheadDecodeOnlyRef.current;
-          if (!hiddenByTrackScope && !hiddenAsStale && !aheadOwnsDisplay && (bakedPose || (latestKeypointsRef.current && latestKeypointsRef.current.length > 0)) && vW > 0 && vH > 0) {
+          const aheadOwnsDisplay = !liveOwns && !bakedPose && !!video && !video.paused && !!aheadVideoRef.current?.ready && !aheadDecodeOnlyRef.current;
+          if (!hiddenByTrackScope && !hiddenAsStale && !aheadOwnsDisplay && (!liveOwns || !!livePose) && (bakedPose || (latestKeypointsRef.current && latestKeypointsRef.current.length > 0)) && vW > 0 && vH > 0) {
             // Motion smoothing (live path): while PLAYING, INTERPOLATE the
             // displayed pose between the last two detections (prev → latest,
             // blended by sample age). Bounded — no overshoot, no stale-freeze
@@ -6910,7 +7102,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             const latestS = poseLatestSampleRef.current;
             const prevS = posePrevSampleRef.current;
             if (
-              !bakedPose &&
+              !bakedPose && !livePose &&
               video && !video.paused && latestS && prevS &&
               latestS.kps === latestKeypointsRef.current &&
               latestS.kps.length === prevS.kps.length
@@ -6965,7 +7157,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             // Angle emission follows the DISPLAYED pose (baked or live). Baked
             // playback emits on a ~10 Hz tick (page-side flush throttles further).
             const emitBaked = !!bakedPose && animTickRef.current % 6 === 0;
-            if (onSkeletonAnglesUpdateRef.current && (emitBaked || (!bakedPose && latestKeypointsRef.current !== lastEmittedKpsRef.current))) {
+            const emitLive = !!livePose && (video!.paused || performance.now() - liveEmitAtRef.current >= 100);
+            if (emitLive) liveEmitAtRef.current = performance.now();
+            if (onSkeletonAnglesUpdateRef.current && (emitBaked || emitLive || (!bakedPose && !livePose && latestKeypointsRef.current !== lastEmittedKpsRef.current))) {
               lastEmittedKpsRef.current = latestKeypointsRef.current;
               onSkeletonAnglesUpdateRef.current(computeSkeletonAngles(displayKps));
             }
@@ -7728,6 +7922,11 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             } catch { /* skip this frame's effects */ }
             ctx.restore();
           }
+          if (racketOverlayRef.current) {
+            ctx.save();
+            try { racketOverlayRef.current(ctx, video.currentTime, { dx, dy, sx, sy }); } catch { /* skip this frame */ }
+            ctx.restore();
+          }
           const follow = aiTrackFollowRef.current;
           if (follow && bakingRef.current) {
             drawTag(follow.box, follow.label, true);
@@ -7808,12 +8007,12 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         }
 
         // ── Data column (draggable + resizable, persistent when active) ──
-        const mcItems = measurementColumnRef.current;
-        if (mcItems !== null) {
-          const s = mcScaleRef.current;
-          const { w: mcW, h: mcH } = dataColumnSize(mcItems.length, s);
-          const mcX = Math.round(Math.min(mcPosRef.current.x * W, W - mcW - 4));
-          const mcY = Math.round(Math.min(mcPosRef.current.y * H, H - mcH - 4));
+        const ownItems = measurementColumnRef.current;
+        if (ownItems !== null) {
+          const s = mcScaleRef.current, inVideo = columnInVideoRef.current;
+          const mcItems = inVideo ? liveColumnRows(ownItems, lookupBakedPose(videoRef.current?.currentTime ?? 0)) : ownItems;
+          const place = columnOnScreen(mcPosRef.current, s, ownItems.length, W, H, inVideo, videoBoundsRef.current);
+          const mcW = place.w, mcH = place.h, mcX = Math.round(place.x), mcY = Math.round(place.y);
           // Shared with the generated video (drawExportOverlay `dataColumn`): same look.
           drawDataColumnBox(ctx, mcItems, mcTitleRef.current || 'DATA COLUMN', mcX, mcY, s, mcSelectedRef.current);
 
@@ -8954,11 +9153,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (mcItemsNow === null || !canvas) return false;
       const cW = cssW(canvas), cH = cssH(canvas);
       const s = mcScaleRef.current;
-      const mW = Math.round(MC_BASE_W * s);
       const rowH = Math.round(22 * s);
-      const mH = mcItemsNow.length > 0 ? mcItemsNow.length * rowH + Math.round(28 * s) : Math.round(48 * s);
-      const mX = Math.min(mcPosRef.current.x * cW, cW - mW - 4);
-      const mY = Math.min(mcPosRef.current.y * cH, cH - mH - 4);
+      const { x: mX, y: mY, w: mW } = columnOnScreen(mcPosRef.current, s, mcItemsNow.length, cW, cH, columnInVideoRef.current, videoBoundsRef.current);
       if (mcItemsNow.length > 0) {
         // Rows render with the text BASELINE at mY + 28*s + i*rowH (fillText
         // draws UPWARD from the baseline, render at 5088). The old floor-from-
@@ -9120,16 +9316,6 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
-      // ── AI Analytics "Fix the ball" picker: a single tap on the picture is reported to it, not to the tools ──
-      // Taken on lift (onPointerUp) so a second finger (pinch) or a drag never counts as a pick.
-      // With the toolbar's Precision on (a phone), the touch goes to the precision crosshair below instead (anchor finger moves it,
-      // a second finger's tap places the point).
-      if (aiPickerRef.current && !(precisionTouchDrawRef.current && e.pointerType === 'touch') && (e.pointerType !== 'mouse' || e.button === 0)) {
-        aiPickDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-        e.preventDefault();
-        return;
-      }
-
       // ── Data column header drag / corner resize ──────────────────────────
       // Checked BEFORE the precision anchor (rule 3), which used to claim every
       // single-finger touch: with precision on the column could not be moved.
@@ -9144,11 +9330,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const posEarly = getPosFromPointerEvent(e);
           const cW = cssW(canvasEarly), cH = cssH(canvasEarly);
           const sc = mcScaleRef.current;
-          const mW = Math.round(MC_BASE_W * sc);
-          const rowH = Math.round(22 * sc);
-          const mH = mcItemsEarly.length > 0 ? mcItemsEarly.length * rowH + Math.round(28 * sc) : Math.round(48 * sc);
-          const mX = Math.min(mcPosRef.current.x * cW, cW - mW - 4);
-          const mY = Math.min(mcPosRef.current.y * cH, cH - mH - 4);
+          const { x: mX, y: mY, w: mW, h: mH } = columnOnScreen(mcPosRef.current, sc, mcItemsEarly.length, cW, cH, columnInVideoRef.current, videoBoundsRef.current);
           const hit = dataColumnHit(posEarly, { x: mX, y: mY, w: mW, h: mH }, {
             headerH: Math.round(26 * sc), touch: e.pointerType === 'touch', selected: mcSelectedRef.current, body: true,
           });
@@ -9158,7 +9340,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
             mcSelectedRef.current = true;
             if (hit === 'resize') mcResizingRef.current = { startX: posEarly.x, startY: posEarly.y, origScale: sc };
             else {
-              mcDraggingRef.current = { startX: posEarly.x, startY: posEarly.y, origX: mcPosRef.current.x, origY: mcPosRef.current.y };
+              // In the video's column the drag starts from where it is shown (it may have been moved clear of the map).
+              mcDraggingRef.current = { startX: posEarly.x, startY: posEarly.y, ...(columnInVideoRef.current ? { origX: mX / cW, origY: mY / cH } : { origX: mcPosRef.current.x, origY: mcPosRef.current.y }) };
               // Anywhere on the body: a tap that does not move still presses the row (see onPointerUp).
               if (hit === 'body') mcTapRef.current = { x: posEarly.x, y: posEarly.y, moved: false };
             }
@@ -9170,6 +9353,18 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         }
         // A press anywhere else deselects the column (its handles hide).
         if (mcSelectedRef.current) { mcSelectedRef.current = false; renderDirtyRef.current = true; }
+      }
+
+      // ── AI Analytics "Fix the ball" picker: a single tap on the picture is reported to it, not to the tools ──
+      // After the data column check (KNOWN_ISSUES 108): the picker took every tap first, so the column could not be moved or
+      // resized while Fix the ball was open.
+      // Taken on lift (onPointerUp) so a second finger (pinch) or a drag never counts as a pick.
+      // With the toolbar's Precision on (a phone), the touch goes to the precision crosshair below instead (anchor finger moves it,
+      // a second finger's tap places the point).
+      if (aiPickerRef.current && !(precisionTouchDrawRef.current && e.pointerType === 'touch') && (e.pointerType !== 'mouse' || e.button === 0)) {
+        aiPickDownRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        e.preventDefault();
+        return;
       }
 
       // ── Priority router (rule 3): precision anchor acquisition ────────────
@@ -9226,6 +9421,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         lockCapturePendingRef.current = 10;
         poseBridgeRef.current?.setFocusPoint({ x: normX, y: normY });
         poseBridgeRef.current?.resetSmoothing();
+        liveTrackRef.current?.clear(); // another player
         // Paused: re-run detection on this frame so the pose snaps immediately
         // (the play-loop is idle while paused, so the new focus would otherwise
         // not reach the worker until the next play/seek).
@@ -9877,9 +10073,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       if (mcResizingRef.current && isDraggingRef.current) {
         const r = mcResizingRef.current;
         const scr = getPosFromPointerEvent(e); // screen space, like the column itself
-        // Diagonal drag: right/down enlarges. Scale range 0.6×–2.5×.
+        // Diagonal drag: right/down enlarges. Scale range 0.4×–2.5×.
         const delta = ((scr.x - r.startX) + (scr.y - r.startY)) / 2;
-        mcScaleRef.current = Math.max(0.6, Math.min(2.5, r.origScale + delta / MC_BASE_W));
+        mcScaleRef.current = Math.max(MC_MIN_SCALE, Math.min(2.5, r.origScale + delta / MC_BASE_W));
         renderDirtyRef.current = true;
         return;
       }
@@ -9894,10 +10090,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           if (mcTapRef.current && Math.hypot(dx, dy) > 6) mcTapRef.current.moved = true;
           // Kept inside the canvas, black bars included (lib/drawingTools.ts clampColumnPos); the generated video keeps it inside the frame.
           const cW = cssW(canvas), cH = cssH(canvas);
-          const n = measurementColumnRef.current?.length ?? 0;
-          const sc = mcScaleRef.current;
-          const mW = Math.round(MC_BASE_W * sc);
-          const mH = n > 0 ? n * Math.round(22 * sc) + Math.round(28 * sc) : Math.round(48 * sc);
+          const { w: mW, h: mH } = dataColumnSize((measurementColumnRef.current?.length ?? 0) + (columnInVideoRef.current ? LIVE_ANGLE_ROWS.length : 0), mcScaleRef.current);
           mcPosRef.current = clampColumnPos(
             { x: mcDraggingRef.current.origX + dx / cW, y: mcDraggingRef.current.origY + dy / cH },
             { w: mW, h: mH }, { w: cW, h: cH }, videoBoundsRef.current,
@@ -10222,7 +10415,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         const tap = mcTapRef.current;
         mcTapRef.current = null;
         if (tap && !tap.moved) { columnRowPressRef.current({ x: tap.x, y: tap.y }); }
-        else onMeasurementColumnDrag?.(mcPosRef.current);
+        else if (!columnInVideoRef.current) onMeasurementColumnDrag?.(mcPosRef.current);
         try { (e.target as HTMLCanvasElement).releasePointerCapture(e.pointerId); } catch { /* noop */ }
         return;
       }

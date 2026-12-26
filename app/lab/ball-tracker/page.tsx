@@ -188,7 +188,7 @@ export default function AiAnalyticsLab() {
       {analysis && (
         <>
           <p style={{ fontSize: 13, opacity: 0.8 }}>
-            {analysis.frames.length} frames at {analysis.fps.toFixed(0)} fps · analysed in {(analysis.ms / 1000).toFixed(0)} s (ended at {analysis.rate}× speed, skeleton {analysis.poseMs.toFixed(0)} ms/frame) ·
+            {analysis.frames.length} frames at {analysis.fps.toFixed(0)} fps · analysed in {(analysis.ms / 1000).toFixed(0)} s (ended at {analysis.rate}× speed, skeleton {analysis.poseMs.toFixed(0)} ms/frame, ball model {analysis.heatMs ? `${analysis.heatMs} ms/picture` : 'not used'}) ·
             {' '}<b>{analysis.shots.length}</b> shots, <b>{analysis.result.segments.length}</b> ball flights, <b>{analysis.result.events.filter((e) => e.kind === 'bounce').length}</b> bounces
             {analysis.cameraMoves > 0 && <> · {analysis.cameraMoves} frames skipped for camera movement</>}
           </p>

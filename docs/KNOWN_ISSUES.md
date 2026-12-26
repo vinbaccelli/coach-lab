@@ -2808,3 +2808,414 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Fixes.** (1) `lib/analytics/ball/colorBlob.ts` `ColorBallFinder` finds the ball by its yellow-green colour (round, ball-sized, not static for 12+ frames) and joins the other finders in `runAnalysis.ts`: the finders now offer the ball in 98%. (2) `lib/analytics/ball/ballPieces.ts` chooses the ball's pieces as ONE object (weighted interval scheduling of quality x duration; quality = confidence x colour/score x moves x not-crawling); used by `bestPieceAt` (Fix bar guess), `ballTail` (generated trail) and the Fix drawing.
 **Measured (offline harness, IMG_3904, not a phone).** Track on the ball: 45% -> 96.4% (318/330, wrong 1, none 11). **Caveat: tuned and measured on this ONE clip**; the other clips were not re-measured with the offline harness. Tests: tests/ballPieces.test.ts.
 **Also (same day).** The ball's trail is now 1 s behind the ball only (`TAIL_MIN_SEC = TAIL_MAX_SEC = 1`, effects.ts). That makes tests/aiAnalyticsIntegrated.test.ts:207 fail (it pins the old long tail): reported to the architect under Rule 8, NOT edited.
+
+## 106 — Net clearance marking: after the 6th mark the 7th could not be placed (the 6th followed the finger)
+**Symptom (reported 2026-12-19, iPhone, Precision on).** After placing mark 6 (net, right post at the floor), every touch for mark 7 (far baseline, left corner) moved mark 6 to the crosshair instead.
+**Root cause (code).** `CourtMarkDialog.tsx` onDown: while marks were still to be placed, a touch whose crosshair was within 16 px of the mark just placed grabbed it to drag. With Precision, a new one-finger touch starts the crosshair where the last one was, i.e. right on that mark.
+**Fix.** `lib/analytics/calibration/markGrab.ts` `markToGrab`: with Precision on, a new touch never grabs a placed mark while marks are still to be placed (adjust via the list or Undo). Mouse / Precision off and the "all placed, drag to adjust" step are unchanged. Test: tests/courtMarkGrab.test.ts. Not tested on a phone yet.
+
+## 107 — AI Analytics skeleton missing or squashed on wide shots (small player)
+**Symptom (reported 2026-12-19, generated video of IMG_6664).** The skeleton was often absent, and when drawn the legs were squashed upward (ankles at the knees, player circle at chest height).
+**Root cause (measured).** The skeleton model ran on the whole 1280x720 picture; a player about 300 px tall is small for it. Same model and settings in Chromium on 60 frames: player found in 36, several of those with every joint on the upper body; smoothing then blends those into neighbouring frames.
+**Fix.** `lib/mediapipePose.ts` `detectLockedPoseInCrop` + `poseCropBox`: once the player is found, the model runs on a square crop around them (2.4x shoulder-to-ankle height, 512 px), falling back to the whole picture when the crop shows nobody; the box is dropped after 0.5 s without a good pose. Used by AI Analytics (`runAnalysis.ts`) only; AI Track / AI Detect / live skeleton unchanged.
+**Measured.** Offline frames: found 36/60 -> 56/60 (the 4 misses before the first sighting), the squashed frames come out right. Whole app in headless Chromium, 10 s of IMG_6664: time with a skeleton 58% -> 87%; aligned at all 10 sampled times where drawn (before: 3 of 6 drawn were squashed); skeleton time per sample 521 -> 508 ms (no slowdown). Not tested on a phone yet.
+
+## 108 — AI Analytics: skeleton disappearing / not following the player; data column could not be moved
+**Symptom (reported 2026-12-19, iPhone, generated video of IMG_6664).** Even after 107 the skeleton kept disappearing and the Spotlight was not always on the player; the data column could not be moved or resized.
+**Root causes.** (1) AI Analytics made its own quick skeleton while it played the video for the ball (0.25x, fewer pose samples than frames, and the generated video only drew a pose within 0.1 s of a sample), separate from AI Track, the frame-exact pass the coach knows works. (2) Running AI Track for AI Analytics on this clip first gave nothing: AI Track picks its engine from ONE probe on the first frame; the small far player was not found there, so the pass fell back to MoveNet, which only collects while the on-screen skeleton is on (kept 0 poses, measured). (3) Data column: in `Canvas.tsx` the Fix-the-ball picker took a tap before the data column's hit test (code order; not reproduced in a browser).
+**Fixes.** (1) Analyze now runs AI Track over the section at the chosen speed (new Speed row: 0.1x = max, 0.25x = balanced, 0.5x = fast, like AI Track), then the ball pass reads AI Track's poses at every frame (`runAnalysis` `poseAt`; the ball pass reads at the chosen speed, slower only if the device lags: `analysisRates`). Skeleton, Spotlight, shot detection and the body filter all use them. (2) For AI Analytics only, the pass uses MediaPipe whenever its model loads (`precisionModelReady`, `engineByAvailability`); the toolbar's AI Track is unchanged. (3) The data column is hit-tested before the picker.
+**Measured (headless Chromium, desktop CPU, 10 s of IMG_6664, Speed 0.5x).** AI Track 295 frame-exact poses (294 from a crop around the player); skeleton present at 101 of 101 time steps of 0.1 s (before: 58), aligned with the player at all 12 sampled times. Cost: the AI Track step took 197 s for 10 s of video on this CPU (0.1x = heavy model + flip test, several times slower). Not tested on a phone; the data column fix not tested in a browser.
+
+## 109 — AI Analytics: tail too thick, no Undo for bounce/contact on the phone, height on few flights, no placement map
+**Reported 2026-12-19 (iPhone, IMG_6664).** (1) The ball line was too thick and hid the ball, also while fixing it. (2) Bounce and Contact (and their Undo) were in the side panel, which folds away on a phone; no "No contact here", no forehand/backhand with a contact. (3) Max height showed on only 2 flights: it needs a hit AND the bounce after it, and only 5 hits were found in 45 s. (4) The placement map never showed: the 18 court marks were placed through Net clearance, which switched on only that effect.
+**Fixes.** (1) `drawTail` thinner (comet 0.6-2.6 px, ring 10 px, dot 2.5 px, little glow); on the analysis screen (`makeAnalyticsOverlay` view 'screen') it is drawn at 40% with no dot, and the Fix overlay (`drawFix`) is thin at 55%; the generated video ('video') draws it normally. (2) One Fix bar on the picture: Ball / Bounce / Contact, one Undo, No ball / No bounce / No contact here (`markNoShot`, `ManualBall.noShots`), Forehand / Backhand going with each contact (and setting the shot at the frame). (3) `rallyInsights` `arcs`: the height of every flight with two known ends (bounce to bounce, bounce to hit, hit to hit) from its flight time (`apexBetween`). (4) Enough court marks switch the placement map on; the stats panel and placement map are drawn only in the generated video.
+**Checked.** Chromium (desktop): the bar's three tools, a backhand contact added, removed with No contact here, brought back with Undo; a bounce added and undone; the analysis screen shows the faint tail and no panels. Tests: tests/fixBarArcs.test.ts. Not checked: a generated video with the new panels/map, any phone. Open: hits found automatically are few, and the backhand reading is often wrong (user, 2026-12-19).
+
+## 110 — Data column could not be placed before Generate; far-court ball rarely found
+**Data column (reported 2026-12-20).** "Include the data column" only added the column to the generated video, at its default place: unless the skeleton had been switched on in Metrics, there was no column on the picture to move. Dragging it was not the problem (moved fine in Chromium with mouse, touch, Precision on/off, Fix the ball open/closed, emulated iPhone 13). Fix: switching "Include the data column" on shows the column on the picture at once (and off hides it again if this switch opened it), so it can be moved and sized first; the video uses its place. Checked in Chromium: shown on switch, dragged, hidden on switch off.
+**Far-court ball (measured 2026-12-20, IMG_6664, 16 far-court ball positions marked by hand).** The finders offered the ball in 5 of 16 (within 2 frames, 10 px) and the chosen track was on it in 4-5 of 16. Causes: the ball is 3-4 px and pale (e.g. RGB 196,208,149), so the colour finder rejects it, and at the 640-wide detection picture it is below every size minimum; reading at 1280 wide alone did not help (5 of 16). Experiment (not shipped, `lib/analytics/ball/smallBall.ts`, uncommitted): a full-resolution pale-and-moving blob finder offers it in 10 of 16, but adds 12-24 candidates per frame (mostly the near player's clothes): with the near half of the picture left out the track is on the far ball in 9 of 16, without it IMG_3904 drops 94.5% -> 92.1% and a no-ball clip draws a ball 57% -> 85% of the time. Next: leave out the followed player's body (from the skeleton) instead of a fixed line, label far-court candidates and retrain the verifier with them, then re-measure on all clips.
+
+## 111 — AI Analytics: frozen skeleton on the phone
+**Symptom (reported 2026-12-20, iPhone, two tries).** The skeleton and the player circle stayed in one pose and place, beside the player, while the video played (screen recording: the same pose at every second sampled).
+**Root cause (code; why the phone's AI Track pass found the player so rarely is not yet known).** AI Analytics read AI Track's skeleton with `getBakedPoseAt`, which snaps to the nearest sample across any gap. When the pass kept only a few samples, that one pose was returned for every frame of the analysis.
+**Fix.** `Canvas.getBakedPoseNear(t, 0.12)`: a pose only where the pass has a real sample within 0.12 s; elsewhere none (no frozen skeleton). The panel now says how much of the clip has a skeleton ("skeleton on N% of frames") and warns below 50%, so the next phone run tells us what the pass found. Also: the Fix bar no longer mentions the removed "Ball is wrong here" button. Checked in Chromium (10 s of IMG_6664, 0.5x): skeleton on 100% of frames, aligned. Not checked on a phone.
+
+## 112 — AI Analytics: heights from one bounce to the next spanned hits nobody saw
+**Symptom (the user, 2026-12-21).** The 2026-12-19 rule drew a height for every flight between two known ends, bounce to bounce included. A player can volley, and the other player's hit between two bounces is usually not seen from behind, so a "bounce to bounce" flight could contain a hit and its height was then wrong. The user asked instead for the highest point of each crossing, one height on every change of direction (near side to far side, far side to near side).
+**Root cause (code).** `rallyInsights` `arcs` paired every two consecutive known events (hits and bounces) and treated the time between them as one gravity flight, whether or not a hit could have happened in between (`apexBetween((B.t - A.t) / k, ...)` on bounce -> bounce).
+**Fix.** `lib/analytics/crossings.ts` `crossingHeights` (RallyStats `crossings` replaces `arcs`): a crossing runs from one change of direction to the next (the skeleton's shots, the contacts placed with the Fix bar for either player, tracker deflections of 60 degrees or more); hits alternate between the players, so two hits in a row by the followed player mean the other player's hit was not seen. A crossing's height is the highest of its flights with both ends known (hit -> first bounce, last bounce -> next hit, or hit -> hit for a volley of at most 0.9 s); never across an unseen hit. Around an unseen hit, a bounce goes to its crossing by its side of the net (court or net marked) or else by timing; one that fits neither is left out. A crossing whose start was not seen gets a height only with the court marked (3D fit of the ball seen in its last 0.6 s, `source: '3d'`). Whose hit a Fix-bar contact or a tracker deflection is: the followed player's when their skeleton swings then (racket wrist >= 3 torso lengths per real second within 0.3 s), else the players take turns. Not by place in the picture: in Chromium on IMG_6664 the near player's body box covered the far player, so a far contact was read as the near player's (first version, fixed the same day). When the ball was not tracked in a flight (a far ball, or a flight the user marked by hand) the height is still shown, labelled on the line between its two ends. After the last known hit, or around an unseen hit, a bounce of unknown side more than 1.8 s after the hit is not used (`FIRST_BOUNCE_MAX_S`). The video, the stats card (HIGHEST) and `topHeightM` read the crossings. Tests: `tests/crossingHeights.test.ts` (11).
+**Cost (measured, this machine, 30 s rally, 20 hits, `rallyInsights` per call).** No marks: 0.4 -> 0.3 ms. Court marked and none of the other player's hits seen (the worst case, one 3D fit per crossing): about 2x, 73 -> 150 ms and 97 -> 190 ms in two runs. It runs once per analysis and per Fix-bar change (memoised in AiAnalyticsPanel), not per frame.
+**Runtime check (Chromium, IMG_6664 16-26 s, no marks).** Analysis ran with no page errors. The tracker's only bounce was 0.03 s after a hit (the racket), so no crossing had a height on its own, as with the old rule. A far contact and its bounce placed with the Fix bar gave the crossing "↑ 1.2 m", drawn on the picture. Not checked on a phone.
+**Left as it was (known, pre-existing).** A contact the user adds for the OTHER player (Fix bar, Contact) is numbered and counted as one of the followed player's strokes ("#2 FH" in the runtime check), so it also enters the FH/BH counts. Proposed fix: mark such contacts as the other player's (not numbered, not counted), using the same swing rule. Needs approval (it changes the stroke counts).
+**Left as it was (known, low).** The per-shot "peak" in the panel (`ShotInsight.maxHeightM`) still uses the shot's flight to the first bounce before the next detected shot. When the far bounce and the other player's hit are both missed, that can use the bounce on the player's own side (a 2 s "flight") while the video shows no height for that crossing. Proposed fix: read the shot's peak from its crossing; it changes pinned per-shot tests, so it needs approval.
+**Open test findings (Rule 8), not edited, waiting for the user's written approval of the new expectations.** (1) `tests/fixBarArcs.test.ts` "rally arcs: the flight from one bounce to the next gets its own height" fails (it asserts the removed bounce-to-bounce height; `arcs` no longer exists, so tsc reports TS2339 there too). (2) `tests/crossingHeights.test.ts` "the user marks the other player's hit with the Fix bar…", its second assertion "player, player, player…" expects 0 crossings and gets 2: it pinned the first version's rule (a contact on the followed player's body is theirs), replaced by the swing rule above after the Chromium check.
+**Class of mistake.** Treating the time between two observed events as one free flight without checking that nothing (a hit) could have happened between them.
+
+## 113 — Hits not counted from behind; backhands read as forehands (FIXED 2026-12-23, not checked on a phone)
+**Measured 2026-12-21 (Chromium, AI Analytics at 0.5x, AI Track skeleton, own clips; every detected swing labelled by eye from crops).**
+- Forehand/backhand: IMG_6705 5/5, IMG_6768 6/6, IMG_6664 16-26 s 2/2 forehands read correctly. All three clips are forehand-only, so the backhand misreads the user reported cannot be measured yet. Needs: a clip of the user's own play with backhands (and the Fix-bar FH/BH corrections as labels).
+- Hits counted: IMG_6768 has 6 real forehands but only 1 was confirmed by the ball (5 stayed "swing?", n = 0); IMG_6705 5/5 confirmed. Offline the incoming ball reaches the racket in a short piece (e.g. 5.33-5.48 s ending 41 px from the wrist at the 5.50 s swing), and the verifier drops the earlier part of the incoming flight (found only with the verifier off). In the app run no piece was there. Not fixed: needs a measured change to the verifier or to ballConfirm, checked on all clips.
+**2026-12-23, root cause and fix (part of the approved plan for 118).** The statement above that these clips are forehand-only was WRONG: looked at hit by hit, IMG_6768 has 5 forehands and 7 backhands, IMG_6705 has 6 forehands and 5 backhands.
+- **Why hits were missed:** a stroke needed a fast racket wrist in the skeleton (6 torso lengths per second). Filmed from behind the body hides the wrist at most hits (score 0.01-0.5, or 3-5 torso lengths per second), so no swing was seen.
+- **Fix** (`lib/analytics/shots.ts` `ballHits`): in real time, the ball turning at racket speed beside the player (`track.ts` `racket`), or a flight that starts there and leaves fast, is a stroke; a swing with the ball leaving right after it counts too. The side is where the ball was last seen coming in, against the body's middle and the HIPS' direction (the skeleton swapped the shoulders for 2.6 s on IMG_6768). The body's place is filled in across skeleton gaps up to 1.3 s.
+- **Landing** (`rally.ts`): a bounce on the hitter's own side later than 1.2 s is the other player's ball, not this shot's landing; a ball up to 2.5 m long that the player got back was in (far depth is right to about 1 m); a wide ball stays out.
+- **Speeds are off by default** (also on the stats card) until they are checked against a radar: more landings would have made them appear, one of them 6 km/h.
+- **Measured (skeleton from the app in Chromium, ball offline, every hit looked at):** 
+
+| Clip | Real strokes | Counted before -> now | Right side now | Counted twice / not a stroke |
+|---|---|---|---|---|
+| IMG_6768 (the rules were made on it) | 12 | 2 -> 12 | 12 of 12 | 0 |
+| IMG_6705 | 11 | 2 -> 9 | 9 of 9 | 0 |
+| IMG_6664 | 18 | 10 -> 15 | 14 of 15 | 0 |
+| IMG_3904 (never looked at while making the rules) | 8 | 7 -> 8 | 8 of 8 | 0 (before: 1) |
+
+IMG_6705 and IMG_6664 were looked at after the first version and led to four corrections (where the ball was last seen coming in, only pieces that are the ball, a reach of 2.5 torso lengths, 0.9 s between two strokes), so they are not untouched tests either. Missed: the ball not seen around the hit.  IMG_3904 is the one untouched test: only forehands, and the old rule already counted 7 of its 8; its one stroke counted twice (a bounce taken for the contact) was fixed after it.
+
+## 114 — Few heights between the players' strokes (back view)
+**Symptom (the user, 2026-12-22, generated IMG_6664 video).** Many crossings between the two players' strokes showed no height.
+**Root cause (code).** A crossing's height from the flight time needs its hit AND the bounce after it (or the next hit for a volley). From behind, the far-court bounce is rarely detected (KNOWN_ISSUES 110, BALL_BASELINE E5), so the followed player's crossings had no height; the 3D fit was only used for crossings whose start (the other player's hit) was not seen.
+**Fix.** `crossings.ts` `by3dAfter`: with the court marked, a known hit whose bounce was not seen gets its height from the 3D fit of the ball seen in the first 0.6 s (else 0.35 s) after it: one gravity arc, going away from the hitter, starting at racket height, top inside the seen part or up to 0.35 s after it. Without the court marked there is still no number (the panel now says "mark the court: a height on every crossing"). Test: `tests/crossingHeights.test.ts` (simulated back-view shot, 1x and 4x slow motion: within 5 cm).
+**Cost.** `rallyInsights` worst case with the court marked (30 s rally, 20 hits, nothing else seen) 155 -> 184 ms on this machine; no marks unchanged (0.3 ms). Once per analysis / Fix change, not per frame. Not checked on a phone.
+
+## 115 — The new ball detector marks wrong things as the ball on courts it has not learned (clay)
+**Measured 2026-12-22 (offline, own clips).** IMG_1460 and IMG_6490 (clay, almost no ball in play): a version that had not seen the clip drew a ball at 57 of 158 and 134 of 315 moments (the older finders: 21 and 147). Mostly shirt logos, signs, small objects on the court. On blue hard courts (4 clips, each unseen) about 90% of the shown positions were right.
+**Root cause.** Training footage is almost all blue hard court; the two clay clips teach what is not a ball there, but contain almost no ball in play.
+**2026-12-23.** First labelled clay rallies: clearly better on the same court (E9: about 25% -> 37% of all moments right on the unseen half), no gain yet on a clay court it has not seen. Not in the app yet.
+**Proposed fix.** Labelled rallies on clay, green and indoor courts (back view); and leaving out places on the followed player's torso (skeleton). Severity: medium (wrong balls drawn on such clips; the Fix bar can correct them).
+**Not known:** speed on a phone (the app measures it and falls back; docs/BALL_BASELINE E8).
+
+## 116 — AI Analytics on the iPhone: the skeleton is frozen for the whole clip, the map stays empty (FIXED, not checked on a phone)
+**Symptom (the user, 2026-12-22, generated IMG_6768 video).** One pose for 31.7 s beside the moving player; the placement map had no dots. The ball track was right.
+**Evidence.** Three joints measured every 0.2-2.4 s in the video stay within 1.5 px, but the angles in the data column change by 1 degree and the player circle (drawn only where a pose exists within 0.1 s) is there throughout. So the pass stored a pose at every moment, all from the same picture. It is not 111 (one pose held across a gap).
+**Root cause.** AI Track's pass steps the page's video by seeking, and on this phone the picture it reads can stay the same while the time moves (known from 061 round 4 and 069; why WebKit does this is not known). The Metrics export refuses such a track (`checkAnalyzedTrack`, `lib/exportOverlay.ts`); AI Analytics (`AiAnalyticsPanel.tsx` `analyze`) uses it unchecked. The panel's "skeleton on N% of frames" counts poses, so it read high. The map draws only the landings of the followed player's shots, and shots need a moving skeleton: no shots, no dots.
+**Fix (approved 2026-12-22).** `lib/analytics/frozenPicture.ts`: while AI Track runs, the panel looks at the page's video (64 px grey copy, every 0.12 s); 6 looks in a row at different times with the very same pixels = frozen: the pass is stopped. A stored skeleton that moves under 2% of its size over 3 s or more is refused too. Then the track is dropped (`Canvas.dropBakedRange`, so the video cannot fall back to it) and the ball pass detects the skeleton from its own playing video at the chosen quality; the panel says so. The map also shows bounces that belong to no shot of the player as small white dots (`RallyStats.otherBounces`). Tests: `tests/frozenPicture.test.ts`, `tests/rallyInsights.test.ts`.
+
+## 117 — The court lines are off when the real (doubles) net posts are marked (FIXED)
+**Symptom (the user, 2026-12-22).** The drawn lines lie beside the marked ones, about 20 px at the left.
+**Root cause.** `NET_POST_OFFSET` = 0.914 m outside the SINGLES line (singles sticks), while the dialog asks for "Net, left post". The usual posts stand 0.914 m outside the DOUBLES line (2.286 m from the singles line).
+**Evidence.** Real positions read from IMG_6768: with the outer posts the floor error is 26.0 px and the left sideline is drawn (182,559)-(406,350), as in the user's video; with the singles sticks of the same net 2.6 px and (198,562)-(422,351), on the real line. Bounce places, speeds, clearances and heights from such marks are wrong too.
+**Fix (approved 2026-12-22).** `calibrateCamera` fits both kinds of post and keeps the one that agrees with the other marks (the singles sticks when the marks cannot tell, for example 4 floor marks of which 2 are posts). Test with the real places of IMG_6768: `tests/cameraCalibration.test.ts`.
+
+## 118 — AI Analytics: the placement map stays nearly empty although the ball is tracked
+**Reported 2026-12-23 (iPhone, generated IMG_6768 video).** "The ball placement map only showed a dot once or twice." In that video: 6 small white dots by the end, no coloured one (no shot of the player got a landing), 5 strokes counted, none after about 14 s although the rally goes on.
+**Measured (offline, detector in the app + tracker; every turn checked by eye).** Near-side bounces the ball track runs through / reported as a bounce: IMG_6768 11 / 4, IMG_6664 5 / 3, IMG_6705 3 / 2, IMG_3904 6 / 5: 14 of 25. Two racket hits were called a bounce (IMG_6768 20.03 s, IMG_6664 29.51 s).
+**Root causes (code).** (1) `lib/analytics/ball/track.ts` ignores a turn when the ball travels less than `minPieceTravel` (20 x noise, about 35 px) on either side; a ball hit soon after its bounce travels 15-34 px. The rule is there for slow motion (16 false hits in one stroke). (2) `eventBetween` calls every falling-then-rising turn a bounce and never compares the speeds. (3) The player's own landings are on the far side, where the bounce is a tiny kink inside one smooth piece: almost never found. (4) Strokes: see 113. (5) `drawPlacementMap` draws other bounces at 0.32 m, about 4 px in a 720p video.
+**Fixed (approved 2026-12-23), strokes still open.** `track.ts`: (a) a short piece counts when the turn itself is fast (at least 0.2 picture diagonals per second), and two pieces may share a frame or two; (b) `eventBetween`: a ball that rises slower than it fell came off the ground, faster = off a racket; (c) `smallTurns`: on the far court the turn is read from the measured places, one curve before and one after, also across a break of up to 0.2 s; two bounces in a row at the same end = the ground, then the racket; (d) `ballPieces.ts` `ballTurnsOnly`: small turns count only on the piece that is the ball; (e) bigger dots with a dark edge.
+**After (offline, same four clips, every bounce checked by eye).** Near side 29 of 29 real bounces the track runs through (17 before: four were missing from the first count), no racket hit called a bounce (3 before). Far side: 17 found, all 17 right by eye (about 1 before). IMG_6768: 20 bounces, all 20 on the court map (6 dots in the user's video). The tracker takes 0.4 s for 1712 pictures.
+**Limits.** The rules were made on these clips; the clay clip from behind (mostly serves) has no near bounce to test them on, and a serve's hit is still called a bounce there (the map leaves out a bounce at a counted stroke). A far dot is right to about 1 m: 2 px in the picture are 0.6 m. A bounce with fewer than 5 sightings of the ball on one side stays missing.
+
+## 119 — AI Analytics: the data column looks small on the phone and big in the generated video
+**Reported 2026-12-23 (iPhone).** The user made the column smaller; the video showed it big (36% of the width, 48% of the height, under the placement map, which hides its numbers).
+**Reproduced (Chromium, iPhone 13 profile).** The width is kept (30% of the picture on the screen and in the video). The height is not: on the screen the column is an empty one-line box (100 x 32), in the video it has four rows (100 x 79).
+**Root causes (code).** The screen shows the live column, empty before Generate, while the video adds the four joint-angle rows (`liveColumnRows`). The smallest size is 0.6 x 150 px, 27% of a 330 px phone picture. The column and the map are both placed top right and nothing keeps them apart.
+**Fixed (approved 2026-12-23).** While the column is included in AI Analytics, the screen shows the video's column: its rows, inside the picture, clear of the map and the stats card (`placeColumn`, one function for the screen and the video; Canvas prop `columnInVideo`, live mode only, display only). It starts on the left at about a quarter of the picture's width, keeps its own place and size apart from the Metrics column, and goes down to 0.4 x (18% of a phone's picture).
+**Also found.** The + and - buttons right under the column took the touch meant for its resize corner; under a narrow column they now start 22 px lower. The user also found them huge (44 px squares beside a 79 px column): they are 20 px round buttons now, with an invisible 34 x 40 px touch area, on every phone column.
+**Checked.** Chromium, iPhone 13 profile: shrink (24% to 21%), enlarge, move, Generate: 21% of the picture on the screen and in the video. Not checked on an iPhone.
+
+## 120 — AI Analytics: bounces are missed when the camera is high or the video has 30 pictures a second (FIXED, not checked on a phone)
+
+**What.** On a comparison video of another court (640x360, 30 pictures a second, camera high behind the baseline) the ball model saw the ball at 21 of 24 near-side landings, but only 7 became bounces, so the map stayed nearly empty.
+**Why.** A ball coming towards a high camera goes on DOWN the picture after its bounce, only slower. `eventBetween` and `smallTurns` (lib/analytics/ball/track.ts) both waited for it to rise, so it was called a deflection or nothing. At 30 pictures a second the pieces around a bounce are also only 3 to 5 places long.
+**Fix.** In free flight a falling ball never slows its way down the picture, and the near player's racket sends it up. So a fast fall that keeps at most 60% of its speed from one picture to the next is a bounce (`TOWARD`, `towardBounces`). It must be seen for 0.06 s on both sides, go on moving, and lie on the piece that is the ball.
+**Measured.** That video: 16 of 24 near-side landings (was 7), median 0.35 m from the other app's dots, no more bounces without a dot than before (4). The four back-view clips: the 29 known near-side bounces still 29, two more real ones found (looked at by eye), none wrong, strokes unchanged. The rule was tuned on these same videos.
+**Still open.** The far side of that court: the model sees the ball at 7 of 26 landings (training on other courts, docs/BALL_BASELINE_2026-12-17.md). Speeds from 30 pictures a second are not usable (0.5 to 3 times the other app's).
+
+## 121 — AI Analytics: the ball trail is drawn where there is no ball (FIXED in part, not checked on a phone)
+
+**What.** The trail also showed fans' balls, shoes, a coach's racket, and straight lines guessed across places where the ball was lost.
+**Measured, judged by eye without knowing the source.** The wrong places were nearly all on pieces that were short or full of holes and led nowhere, or were filled in across a hole of more than 0.08 s (right 38 times, wrong 47).
+**Fix.** The checker, `sureBall` (`lib/analytics/ball/ballPieces.ts`): of the pieces that may be the ball, one stays when a ball could have come from the piece before it and gone on to the next, or when it is long, well seen and moving. Places filled in across a long hole are left out and `ballTail` draws no line across them. A turn goes when nothing near it is left. What the user placed is never touched. Strokes are still read from everything the tracker found, so they do not change.
+**Measured after** (right / wrong places shown): see docs/BALL_BASELINE_2026-12-17.md, "The checker". The 29 known near-side bounces of the four back-view clips are all kept.
+**Still open.** 5 to 7 of 100 places shown are still wrong on blue courts, 10 of 100 on the green court. The trail has more gaps than before: on purpose.
+
+## 122 — AI Track: pieces of the skeleton are missing, and shoulders and arms change sides after a hole (FIXED, not checked on a phone)
+
+**What.** On a busy or slow device the skeleton had holes, and after a hole left and right shoulders and arms could stay swapped for seconds.
+**Measured** against 164 pictures labelled by hand (share of joints within 10% of the player's height): in the app's run wrists 75%, elbows 81%, shoulders 88%, wrists swapped in 10 of 64. The same detector given every exact picture: 96%, 98%, 98%, none swapped. So most of the errors came from the app's run, not from the detector.
+**Why.** (1) `seekTo` in the AI Track pass (`app/analysis/page.tsx`) stopped waiting after 300 ms. A seek took 130 to 1,127 ms here; detecting before the picture is there finds nobody, and the sample was lost. (2) Step 1 of `validateTrack` (`lib/skeletonValidate.ts`) compares left and right with the previous sample, also when that was seconds ago; a player who turned in between came back with swapped sides, and every later picture was compared with that one.
+**Fix.** (1) It waits on while the video is still seeking, at most 3 s, and only the usual 300 ms once three pictures in a row never came (`lib/trackSeek.ts`); a picture that is there is taken as before. (2) No comparison across more than 0.12 s, the limit the other checks already use.
+**Also.** The Analyze button said "0%" during the whole skeleton step; it shows the real percentage now.
+**After**, the whole app run on IMG_6705 (Chromium, the machine just as busy), 80 labelled pictures: holes over 0.12 s 8 to 0 (2.7 s of 28.1 s lost to none); within 10% of the player's height: shoulders 82 to 98%, elbows 77 to 98%, wrists 83 to 98%, hips 97 to 99%; swapped wrists 6 of 38 to none, elbows 11 of 55 to none, shoulders 14 of 71 to 2 of 75. Strokes counted 3 to 9, all 9 real by eye and at the contact; at least two more look missed (about 10.2 s and 17.6 s, judged by the rhythm, not looked at). The ball rules changed too between the two runs, so the strokes are not the skeleton's doing alone. The pass takes longer where pictures come slowly: about 0.6 s a picture here.
+
+## 123 — AI Analytics: bounces on the far side are missed when the ball is hidden as it lands (FIXED in part, not checked on a phone)
+
+**What.** On the comparison video (another court, 640x360, 30 pictures a second) the best ball models see the ball at 17 of 26 far landings, but only 2 became bounces.
+**Why.** The far ball disappears behind the net or against the white line as it lands, often for 0.2 to 0.3 s; the rule joined at most 0.2 s and wanted five places on each side, which is twice as long at 30 pictures a second as at 60.
+**Fix (`lib/analytics/ball/track.ts`).** (1) `lostBounces`: it came down, was lost for up to 0.3 s, and goes up again; carried on, both paths lead to the same place at the same moment, in the same direction. The place comes from curves: straight lines put it about 10 px too high. (2) `smallTurns` counts time, not pictures: three places at 30 a second, if the ball is fast and was seen in a good part of the pictures (`dense`).
+**Measured.** That video with the two models voting: 24 of 50 landings (19 before), far side 6 of 26 (2 before), each within 0.8 m, bounces without a dot 6 (5 before). Our four clips (live model): 11 more bounces (21 to 32 besides the 29 known ones), all 11 real by eye, typically 2 px from the lowest place seen; the 29 known near bounces, the racket hits and the strokes unchanged. No new bounce on CLAY_back.
+**Still open.** A deep ball is hit at once by the far player, so there is no "down and up" to see.
+**Tried and dropped.** Calculating the landing from the flight and the marked court: 7 m off in the middle case (gravity only), 8 m with air resistance and topspin, 6 m with the start fixed at the near baseline. One camera behind the court cannot tell lower and nearer from higher and farther well enough at this picture size.
+
+## 124 — AI Analytics: a shirt badge, a white shoe or yellow shorts shown as the ball (FIXED, not checked on a phone)
+
+**What.** On IMG_6490 most places shown while no ball was in play were the round badge on the player's sleeve; on IMG_6705 yellow shorts, on IMG_3904 a white shoe.
+**Why.** To a detector that looks at 40 pixels these are small bright round things that move, and the tracker saw a smooth path: the player's.
+**Fix (`lib/analytics/ball/ballPieces.ts`, `ridesOnBody`).** A piece that keeps its place next to one joint (within 5% of the player's height, at least 4 pictures with a skeleton) is not the ball. Hands and wrists are left out: a ball held or tossed is a ball.
+**Measured.** Pieces on the body stay within 1 to 4% of the height; real balls on the four own clips never below 7%. IMG_6490 with the app's skeleton and the new network's places: 3 of 12 pieces are on the body, all three badges; the flights of real balls stay. Older ball finder: IMG_6705 loses two pieces, both shorts; IMG_3904 one, a shoe; IMG_6664 and IMG_6768 none.
+**How it was tested.** The test browser here has no graphics chip, so inside the app it uses the older ball finder (the new network would need more than 250 ms per picture). The new network was run outside the browser and its places joined with the app's own skeleton, tracker and checker.
+
+## 125 — Ball training: labels one picture off (FIXED for the new models; training at home runs on the old labels until it is restarted)
+
+**What.** Many ball labels belonged to the picture before or after the one they were trained with: CLAY_side 70 of 81 (typically 21 px off), IMG_6664 45 of 212, part of IMG_6705 and IMG_6768.
+**Why.** Labels carry a time; the picture number was worked out as `time x 60`, but iPhone clips have a slightly uneven frame rate.
+**Fix.** Use the clip's real frame times. **The class of mistake:** never turn time into a picture number by multiplying.
+**Measured.** The same network trained from zero on corrected labels beats every earlier one (BALL_BASELINE, round 7).
+
+## 126 — AI Analytics: strokes are missed or timed up to 0.2 s off, and the other player's hits are not counted (FIXED behind a switch that is OFF)
+
+**What.** Compared with 98 contacts read picture by picture on four clips: 38 of 50 strokes of the followed player within 0.1 s, 6 wrong; on IMG_6664 half of them more than 0.1 s from the real contact. No hit of the other player is reported, so a rally has no length.
+**Why.** The moment comes from the end of a ball flight or from the wrist's top speed: both are uncertain when the ball is lost on the racket or the body hides the wrist. The sound track, which holds every hit, was not used.
+**Fix.** `lib/analytics/sound/` (docs/SOUND_HITS_2026-12-24.md), switch `SOUND_HITS_ON`, off until checked on real devices; to try it: `/analysis?try=sound` (`lib/tryFeature.ts`, remembered until the tab is closed, `?try=none` forgets it).
+**Measured.** 50 of 50 with none wrong, forehand / backhand 50 of 50, middle error 12 ms; the other player 46 of 48 with 3 wrong. The rules were written while looking at these four clips; on a clip never heard before, 9 of 9 on the first try with one wrong. CLAY_side 8 of 10 on the first try, 10 of 10 after two fixes. In the whole app in a browser on IMG_6705: 11 of 11 strokes, 10 hits of the other player, one rally of 21.
+**Still open.** Serves: 5 of 7 on CLAY_back (0 before), tuned on that one clip (docs/SOUND_HITS_2026-12-24.md, part 2).
+
+---
+
+## 127 — AI Analytics: the skeleton follows a spectator in front of the camera instead of the server (NOT FIXED)
+
+**Found:** 2026-12-24, on CLAY_back, while looking for serves.
+
+**Symptom.** In 2 of 7 scenes the skeleton sits on a spectator's head at the bottom of the picture, also when the coach tapped the server. No serve can be read there.
+
+**Likely root cause (measured on the output, not yet traced in the code).** The server is small (torso 45 px of 1280) and is lost for a moment; after a second
+without them the follow takes the biggest person again (lib/analytics/followPlayer.ts), who is the spectator (torso 90 px).
+
+**Proposed fix.** After a tap, never go to a person of a very different size or far from the last place; stay empty instead.
+
+**Severity:** medium — wrong player followed on clips filmed from the stands.
+
+## 128 — AI Analytics: marking the court by hand takes up to 18 taps (proposal behind a switch that is OFF)
+
+**What.** The placement map and the net clearance need the court and net marked by hand, point by point.
+**Fix.** `lib/analytics/calibration/findCourt.ts` proposes the marks, the coach checks them (docs/COURT_FINDER_2026-12-24.md). To try it: `/analysis?try=court`.
+**Measured.** 84 of 84 single pictures of the four clips it was made on, 0 wrong; the clip kept aside 0 of 21 sure on the blind try (right, but "not sure"), 18 of 21 after a rule for cropped clips.
+**Not checked** on a phone. Hand-held clips are followed since the second version, without net clearance.
+
+## 129 — Court marking: on an upright phone a wide clip is shown stretched (FIXED, not checked on a real phone)
+
+**What.** In `CourtMarkDialog.tsx` a 16:9 clip on a 390 px wide screen was drawn about 1.6 times too tall. Marks landed in the right place (both axes were scaled on their own), but the court looked wrong.
+**Why.** The picture's box had `height: 100%` with `maxWidth: 100%`: when the width was cut, the aspect ratio was given up.
+**Fix.** The box is sized from the room there is, by whichever side runs out first, and again when the screen turns.
+**Measured** in Chromium at 375x812, 320x568 and 812x375, a wide and a tall clip, by touch and with Precision: shape right in all six, 36 of 36 marks placed, the farthest 0.03 screen px from where it was put. **Still small:** on a phone held sideways (812x375) the buttons leave the picture 135 px of height.
+---
+
+## 130 — AI Analytics: the sound of a long match is silently missing, and reading it copies the whole video into memory (FIXED behind the switch that is OFF, not checked on an iPhone)
+
+**Found:** 2026-12-24, by the work on the match page.
+
+**Root cause.** `readSound` used `fetch(blobUrl).blob()`, which copies the whole file; on a phone that fails for a file of a few GB, and every failure
+was returned as `null` without a reason. Sections over 30 minutes were refused the same silent way.
+
+**Fix.** Only the needed bytes are read, in pieces, with a reason when it cannot be done (docs/SOUND_HITS_2026-12-24.md, part 3; `lib/localFiles.ts`).
+
+**The class of mistake:** a blob address is not a file handle. Keep the File and `slice` it. The same pattern is still in the export
+(`lib/cropExport.ts`, the whole source is loaded to copy its sound; `AiAnalyticsPanel.tsx`, the source blob for the video with effects): not touched here.
+
+---
+
+## 131 — Live skeleton: late, frozen between results, worse again on every replay (FIXED behind a switch that is OFF, not checked on a phone)
+
+**What.** With AI Track off the skeleton trails the player. In the real app at 1x it stayed unchanged on 55% of the new pictures (86% with a detector 250 ms slower).
+**Why.** (1) A result is drawn when it arrives, by wall time, although it describes an older picture (`lib/liveDisplay.ts`). (2) An uploaded video lies under the canvas, so the canvas was redrawn only when a result arrived: the prediction between results was hardly ever drawn. (3) A replay started from nothing, although every picture had been measured the first time.
+**Fix (`lib/liveTrack.ts`, `/analysis?try=live`, `?try=none` forgets it).** Results are kept by the media time of their picture; the skeleton is drawn for the picture on screen: exact when known, between two known ones, else a short damped prediction. Known pictures are not detected again. Joints fade, a lone wrong place is ignored, left and right keep their places, nothing is continued across a seek. AI Track is drawn by the time of the presented picture too. Skeleton off and on starts over.
+**Measured** in the real app (Chromium, three own clips, mean distance of the drawn joints to the body in body heights, before -> after): 1x 0.040 -> 0.038, 0.5x 0.023 -> 0.015, 0.25x 0.013 -> 0.009, 0.1x 0.010 -> 0.007, 1x played again 0.027 -> 0.009. Detector 100 ms slower: 0.109 -> 0.103, 0.059 -> 0.046, 0.030 -> 0.020, 0.015 -> 0.011, again 0.076 -> 0.017. "The body" = the detector's own track, smoothed around each picture: the detector's own mistakes are not in these numbers.
+**Limits.** Without the second video the FIRST play at 1x is smoother but hardly closer: over 100 ms and more a tennis stroke cannot be predicted (the best linear predictor fitted on our clips gains 10 to 30%).
+**Second video running ahead (`?try=live,ahead`, 2026-12-25).** A hidden copy of the clip plays two round trips ahead; its results are known when the picture comes. First play, detector 100 ms slower: 1x 0.109 -> 0.031, 0.5x 0.059 -> 0.012, 0.25x 0.030 -> 0.009; fast detector 1x 0.040 -> 0.016; 250 ms slower 1x only 0.198 -> 0.138 (skeleton missing 3.7% of the time), 0.5x 0.109 -> 0.021. It is let go when the main video stalls or loses many pictures, and not started where the pictures are known. An earlier version stalled the main video on an iPhone (docs/SKELETON_LOOKAHEAD.md): this one has NOT been tried on a phone.
+**Cost.** The skeleton is drawn for every picture; where the browser drops pictures, at most 30 times a second for 10 s (`DrawPace`). Dropped at 1x on a machine without a graphics chip, same session, 12 plays each: today 2.2%, `live` 1.5%, `live,ahead` 1.8% (0 to 21 a play, so no real difference).
+**Who is followed.** With the switch the live detector starts with the tall person near the middle who is not cut off by the lower edge (`playerLike`), not the surest one: right on 441 of 441 pictures of four clips (before 426; the 15 are IMG_6705 and one of IMG_6768). First 6 s of IMG_6705 in the app: on the player 0 of 287 before, 285 of 285 after.
+**Still open.** A second or so after pressing play the second video is not far enough ahead yet. The iPhone.
+
+## 132 — AI Analytics: on a small video (640x360) many balls are missed (IMPROVED, not checked on a phone)
+
+**What.** Clips shared in a chat are often 640x360. There a far ball is only 2-3 px wide, and our detector was trained on pictures 1280 px wide. The app gave it the small picture as it is.
+**Also wrong in our own reports:** the exam on the green court always enlarged that 640x360 film twice, the app did not. The numbers given for it (62 right, 2 wrong, 26 of 50 landings) were therefore better than what the app did (50, 1, 19).
+**Fix.** `heatScale` (`lib/analytics/ball/heatBall.ts`): when the longer side is under 960 the picture is enlarged for the detector, at most twice. Normal videos are read exactly as before.
+**Measured** (150 moments and 50 landings of a court never trained on, shipped network, outside the browser): own size 50 right / 1 wrong, 19 landings; enlarged with bilinear smoothing 61 right / 3 wrong, 24 landings.
+**Cost.** A small video now takes the detector as long as a 1280x720 one (four times the picture points).
+**The class of mistake:** an exam that prepares its pictures differently from the app.
+**Still open.** The network itself is being trained on such pictures; far landings stay the weak spot.
+## 133 — AI Analytics: hits from the court next door are taken for ours (IMPROVED behind the switch that is OFF)
+
+**Found:** 2026-12-24, in simulated matches.
+
+**Root cause.** Every hit was judged alone: nothing compared it with the other hits of the same player.
+
+**Fix.** `lib/analytics/sound/ours.ts` (docs/SOUND_HITS_2026-12-24.md, part 4). Tested on mixed sound only, never on a real second court.
+
+**Still open.** A second court as loud as ours: with a skeleton 12.5 false hits per 100, by ear alone 33 and only 73% of ours kept. The rules run only where a second court is
+proved (part 7), because on an unseen court without one they removed real hits.
+
+---
+
+## 134 — AI Analytics: the ball bounced before a serve counts as hits, so rallies are too long (FIXED behind the switch that is OFF, checked on the film where it was found; not on a phone)
+
+**Found:** 2026-12-24, by eye on an unseen court: "longest rally 18 hits" where it had about 10; also one stroke counted twice (0.29 s apart).
+
+**Root cause.** Bounces that sound like hits fitted the turn-taking of two players, and nothing said that a rally starts at the serve.
+
+**Fix.** docs/SOUND_HITS_2026-12-24.md, part 6.
+
+**Still open.** When the far player serves and the bounces sound like hits, most of them still count (105 of 129 in composed matches).
+
+
+## 135 — AI Analytics: only one player has a skeleton, a place on the court and strokes with a side (IN PROGRESS behind a switch that is OFF: not good enough on an unseen court)
+
+**What.** The other player was heard (126) but never seen: no skeleton, no forehand or backhand, no place.
+**Why.** MediaPipe's person finder does not see a player of 55-60 px, however close the crop (15 of 48 hits). Its joint step does.
+**Fix.** `lib/analytics/players/`: the engine is started on the near player, then shown the far one, so the finder is skipped. Who is who = the side of the net on the marked court. To try it: `/analysis?try=players`.
+**Measured, and what is not reliable.** docs/BOTH_PLAYERS_2026-12-24.md.
+**Blind test on an unseen court (24 December, 640x360, 21 s, by eye): not ready.** The far skeleton jumped to a line judge when the player hit beside him and stayed there for 2.8 s; nothing was drawn at 2 of 6 real far hits; 2 strokes right, 2 wrong, 4 unknown. Two of the "far hits" were ball bounces before a serve (since fixed, 134).
+**Second version (25 December), tried on made-up scenes only; the blind film has to be repeated.** Root causes, each reproduced with a person put into the owner's clips: (1) the engine takes any body in its square, and the clothes were compared as one sum, so a body put together from two people passed; (2) one refused look at the hit lost the whole part, and feet one picture line too high were "off the court"; (3) a "swing" was the speed of a trembling wrist; (4) started on the near player's back, the engine gave the far one back to front all through a clip, so every side was wrong.
+Now: whoever stands still is painted over before the engine looks, clothes count part by part, three sure pictures after a loss, a stroke needs a racket moving beside the body, else "the picture shows no swing". Lessons: a person finder needs to know who is NOT wanted; test false hits while the player RUNS, not only while they wait (26 of 44 slipped through the first rule); a canvas fed from a video keeps every whole picture in memory.
+
+## 136 — TensorFlow.js's threaded processor backend does not start in a production build (AVOIDED in the racket model; elsewhere not checked)
+
+**Found:** 2026-12-25, racket model behind `?try=racket`.
+
+**Symptom.** On a cross-origin-isolated page, `tf.setBackend('wasm')` in a production build reports "Uncaught ReferenceError: a is not defined" from a `blob:` worker and does not come up. The development server is fine.
+
+**Root cause (from the error; the library's code was not traced).** The library starts its helper threads from a piece of its own code turned into text; the build's minifier has renamed names in it.
+
+**Fault assessment.** Build and library together. `lib/racket/source.ts` switches threads off (`WASM_HAS_MULTITHREAD_SUPPORT` = false). `lib/poseWorker.ts` `initWasm` uses the same backend without that; whether it is hit there was not checked (it gives up after a time limit, so it cannot hang).
+
+**Proposed fix.** Check `poseWorker.ts` in a production build with the graphics chip off; if it fails, the same one line.
+
+**Severity.** Low: only devices without a usable graphics chip.
+
+---
+
+## 137 — AI Analytics: the sound of a short section is refused as "not this video" when the skeleton missed most strokes (FIXED behind the switch that is OFF, to be checked on the film where it was found)
+
+**Found:** 2026-12-25, on a 23 s section of an unseen court: no hits and no second player at all.
+
+**Root cause.** The proof needed finished strokes near the sounds. Also, serves had already been moved onto their click and so agreed with any sound.
+
+**Fix.** docs/SOUND_HITS_2026-12-24.md, part 8.
+
+**Still open.** Sections of 10 s with a weak skeleton are mostly still refused.
+
+---
+
+## 138 — Motion Layer: rackets cut off or lost by Auto-detect (IMPROVED behind a switch that is OFF, not checked on a phone)
+
+**Measured:** on 30 hand-traced pictures of three clips, today's route found nothing of the racket in 6 and lost more than a fifth of it in 15.
+
+**Root cause.** It works on one picture at a time, and a fast racket is a blur in a single picture.
+
+**Fix.** Our own network sees the pictures 1/12 s before and after too (`lib/stroMotionDraft/cutNet.ts`, `?try=cut`, `ml/cutout/README.md`). It replaces an outline only where both agree on the player.
+On the clip it never saw: a part missing in 0 of 10 pictures (5 before), lost in 0 (2 before).
+
+**Still open.** A wedge of court between arm and racket often stays in; clay is weaker; speed and memory on an iPhone are unknown.
+
+---
+
+## 139 — Our own skeleton lost the hitting arm in the fast part of a forehand (FIXED, switch still OFF, `?try=skeleton`)
+
+**Found:** 2026-12-25 on IMG_3904, by eye, in the app and in Node on the original film.
+
+**Root cause.** With the back turned the network names the arms the wrong way round for some pictures, and the joining followed shoulder, elbow and wrist one by one, so it changed sides in the middle of the swing.
+The exam of the training side did not show it: hardly any label fell in the 10 pictures of a swing.
+
+**Fix.** The joining follows whole arms and legs (`lib/ownSkeleton/join.ts`). See docs/OWN_SKELETON.md.
+
+**Still open.** For a few pictures around the hit the hitting shoulder sits on the other shoulder. No iPhone was measured.
+
+---
+
+## 140 — AI Analytics from behind: ball speeds and net clearances wrong or impossible although every court mark fits (FIXED for analysed videos, checked against SwingVision's numbers, not against a radar)
+
+**Found:** 2026-12-25, comparing with the speeds SwingVision shows on an unseen green court.
+
+**Root cause.** The camera's height direction was worked out from the net marks alone. They lie in one plane, so the result could be a camera that cannot exist (there: inside the court, pixels three times wider than high).
+Then a flight was fitted to pixels alone, which hardly tells distance: it could start 20 m outside the court. Where no flight fitted, "contact to bounce" sometimes took the other player's bounce: "7 km/h".
+
+**Fix.** `realCamera.ts`: a real camera (square pixels, the middle of the picture, one focal length) from 4 or more floor marks; the net marks are no longer needed. `flightLanding.ts`: the flight is tied to its landing, or to the hit when no landing was seen, with air drag and spin;
+flights that cannot be a rally shot show nothing.
+
+**Measured.** Green court, 20 flights: before, the free fit gave 0.4 to 20 times SwingVision's speed; now correlation 0.85, median difference 12 km/h, median ratio 1.10 (the test guessed the moment of the hit). Two of the owner's videos of the same court give the same camera place to 0.1 m.
+IMG_6664: 11 of 17 strokes get a speed (91 to 147 km/h) and a net clearance (0.3 to 1.4 m), before 0 believable ones.
+
+**Still open.** Not checked against a radar. SwingVision's numbers are themselves estimates. A cropped video has its middle somewhere else: then no height is said at all. When many far balls are missed (IMG_6705) most strokes stay without a number.
+
+---
+
+## 141 — AI Analytics from behind: half of the landings are missing, mostly on the far court (IMPROVED, checked on one unseen court; not on a phone)
+
+**Found:** 2026-12-24 on a green court with SwingVision's landings. 24 to 28 of 50 found, 8 to 10 of the 26 on the far side.
+
+**Root cause.** Not mainly the ball finder: in most cases the ball was followed until just before the landing and again just after it. Where it lands it fades for a few pictures against a line or the net, and the rule for a bounce wants to see the turn.
+
+**Fix.** `lib/analytics/bounceBetween.ts`: with a real camera (140) both pieces are flights of one ball that meet on the ground. Both sides must be seen; a ball sent back the way it came (a racket) or in free flight is refused. Thresholds of the ball finder were not lowered.
+
+**Measured (50 landings, 134 s, one film).** With the network of 25 December (`mid3u`, 0.4): 27 to 37 of 50, far 10 to 18 of 26, typical distance 0.46 m. 14 were added: 10 within 2 m of a dot, 2 at the right landing but 2 to 2.5 m too deep or short, 1 is a landing missing in the dots, 1 or 2 are second bounces after the point. No racket hit was called a bounce.
+The rule was made on this film. On a clay film of poor quality (24 pictures a second, repeated ones) 6 to 7 of 21 landings are found, 1 before.
+
+**Still open.** Depth on the far court can be 2 m off, so in or out must not be said from such a bounce.
+
+---
+
+## 142 — Manual match recorder: a reload, a closed tab or a crash lost the whole match (FIXED behind a switch that is OFF, not checked in Safari on an iPhone)
+
+**Found:** 2026-12-25, audit of what survives a reload.
+
+**Root cause.** `ManualMatchRecorder.tsx` held the match in React state only; nothing was written before the final report. The match page (`/match`) already wrote every tap.
+
+**Fix.** Every tap is written twice on the device (localStorage and IndexedDB, `lib/match/keep.ts`); after a reload the page asks "Continue the match from 15:20?". The score is counted again from the points, never taken on trust. To try it: `/match-report?try=match`. Details: `docs/MATCH_KEEP.md`.
+
+**Checked.** Chromium at iPhone 13 size: six points, a finished game and the open note box came back the same after a reload and after the page was closed.
+
+**Still open.** The app's screen recorder keeps its video in memory only: a crash loses that recording (found in the same audit, not changed). Safari may clear a site's storage after 7 days without a visit.
+
+---
+
+## 143 — AI Analytics: ball lost where the video has a missing picture (FIXED)
+
+**Found:** 2026-12-25 on SwingVision's clay film: 24 pictures a second, and nearly half of them the same picture again.
+
+**Root cause.** Repeated pictures are rightly skipped. Then `evenFrameTimes` spread the times of the pictures left as if they were all one interval apart. That is right for a 24 fps film shown at 60 Hz, wrong where a picture is missing: a ball that moved for two intervals seemed to have moved in one, and the piece of flight was thrown away. A slow device that skips pictures gives the same.
+
+**Fix.** `frameSampling.ts` `someMissing`: mostly one interval apart, now and then exactly two or more = the times are left as they are.
+
+**Measured (21 landings by time and side, network of 25 December at 0.5).** 5 before, 9 after. One film; a small number. Clips without missing pictures are read as before.
+
+**Also learned.** The earlier clay exam counted the repeated pictures as new ones, which the app never does. It was unfair to every network; the numbers in 141 for clay are from that exam.
+
+---
+
+## 144 — AI Analytics: "Both players" stopped without a word a few seconds after an analysis (FIXED)
+
+**Found:** 2026-12-25 in the rehearsal of the whole chain, before anybody else met it. Caused the same day by 141.
+
+**Root cause.** The search for hidden bounces puts a new result object in the store a few seconds after the analysis. "Both players" took a new object for a new analysis: it aborted the reading, and a reading already finished was thrown away.
+
+**Fix.** `sameAnalysis` (`lib/analytics/placeBounces.ts`): the pictures read (`frames`) say which analysis it is, not the object around them.
+
+**Class of mistake.** Object identity used as "the same analysis". Anything new that replaces the stored result must be tried together with every step that runs after the analysis.
+
+---
+
+## 145 — AI Analytics from behind: a serve 40 km/h too slow or too fast although its landing was seen (FIXED, checked on made-up flights and two serves)
+
+**Found:** 2026-12-25 in the rehearsal of the whole chain on the green court: 141 km/h for a serve SwingVision gives 183.
+
+**Root cause.** The flight was tied to its landing only. From behind, the pixels hardly say how far away the ball is: a landing read half a metre or one picture off moved the start of the flight by metres, and with it the speed. Where the player stood was known and only used when no landing was seen.
+
+**Fix.** `flightToLanding(..., hit)`: the player's feet and body are a soft anchor at the other end (0.6 m across, 0.7 m along, 0.3 m in height), as in `flightFromHit`.
+
+**Measured.** 60 made-up shots with 1.5 px, 0.5 m and half a picture of error: middle speed error 11% before, 2% after; worst in ten 35% before, 6% after. That serve: 179 km/h.
+
+**What the number is.** The speed off the racket, like a radar. SwingVision does not say publicly whether theirs is that or the average until the bounce (15 to 20% less); a second serve suggests the average. Not checked against a radar.
+
+---
+
+## 146 — AI Analytics from behind: far landings 2 to 3 m too deep or too short, "out" for a ball that was in, 214 km/h for a backhand (IMPROVED)
+
+**Found:** 2026-12-25, whole-app run on IMG_6664, landings looked at picture by picture.
+
+**Root cause.** At the far baseline one picture line is a third of a metre. Right there the white tape of the net hides the ball for a few pictures. The tracker puts the bounce where the path was last seen or next found (four to five lines off in the middle of nine cases read by eye); a wrong place also makes a wrong speed.
+
+**Fix.** `placeBounces.ts`: the path before and after (141) now also gives its own place for a bounce that WAS seen; the two are mostly wrong in opposite directions, so the middle is taken (one to two lines off in the same nine cases). More than 1 m apart: in or out is only said when the ball was played back. A bounce more than 2.5 m behind the court that the path does not prove gets no in or out.
+
+**Measured.** Green court against SwingVision, bounces found by both ways: near 0.25 -> 0.20 m (17), far 0.25 -> 0.27 m (9); with the older network near 0.25 -> 0.18 (16), far 0.26 -> 0.17 (7). IMG_6664 17.1 s: 214 -> 166 km/h. My reading of the nine cases also used the ball's places, so it is not fully independent.
+
+**Cost.** The search after an analysis: 28 s clip 8.3 -> 6.1 s, 46 s clip 6.8 -> 12.3 s on a desktop, in steps of about 10 ms; places above 35 a second are no longer used.
