@@ -2726,7 +2726,7 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 
 **Severity.** Medium (SEO), mitigated by canonicals.
 
-**Update 2026-12-26.** Fixed in code, not yet checked in production: a host-matched 308 in `next.config.js` `redirects()` sends every apex path to `www` (the statement above that code cannot do this was wrong). Vercel → Domains must not redirect `www` to the apex.
+**Update 2026-12-26.** (The Academy move adds host-matched `/blog` rules ahead of the catch-all so the apex redirects in one hop.) Fixed in code, not yet checked in production: a host-matched 308 in `next.config.js` `redirects()` sends every apex path to `www` (the statement above that code cannot do this was wrong). Vercel → Domains must not redirect `www` to the apex.
 
 ## 087 — The coach profile offers a €10 credit for 5-star reviews
 

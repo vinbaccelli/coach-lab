@@ -1,15 +1,15 @@
-# AngleMotion Academy Blog
+# AngleMotion Academy
 
-A public blog at `/blog`, built to bring in organic search traffic and lead readers to the free trial. It is separate from the signed-in Academy at `/academy` (resources and Q&A for subscribers), which is unchanged.
+The public knowledge hub at `/academy`: free, indexable articles. The old `/blog` addresses redirect here (308).
 
-"Academy" means three things in this product: the members area (`/academy`), the 4-seat Academy plan, and this blog. Say which one.
+The members' uploads and Q&A that used to live at `/academy` are at `/library` (signed in, never indexed). "Academy" also names the 4-seat plan; say which one.
 
 ## How it works
-- Each article is a Markdown file in `content/blog/`. The file name is the URL: `content/blog/my-post.md` → `/blog/my-post`.
+- Each article is a Markdown file in `content/blog/`. The file name is the URL: `content/blog/my-post.md` → `/academy/my-post`.
 - Pages are generated at build time and regenerated on the server at most every 15 minutes (`revalidate = 900`), so a scheduled post appears without a deploy. No database, no CMS. An unknown, draft or future slug is a real 404.
 - `lib/blog/markdown.ts` is a small, safe Markdown reader that builds a data tree (never an HTML string). Raw HTML in a post stays literal text; links and images accept only `/…`, `#…`, `https://…` and `mailto:`.
 - `app/sitemap.ts` and `app/robots.ts` are generated from the same lists, and `tests/seoSite.test.ts` checks them against the middleware's public-path list so a new route cannot drift out of sync.
-- `/blog` is in the middleware's public list (`middleware.ts`); nothing else about the auth gate changed.
+- `/academy` is in the middleware's public list (`middleware.ts`); `/library` is the gated route.
 
 ## Writing a post
 Create `content/blog/<slug>.md`:
@@ -23,7 +23,7 @@ date: 2026-11-19           (only for a post without publishAt)
 updated: 2026-12-01        (optional)
 category: tutorials
 author: Vin Baccelli       (optional; must exist in lib/blog/authors.ts)
-image: /blog/my-image.jpg  (optional; share image, site path or https URL; default /blog/og-default.jpg)
+image: /academy-media/my-image.jpg  (optional; share image, site path or https URL; default /og/academy-default.jpg)
 video: https://www.youtube.com/embed/VIDEO_ID_11   (optional; needs videoDate)
 videoDate: 2026-12-01      (the day the video was uploaded to YouTube)
 draft: false               (true hides it everywhere, including the sitemap)
@@ -37,6 +37,18 @@ Markdown supported: `##`/`###`/`####` headings (the page already has the H1; `#`
 
 A post with a mistake fails the build and `npm test` (`tests/blogContent.test.ts`), so it can never silently disappear. The test also rejects: a post under 150 words, the internal name "StroMotion", describing the AI as finding mistakes, and "guarantee".
 
+## More front matter
+```
+updatedAt: 2027-01-10          (only when the text really changes)
+imageAlt: What the image shows (required with image)
+tags: racket lag, forehand
+related: slug-one, slug-two    (shown under the article once they are public)
+pdf: /academy-pdfs/name.pdf    (public download; put the file in public/academy-pdfs/. Never a keyword-gated PDF)
+```
+A `## FAQ` section with `###` questions is shown on the page and also marked up as FAQPage. Put sources under `## Sources`.
+
+The admin button on `/library` ("Publish Academy article or PDF") writes such a file with `draft: true` and opens it on GitHub; choose "Create a new branch and start a pull request".
+
 ## Content rules (same as the rest of the product)
 - Use the product's words: Motion Layer, AI Track, Snapshot, Phase, Coach Override; "Ready", not "Approved". The AI proposes, the coach decides.
 - No invented tennis or biomechanics claims, numbers, quotes, user counts, press or testimonials. Product steps come from the app itself (the guided tours are a good source).
@@ -44,7 +56,7 @@ A post with a mistake fails the build and `npm test` (`tests/blogContent.test.ts
 - Reviews on the site are of the founder's coaching service, not of the app.
 
 ## Publishing and scheduling
-A post is public when `draft` is not `true` and `publishAt` has passed. Until then it is missing from `/blog`, the category pages, the home page and the sitemap, and its URL is a 404.
+A post is public when `draft` is not `true` and `publishAt` has passed. Until then it is missing from `/academy`, the category pages, the home page, the sitemap, the RSS feed and `llms.txt`, and its URL is a 404.
 
 1. Muse (or you) adds `content/blog/<slug>.md` with `draft: true` and `publishAt`, in a pull request.
 2. Vin reads the exact article in that pull request and approves it.
@@ -66,7 +78,13 @@ A post is public when `draft` is not `true` and `publishAt` has passed. Until th
 - Keywords, dates and blocked calls to action: `docs/BLOG-SCHEDULE.md`.
 
 ## Not included (on purpose, for later)
-Site search, RSS, per-article images generated at build time, and a real 404 for unknown non-blog URLs (KNOWN_ISSUES 085). The blog's default share image is `BLOG_OG_IMAGE` in `lib/seo/site.ts`.
+Site search, per-article images generated at build time, and a real 404 for unknown non-blog URLs (KNOWN_ISSUES 085; unknown `/academy/...` addresses are real 404s). The blog's default share image is `BLOG_OG_IMAGE` in `lib/seo/site.ts`.
 
 ## Domain
 `anglemotion.com` redirects (308) to `www.anglemotion.com` in `next.config.js` (KNOWN_ISSUES 086). Do not also set a www-to-apex redirect in Vercel → Domains: the two would loop.
+
+## Search engines and AI crawlers
+`/sitemap.xml`, `/robots.txt`, `/academy/feed.xml` (RSS) and `/llms.txt` are generated from the published list. `robots.txt` allows every crawler outside the private routes, including AI training crawlers. To block training but keep search and citation, add to the `rules` array in `lib/seo/robots.ts`, after the `*` rule:
+```ts
+{ userAgent: ['GPTBot', 'ClaudeBot', 'CCBot', 'Google-Extended'], disallow: '/' },
+```

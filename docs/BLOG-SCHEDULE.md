@@ -1,4 +1,4 @@
-# Blog schedule
+# Academy schedule
 
 Tuesdays and Fridays, 09:00 Europe/Rome. How to publish: `docs/BLOG.md`.
 
