@@ -54,7 +54,17 @@ const nextConfig = {
   // The apex domain sends everything to `www`, the canonical host (lib/seo/site.ts). `permanent` is a 308,
   // which keeps the method and body. The query string is carried over.
   async redirects() {
+    // The Academy moved from /blog to /academy. On the apex these go straight to the final URL (one hop), so
+    // they must come before the catch-all apex rule.
+    const moved = [
+      ['/blog', '/academy'],
+      ['/blog/category/:category', '/academy/category/:category'],
+      ['/blog/:slug', '/academy/:slug'],
+    ];
+    const apex = [{ type: 'host', value: 'anglemotion.com' }];
     return [
+      ...moved.map(([source, to]) => ({ source, has: apex, destination: `https://www.anglemotion.com${to}`, permanent: true })),
+      ...moved.map(([source, destination]) => ({ source, destination, permanent: true })),
       {
         source: '/:path*',
         has: [{ type: 'host', value: 'anglemotion.com' }],

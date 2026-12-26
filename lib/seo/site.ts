@@ -23,12 +23,18 @@ export const DEFAULT_OG_IMAGE = '/logo-rect-new.jpg';
 export const DEFAULT_OG_IMAGE_SIZE = { width: 980, height: 551 } as const;
 
 /** Default social preview for the blog: a 1200x630 crop of the product screenshot on the landing page. */
-export const BLOG_OG_IMAGE = '/blog/og-default.jpg';
+export const BLOG_OG_IMAGE = '/og/academy-default.jpg';
 export const BLOG_OG_IMAGE_SIZE = { width: 1200, height: 630 } as const;
 
 /** Every sentence is a fact the app already states (lib/plans.ts, PRODUCT.md). */
 export const SITE_DESCRIPTION =
   'Video analysis for tennis coaches: AI skeleton, joint angles and a timeline of every player’s progress. Try every tool free for one hour.';
+
+/** Stable JSON-LD ids, so every page points at the same entities. */
+export const ORGANIZATION_ID = `${SITE_URL}/#organization`;
+export const WEBSITE_ID = `${SITE_URL}/#website`;
+export const SOFTWARE_ID = `${SITE_URL}/#software`;
+export const personId = (coachSlug: string) => `${SITE_URL}/coach/${coachSlug}#person`;
 
 export function absoluteUrl(path: string): string {
   if (/^https?:\/\//.test(path)) return path;

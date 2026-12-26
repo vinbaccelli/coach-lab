@@ -14,6 +14,13 @@ export interface PostMeta {
   author: string;
   /** Site-relative image path, or an https URL. */
   image?: string;
+  /** Describes `image`; required with it (lib/blog/posts.server.ts). */
+  imageAlt?: string;
+  tags: string[];
+  /** Slugs of related articles, shown first under the post once they are public. */
+  related: string[];
+  /** A PDF anyone may download, under /academy-pdfs/. */
+  pdf?: string;
   draft: boolean;
   /** `https://www.youtube.com/embed/<id>`; set together with `videoDate`. */
   video?: string;
@@ -46,6 +53,11 @@ export function splitFrontMatter(raw: string): ParsedFile | null {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Addresses under /academy that are not articles. */
+const RESERVED = ['category', 'feed'];
+const PDF = /^\/academy-pdfs\/[A-Za-z0-9._-]+\.pdf$/;
+
+const list = (v?: string): string[] => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?(Z|[+-](0\d|1[0-4]):[0-5]\d)$/;
 const YOUTUBE_EMBED = /^https:\/\/www\.youtube(-nocookie)?\.com\/embed\/[A-Za-z0-9_-]{11}$/;
@@ -63,6 +75,7 @@ export function parseMeta(slug: string, data: Record<string, string>): PostMeta 
     throw new Error(`blog post "${slug}": ${why}`);
   };
   if (!SLUG.test(slug)) fail('the file name must be lowercase words joined by hyphens');
+  if (RESERVED.includes(slug)) fail(`"${slug}" is a reserved address`);
   const req = (k: string): string => data[k]?.trim() || fail(`missing "${k}"`);
 
   const title = req('title');
@@ -77,7 +90,10 @@ export function parseMeta(slug: string, data: Record<string, string>): PostMeta 
   if (title.length > 70) fail(`title is ${title.length} characters; keep it at 70 or fewer`);
   if (description.length > 160) fail(`description is ${description.length} characters; keep it at 160 or fewer`);
   if (!validDate(date)) fail('date must be YYYY-MM-DD');
-  if (data.updated && !validDate(data.updated)) fail('updated must be YYYY-MM-DD');
+  const updated = (data.updatedAt || data.updated)?.trim() || undefined;
+  if (updated && !validDate(updated)) fail('updated must be YYYY-MM-DD');
+  const pdf = data.pdf?.trim() || undefined;
+  if (pdf && !PDF.test(pdf)) fail('pdf must be a file under /academy-pdfs/ (never a signed or private link)');
   if (!isCategory(category)) fail(`unknown category "${category}"`);
   const image = data.image?.trim();
   if (image && !(image.startsWith('/') && !image.startsWith('//')) && !image.startsWith('https://')) {
@@ -98,10 +114,14 @@ export function parseMeta(slug: string, data: Record<string, string>): PostMeta 
     description,
     date,
     publishAt,
-    updated: data.updated?.trim() || undefined,
+    updated,
     category: category as CategoryKey,
     author: data.author?.trim() || 'Vin Baccelli',
     image: image || undefined,
+    imageAlt: data.imageAlt?.trim() || undefined,
+    tags: list(data.tags),
+    related: list(data.related),
+    pdf,
     draft: draft === 'true',
     video,
     videoDate,

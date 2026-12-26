@@ -17,7 +17,9 @@ export async function GET(req: Request) {
   if (!secret || given.length !== wanted.length || !timingSafeEqual(given, wanted)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  revalidatePath('/blog', 'layout');
+  revalidatePath('/academy', 'layout');
+  revalidatePath('/academy/feed.xml');
   revalidatePath('/sitemap.xml');
+  revalidatePath('/llms.txt');
   return NextResponse.json({ revalidated: true });
 }

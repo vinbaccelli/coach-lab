@@ -93,8 +93,8 @@ const PLAYER_TOOLS: Tool[] = [
     ],
   },
   {
-    href: '/academy',
-    name: 'AngleMotion Academy',
+    href: '/library',
+    name: 'Academy library',
     Icon: GraduationCap,
     what:
       'A library of eBooks, guides and drill breakdowns on how to film, what to look for, and how to turn a reading into coaching.',

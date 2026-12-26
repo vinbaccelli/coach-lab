@@ -7,7 +7,6 @@ import { SITE_URL } from './site';
  * tests/seoSite.test.ts checks this list against the middleware's public list.
  */
 export const PRIVATE_PATHS = [
-  '/academy',
   '/actions',
   '/admin',
   '/affiliate/',
@@ -19,6 +18,7 @@ export const PRIVATE_PATHS = [
   '/dashboard',
   '/decoder',
   '/lab',
+  '/library',
   '/login',
   '/match-report',
   '/players',

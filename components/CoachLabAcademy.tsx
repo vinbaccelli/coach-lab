@@ -1,11 +1,11 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { FileText, Plus, Trash2, Upload, ExternalLink } from 'lucide-react';
+import { FileText, Trash2, ExternalLink } from 'lucide-react';
+import PublishArticleForm from '@/components/academy/PublishArticleForm';
 import AcademyForum from '@/components/academy/AcademyForum';
 import { isAdmin } from '@/lib/admin';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
-import { uploadDataUrl } from '@/lib/supabase/storage';
 
 interface AcademyResource {
   id: string;
@@ -32,11 +32,6 @@ export default function AngleMotionAcademy() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [resources, setResources] = useState<AcademyResource[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showUpload, setShowUpload] = useState(false);
-  const [uploadTitle, setUploadTitle] = useState('');
-  const [uploadDesc, setUploadDesc] = useState('');
-  const [uploadCategory, setUploadCategory] = useState('guide');
-  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
     const sb = createSupabaseBrowserClient();
@@ -49,44 +44,8 @@ export default function AngleMotionAcademy() {
 
   const admin = isAdmin(userEmail);
 
-  const handleUploadPdf = useCallback(async (file: File) => {
-    if (!file || !uploadTitle.trim()) return;
-    setUploading(true);
-    try {
-      const sb = createSupabaseBrowserClient();
-      const userRes = await sb?.auth.getUser();
-      const userId = userRes?.data?.user?.id;
-      if (!sb || !userId) return;
-
-      const filename = `academy/${Date.now()}-${file.name}`;
-      const arrayBuf = await file.arrayBuffer();
-      const blob = new Blob([arrayBuf], { type: file.type || 'application/pdf' });
-
-      const { error: upErr } = await sb.storage.from('analysis-screenshots').upload(filename, blob, {
-        contentType: file.type || 'application/pdf', upsert: true,
-      });
-      if (upErr) { console.error('Upload error:', upErr); return; }
-
-      const { data: signed } = await sb.storage.from('analysis-screenshots').createSignedUrl(filename, 60 * 60 * 24 * 365);
-      const pdfUrl = signed?.signedUrl ?? '';
-      if (!pdfUrl) return;
-
-      const res = await fetch('/api/academy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: uploadTitle.trim(), description: uploadDesc.trim(), category: uploadCategory, pdf_url: pdfUrl }),
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setResources(prev => [...prev, d.resource]);
-        setUploadTitle('');
-        setUploadDesc('');
-        setShowUpload(false);
-      }
-    } finally {
-      setUploading(false);
-    }
-  }, [uploadTitle, uploadDesc, uploadCategory]);
+  // V2: the members-only "Add PDF resource" upload was retired when the Academy went public. To bring it back,
+  // restore it from git history (components/CoachLabAcademy.tsx): the API (app/api/academy) still accepts it.
 
   const handleDelete = useCallback(async (id: string) => {
     const res = await fetch('/api/academy', {
@@ -103,68 +62,7 @@ export default function AngleMotionAcademy() {
 
   return (
     <div style={{ padding: '4px 2px 12px' }}>
-      {/* Admin upload button */}
-      {admin && (
-        <div style={{ marginBottom: 16 }}>
-          <p style={{ fontSize: 12, color: 'var(--cl-text-secondary)', margin: '0 0 8px' }}>
-            For public SEO articles use content/blog/ (see docs/BLOG.md).
-          </p>
-          {!showUpload ? (
-            <button
-              type="button"
-              onClick={() => setShowUpload(true)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 8, padding: '10px 16px',
-                borderRadius: 10, border: '1px solid var(--cl-accent)', background: 'rgba(0,122,255,0.06)',
-                color: 'var(--cl-accent)', fontSize: 13, fontWeight: 600, cursor: 'pointer', width: '100%',
-              }}
-            >
-              <Plus size={16} /> Add PDF resource (members only — not public/SEO)
-            </button>
-          ) : (
-            <div style={{
-              padding: 16, borderRadius: 12, border: '1px solid var(--cl-border)', background: '#FAFAFA',
-              display: 'flex', flexDirection: 'column', gap: 10,
-            }}>
-              <input
-                type="text" placeholder="Title" value={uploadTitle}
-                onChange={e => setUploadTitle(e.target.value)}
-                style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cl-border)', fontSize: 13 }}
-              />
-              <input
-                type="text" placeholder="Description (optional)" value={uploadDesc}
-                onChange={e => setUploadDesc(e.target.value)}
-                style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cl-border)', fontSize: 13 }}
-              />
-              <select
-                value={uploadCategory} onChange={e => setUploadCategory(e.target.value)}
-                style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--cl-border)', fontSize: 13 }}
-              >
-                <option value="guide">Guide</option>
-                <option value="ebook">eBook</option>
-                <option value="drill">Drill / Exercise</option>
-              </select>
-              <label style={{
-                display: 'flex', alignItems: 'center', gap: 8, padding: '10px 16px',
-                borderRadius: 10, border: '1px dashed var(--cl-border)', background: 'var(--cl-bg-panel)',
-                color: 'var(--cl-text-secondary)', fontSize: 13, fontWeight: 500, cursor: 'pointer',
-              }}>
-                <Upload size={16} />
-                {uploading ? 'Uploading…' : 'Choose PDF file'}
-                <input
-                  type="file" accept=".pdf" style={{ display: 'none' }}
-                  disabled={uploading || !uploadTitle.trim()}
-                  onChange={e => { const f = e.target.files?.[0]; if (f) handleUploadPdf(f); }}
-                />
-              </label>
-              <button type="button" onClick={() => setShowUpload(false)}
-                style={{ fontSize: 12, color: 'var(--cl-text-secondary)', background: 'none', border: 'none', cursor: 'pointer' }}>
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {admin && <PublishArticleForm />}
 
       {/* PDF Resources from DB */}
       {!loading && resources.length > 0 && (

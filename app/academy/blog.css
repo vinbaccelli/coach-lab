@@ -14,7 +14,9 @@
 .blog-lede { font-size: 18px; line-height: 1.5; color: var(--cl-text-secondary); margin: 0 0 22px; }
 .blog-meta, .blog-byline { font-size: 14px; color: var(--cl-text-secondary); margin: 0 0 6px; }
 .blog-byline { margin-bottom: 26px; }
-.blog-meta a, .blog-byline a, .blog-prose a, .blog-card h2 a:hover, .blog-author a { color: var(--cl-accent); }
+.blog-card h2 a:hover { color: var(--cl-accent); }
+/* Text links: a darker blue than the accent (4.0:1 on white, under WCAG AA) and underlined, so colour is not the only cue. */
+.blog-meta a, .blog-byline a, .blog-prose a, .blog-author a, .blog-main > p a { color: #0062cc; text-decoration: underline; text-underline-offset: 2px; }
 .blog-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 26px; }
 .blog-chips a { padding: 6px 14px; border-radius: 999px; background: var(--cl-bg-secondary); color: var(--cl-text-primary); text-decoration: none; font-size: 14px; }
 .blog-card { padding: 20px 0; border-top: 1px solid var(--cl-border-subtle); }
@@ -54,3 +56,11 @@
 .blog-main strong, .blog-prose strong { font-weight: 650; }
 
 .blog-video { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 12px; }
+.blog-video-facade { position: relative; display: block; padding: 0; cursor: pointer; overflow: hidden; background: #000; }
+.blog-video-facade img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.blog-video-facade span { position: absolute; inset: 0; margin: auto; width: 64px; height: 44px; border-radius: 10px; background: rgba(0,0,0,0.75); color: #fff; display: flex; align-items: center; justify-content: center; }
+.blog-hero { width: 100%; height: auto; border-radius: 12px; }
+.blog-main section > h2 { font-size: 22px; margin: 28px 0 10px; }
+.blog-cta h2, .blog-author h2 { margin-top: 0; }
+.blog-main section ol { list-style: decimal; padding-left: 22px; margin: 0 0 8px; line-height: 1.6; }
+.blog-main section ol a { color: #0062cc; text-decoration: underline; text-underline-offset: 2px; }
