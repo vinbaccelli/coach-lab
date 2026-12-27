@@ -19,12 +19,12 @@ function middlewarePublicPrefixes(): string[] {
 }
 const isPublic = (p: string) => p === '/' || middlewarePublicPrefixes().some((pre) => p.startsWith(pre));
 
-test('the middleware lets /blog and its pages through (public) while /analysis stays gated', () => {
-  assert.ok(isPublic('/blog'));
-  assert.ok(isPublic('/blog/how-to-analyze-a-tennis-stroke-on-video'));
-  assert.ok(isPublic('/blog/category/tutorials'));
+test('the middleware lets /academy and its pages through (public) while /analysis and /library stay gated', () => {
+  assert.ok(isPublic('/academy'));
+  assert.ok(isPublic('/academy/how-to-analyze-a-tennis-stroke-on-video'));
+  assert.ok(isPublic('/academy/category/tutorials'));
   assert.ok(!isPublic('/analysis'));
-  assert.ok(!isPublic('/academy'));
+  assert.ok(!isPublic('/library'));
   assert.ok(!isPublic('/admin'));
 });
 
@@ -40,7 +40,7 @@ test('every sitemap URL is on the canonical host and public in the middleware', 
     assert.ok(isPublic(new URL(e.url).pathname), `${e.url} must be public in middleware.ts`);
     assert.ok(!PRIVATE_PATHS.some((p) => new URL(e.url).pathname.startsWith(p)), `${e.url} is disallowed in robots`);
   }
-  assert.equal(map.find((e) => e.url.endsWith('/blog/a-post'))?.lastModified, '2026-11-19');
+  assert.equal(map.find((e) => e.url.endsWith('/academy/a-post'))?.lastModified, '2026-11-19');
 });
 
 test('robots: allows the site, disallows the private areas, points at the sitemap', () => {
@@ -48,8 +48,8 @@ test('robots: allows the site, disallows the private areas, points at the sitema
   const rule = (Array.isArray(r.rules) ? r.rules[0] : r.rules) as { allow: string; disallow: string[] };
   assert.equal(rule.allow, '/');
   assert.equal(r.sitemap, `${SITE_URL}/sitemap.xml`);
-  for (const must of ['/analysis', '/academy', '/api/', '/login', '/admin', '/billing', '/share/', '/r/', '/affiliate/']) assert.ok(rule.disallow.includes(must), must);
-  for (const pub of ['/', '/pricing', '/coaches', '/coach/vinbaccelli', '/blog', '/privacy', '/terms']) {
+  for (const must of ['/analysis', '/library', '/api/', '/login', '/admin', '/billing', '/share/', '/r/', '/affiliate/']) assert.ok(rule.disallow.includes(must), must);
+  for (const pub of ['/', '/pricing', '/coaches', '/coach/vinbaccelli', '/academy', '/privacy', '/terms']) {
     assert.ok(!rule.disallow.some((d) => pub.startsWith(d) && d !== '/'), `${pub} must not be disallowed`);
   }
 });
@@ -80,8 +80,8 @@ test('SECURITY: jsonLdString cannot close the script tag or break out', () => {
 
 test('GUARD: the public-path reader really sees the gated routes as gated (not a vacuous pass)', () => {
   const prefixes = middlewarePublicPrefixes();
-  assert.ok(prefixes.includes('/blog') && prefixes.includes('/pricing') && prefixes.includes('/share/'));
-  for (const gated of ['/analysis', '/academy', '/decoder', '/match-report']) {
+  assert.ok(prefixes.includes('/academy') && prefixes.includes('/pricing') && prefixes.includes('/share/'));
+  for (const gated of ['/analysis', '/library', '/decoder', '/match-report']) {
     assert.ok(!prefixes.includes(gated), `${gated} must not be in the public list`);
     assert.ok(!isPublic(gated), `${gated} must be gated`);
   }

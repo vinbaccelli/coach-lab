@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { loadPostsFromDir, getPublishedPosts } from '@/lib/blog/posts.server';
+import { loadPostsFromDir, getPublishedPosts, checkDuplicates } from '@/lib/blog/posts.server';
 import { buildDraftFile, romeDateTime } from '@/lib/blog/draftFile';
 import { faqFromBlocks } from '@/lib/blog/faq';
 import { parseMarkdown, type Block, type Inline } from '@/lib/blog/markdown';
@@ -36,7 +36,7 @@ test('feed and llms.txt carry public articles only', () => {
 });
 
 test('the build refuses duplicates, missing alt text, unknown related articles and private PDF links', () => {
-  assert.throws(() => load({ 'a.md': post('Same'), 'b.md': post('Same') }), /repeats/);
+  assert.throws(() => checkDuplicates(load({ 'a.md': post('Same'), 'b.md': post('Same') }).all), /repeats/);
   assert.throws(() => load({ 'a.md': post('A', 'image: /x.jpg\n') }), /imageAlt/);
   assert.throws(() => load({ 'a.md': post('A', 'related: nope\n') }), /related/);
   assert.throws(() => load({ 'a.md': post('A', 'pdf: https://x.supabase.co/sign/a.pdf?token=1\n') }), /pdf must be/);
