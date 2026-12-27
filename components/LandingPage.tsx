@@ -359,7 +359,7 @@ function MotionLayerClip() {
   );
 }
 
-export default function LandingPage({ prices }: { prices: PlanPrices }) {
+export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices; posts?: { slug: string; title: string }[] }) {
   const FAQS = buildFaqs(prices);
   const maxSaving = maxYearlySavingsPct(prices);
   const [annual, setAnnual] = useState(true);
@@ -424,7 +424,7 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
         </div>
         <div className="am-nav-links">
           <a href="#season" className="am-navlink">How it works</a>
-          <a href="#academy" className="am-navlink">Academy</a>
+          <a href="/academy" className="am-navlink">Academy</a>
           <a href="#pricing" className="am-navlink">Pricing</a>
           <Link href="/login" className="am-navlink am-navlink-strong">Sign in</Link>
           <Link href="/login" className="am-btn am-btn-sm">Start free</Link>
@@ -566,7 +566,15 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
           </p>
           {/* Every paid tier: the Academy is a Light feature (lib/plans.ts,
               lib/entitlements.ts). */}
-          <p className="am-note">Included with every plan.</p>
+          <p className="am-note">Articles are free to read. The resource library and Q&amp;A come with every plan.</p>
+          <p className="am-p"><a href="/academy">Read the free articles</a></p>
+          {posts.length > 0 && (
+            <ul className="am-p">
+              {posts.map((p) => (
+                <li key={p.slug}><a href={`/academy/${p.slug}`}>{p.title}</a></li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 
@@ -698,7 +706,7 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
         </Link>
         <nav className="am-footer-links">
           <a href="#season">How it works</a>
-          <a href="#academy">Academy</a>
+          <a href="/academy">Academy</a>
           <a href="#founder">The founder</a>
           <a href="#pricing">Pricing</a>
           <Link href="/coaches">Coaches</Link>
@@ -928,7 +936,7 @@ const CSS = `
 .am-step-t { margin: 0 0 8px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }
 
 /* ACADEMY */
-.am-academy { }
+.am-academy a { color: #007AFF; text-decoration: underline; text-underline-offset: 3px; }
 
 /* FOUNDER REVIEWS
    Ruled cells rather than floating cards: the spine's own language, and it

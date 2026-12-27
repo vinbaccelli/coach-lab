@@ -4,7 +4,7 @@ import JsonLd from '@/components/blog/JsonLd';
 import { getCuratedProfile } from '@/lib/coach/curated';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { sanitizeSubscriptionOffer } from '@/lib/analysisPricing';
-import { absoluteUrl, DEFAULT_OG_IMAGE, DEFAULT_OG_IMAGE_SIZE, SITE_NAME } from '@/lib/seo/site';
+import { absoluteUrl, DEFAULT_OG_IMAGE, DEFAULT_OG_IMAGE_SIZE, SITE_NAME, personId } from '@/lib/seo/site';
 
 export const dynamic = 'force-dynamic';
 
@@ -127,6 +127,7 @@ export default async function CoachPage({ params }: { params: Promise<{ slug: st
             '@type': 'ProfilePage',
             mainEntity: {
               '@type': 'Person',
+              '@id': personId(slug),
               name: curated.name,
               url: absoluteUrl(`/coach/${slug}`),
               jobTitle: curated.role,

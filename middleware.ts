@@ -26,7 +26,9 @@ export async function middleware(req: NextRequest) {
     pathname.startsWith('/privacy') ||
     pathname.startsWith('/terms') ||
     pathname.startsWith('/coaches') ||
-    pathname.startsWith('/blog') ||       // public Academy Blog (app/blog); static pages, no auth
+    pathname.startsWith('/academy') ||    // public Academy (app/academy): articles only, no member data
+    pathname.startsWith('/blog') ||       // old Academy address; next.config.js redirects it
+    pathname.startsWith('/llms.txt') ||
     pathname.startsWith('/coach/') ||
     pathname.startsWith('/share/') ||     // a player's share link (token in the URL; app/share/[token], app/api/share)
     pathname.startsWith('/r/') ||         // affiliate links (app/r/[code]/route.ts)
@@ -75,13 +77,13 @@ export async function middleware(req: NextRequest) {
     }
 
     // ── Subscription gate ───────────────────────────────────────────────────
-    // /analysis and /academy need app access: a granting subscription (active,
+    // /analysis and /library need app access: a granting subscription (active,
     // trialing, or past_due while Stripe retries), the free hour, or an admin
     // account. The policy is lib/entitlements.ts; the inputs are read by
     // lib/entitlements.server.ts, which also starts the free hour on the first
     // gated visit. Fails OPEN on query errors so an infra hiccup never locks
     // paying coaches out.
-    const gated = pathname.startsWith('/analysis') || pathname.startsWith('/academy');
+    const gated = pathname.startsWith('/analysis') || pathname.startsWith('/library');
     // Pages that ARE a Pro tool (nothing saved lives on them): plan required.
     // /players is deliberately not here — a downgraded coach must still be able
     // to read their saved players, so that page goes read-only instead and the

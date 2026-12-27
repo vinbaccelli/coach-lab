@@ -88,6 +88,7 @@ export default function InstallPrompt() {
     <div
       ref={bannerRef}
       role="dialog"
+      aria-label="Install AngleMotion"
       aria-live="polite"
       style={{
         position: 'fixed',
