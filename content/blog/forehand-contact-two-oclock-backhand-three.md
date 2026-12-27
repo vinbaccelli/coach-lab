@@ -4,7 +4,7 @@ description: Freeze your contact frame. A heavy forehand meets the ball around 2
 publishAt: 2026-12-29T09:00:00+01:00
 category: articles
 author: Vin Baccelli
-draft: true
+draft: false
 ---
 
 Improve the forehand and the backhand gets worse. Improve the backhand and the forehand disappears. It happens to almost every player, and one reason is simple: the two shots do not meet the ball in the same place, so they should not be coached as if they did.
@@ -16,12 +16,12 @@ The two-handed backhand is different. With both hands on the racket, the extensi
 So the checkpoint is not "hit in front" for both sides. It is a different number on each wing: forehand 2, backhand 3. When a player uses one contact for both, one shot always pays for the other.
 
 ## The self-test: freeze both contacts
-Film ten forehands and ten two-handed backhands from behind, slightly to the side you are filming. Then freeze the exact contact frame on each shot.
+Film ten forehands and ten two-handed backhands from behind, slightly to the side of the stroke you are filming. Then freeze the exact contact frame on each shot.
 1. On the forehand, where does the racket meet the ball: around 2 o'clock, or down at 3 to 4?
 2. On the backhand, is contact around 3, or are you reaching for a forehand contact with two hands?
 3. Count how many of the ten on each side match the number you intended. That count, not how the swing felt, is your starting point.
 
-In AngleMotion, load the clip, step frame by frame to contact, and save the freeze as a snapshot. The skeleton and angle readings are drafts for you to check; what the contact means for your technique is a coaching judgement. If you want the full routine, start with [how to analyze a tennis stroke on video](/academy/how-to-analyze-a-tennis-stroke-on-video).
+In AngleMotion, load the clip, step frame by frame to contact, and save a screenshot of the freeze. The skeleton and angle readings are drafts for you to check; what the contact means for your technique is a coaching judgement. If you want the full routine, start with [how to analyze a tennis stroke on video](/academy/how-to-analyze-a-tennis-stroke-on-video).
 
 ## What to change first
 Do not rebuild both wings at once. Pick the side that misses its number most often and work only on that contact for a session: height before contact, then forward and up after it on the forehand; a cleaner 3 o'clock meeting point on the backhand. Re-film the same ten balls and count again. One fault, one session, one recount.
