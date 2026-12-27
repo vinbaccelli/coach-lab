@@ -31,28 +31,36 @@ export function loadPostsFromDir(dir: string): Post[] {
       return { ...meta, blocks, readingMinutes: Math.max(1, Math.round(words / 200)) } satisfies Post;
     });
   checkCollection(posts);
+  // Real articles only (that is what the build reads): test fixtures in other folders may repeat titles.
+  if (dir === BLOG_DIR) checkDuplicates(posts);
   return posts.sort((a, b) => publishTime(b) - publishTime(a) || a.slug.localeCompare(b.slug));
 }
 
 /** Rules that need the whole folder or the body. A broken one fails the build. */
 function checkCollection(posts: Post[]): void {
   const slugs = new Set(posts.map((p) => p.slug));
-  const seen = new Map<string, string>();
   for (const p of posts) {
     const fail = (why: string): never => {
       throw new Error(`blog post "${p.slug}": ${why}`);
     };
-    for (const value of [p.title, p.description]) {
-      const other = seen.get(value.toLowerCase());
-      if (other && other !== p.slug) fail(`repeats the title or description of "${other}"`);
-      seen.set(value.toLowerCase(), p.slug);
-    }
     if (p.image && !p.imageAlt) fail('image needs imageAlt');
     for (const r of p.related) if (!slugs.has(r) || r === p.slug) fail(`related "${r}" is not another article`);
     const text = `${p.title} ${p.description} ${plainText(p.blocks)}`;
     if (/stromotion/i.test(text)) fail('use "Motion Layer", never StroMotion');
     if (/detects? (your )?mistakes|tells you what('s| is) wrong|fix(es)? your (mistakes|technique)/i.test(text)) fail('the AI must not be described as finding or fixing mistakes');
     if (/\bguarantee/i.test(text)) fail('no guarantees');
+  }
+}
+
+/** No two articles may share a title or a description. */
+export function checkDuplicates(posts: Pick<PostMeta, 'slug' | 'title' | 'description'>[]): void {
+  const seen = new Map<string, string>();
+  for (const p of posts) {
+    for (const value of [p.title, p.description]) {
+      const other = seen.get(value.toLowerCase());
+      if (other && other !== p.slug) throw new Error(`blog post "${p.slug}": repeats the title or description of "${other}"`);
+      seen.set(value.toLowerCase(), p.slug);
+    }
   }
 }
 
