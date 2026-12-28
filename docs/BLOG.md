@@ -88,3 +88,11 @@ Site search, per-article images generated at build time, and a real 404 for unkn
 ```ts
 { userAgent: ['GPTBot', 'ClaudeBot', 'CCBot', 'Google-Extended'], disallow: '/' },
 ```
+
+## Owner steps for search engines (once; they cannot be done from the code)
+1. **Google Search Console** (search.google.com/search-console): add the property `anglemotion.com` as a *Domain* property and verify with the DNS record it gives (Vercel → Domains → anglemotion.com). Under *Sitemaps*, submit `https://www.anglemotion.com/sitemap.xml`.
+2. For each new article: paste its address in the top search bar of Search Console → *Request indexing*.
+3. **Bing Webmaster Tools** (bing.com/webmasters): choose *Import from Google Search Console*. Bing's index also feeds some AI search tools.
+4. **IndexNow** (tells Bing and others at once): after publishing, open
+   `https://api.indexnow.org/indexnow?url=https://www.anglemotion.com/academy/SLUG&key=3552059b0d83d9d77177cf3475f7167d`
+   An empty page means accepted. The key file is `public/3552059b0d83d9d77177cf3475f7167d.txt`; it is public by design.

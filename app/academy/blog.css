@@ -1,5 +1,9 @@
 /* Public blog. Uses the design tokens (styles/tokens.css); blue is for actions and links only (DESIGN.md "One Voice"). */
-.blog-shell { min-height: 100vh; display: flex; flex-direction: column; background: var(--cl-bg-panel); color: var(--cl-text-primary); }
+/* The app shell locks the page (globals.css: body { overflow: hidden; height: 100dvh }), which left every Academy page
+   unable to scroll. Release it only while an Academy page is shown, so the document itself scrolls (on an iPhone that
+   also keeps the collapsing toolbar and tap-the-status-bar-to-go-up). */
+body:has(.blog-shell) { overflow: visible; height: auto; }
+.blog-shell { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--cl-bg-panel); color: var(--cl-text-primary); }
 .blog-header { border-bottom: 1px solid var(--cl-border-subtle); }
 .blog-nav { max-width: 920px; margin: 0 auto; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .blog-wordmark { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; color: var(--cl-text-primary); text-decoration: none; letter-spacing: -0.01em; }

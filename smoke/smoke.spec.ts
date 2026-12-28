@@ -18,6 +18,19 @@ test.beforeEach(async ({ context, baseURL }) => {
   });
 });
 
+// The app shell locks <body> (app/globals.css); an Academy page must release it or a reader cannot get past the first screen.
+for (const path of ['/academy', '/academy/how-to-analyze-a-tennis-stroke-on-video']) {
+  test(`${path} scrolls to its footer on a phone-sized screen`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await page.goto(path);
+    const footer = page.locator('.blog-footer');
+    await expect(footer).not.toBeInViewport();
+    await page.mouse.move(195, 330);
+    await page.mouse.wheel(0, 30_000);
+    await expect(footer).toBeInViewport();
+  });
+}
+
 /** Collects everything that would make a coach see a broken page. */
 function watch(page: Page, origin: string) {
   const problems: string[] = [];

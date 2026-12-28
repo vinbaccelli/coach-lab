@@ -973,3 +973,9 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** The panel silently restored the user's earlier clicks for the same video file. Nobody had measured the tracker's own hit rate on a fixed clip, so the restored clicks were taken for a better tracker. Measured now: 31–35 % of sampled frames on the ball.
 **Fix.** No silent restore; a sampled hit-rate audit (48 frames, crops judged by eye) before and after any tracker change.
 **Class of mistake.** Judging a detector from how a session feels instead of a fixed measurement, and state that reappears with no visible sign. Any "better" claim about the tracker needs the before/after hit rate on the same clips.
+
+## A public page inside an app that locks `<body>`
+**Symptom.** Published Academy articles could not be scrolled.
+**Verified root cause.** The app-wide `body { overflow: hidden }` reaches every route; the new public layout had no scrolling box of its own, and the tests only checked that pages load (KNOWN_ISSUES 147).
+**Fix.** The layout releases the lock; a browser test scrolls to the footer.
+**Class of mistake.** "The page loads and the HTML is complete" is not "a reader can read it". Every new public page needs a scroll check at phone size.

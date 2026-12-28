@@ -4,6 +4,7 @@ description: Cross-court gives you a longer court, a lower net, a later contact 
 publishAt: 2026-12-28T13:00:00+01:00
 category: articles
 author: Vin Baccelli
+related: how-to-analyze-a-tennis-stroke-on-video
 draft: false
 ---
 

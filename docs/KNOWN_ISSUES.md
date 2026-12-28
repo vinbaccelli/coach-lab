@@ -2810,3 +2810,13 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 **Fixes.** (1) `lib/analytics/ball/colorBlob.ts` `ColorBallFinder` finds the ball by its yellow-green colour (round, ball-sized, not static for 12+ frames) and joins the other finders in `runAnalysis.ts`: the finders now offer the ball in 98%. (2) `lib/analytics/ball/ballPieces.ts` chooses the ball's pieces as ONE object (weighted interval scheduling of quality x duration; quality = confidence x colour/score x moves x not-crawling); used by `bestPieceAt` (Fix bar guess), `ballTail` (generated trail) and the Fix drawing.
 **Measured (offline harness, IMG_3904, not a phone).** Track on the ball: 45% -> 96.4% (318/330, wrong 1, none 11). **Caveat: tuned and measured on this ONE clip**; the other clips were not re-measured with the offline harness. Tests: tests/ballPieces.test.ts.
 **Also (same day).** The ball's trail is now 1 s behind the ball only (`TAIL_MIN_SEC = TAIL_MAX_SEC = 1`, effects.ts). That makes tests/aiAnalyticsIntegrated.test.ts:207 fail (it pins the old long tail): reported to the architect under Rule 8, NOT edited.
+
+## 147 — Academy pages could not be scrolled (every phone and computer) — FIXED
+
+**Symptom.** A published article on www.anglemotion.com could not be scrolled on an iPhone.
+
+**Root cause (measured).** `app/globals.css` locks the page for the app (`body { overflow: hidden; height: 100dvh }`). `/privacy`, `/terms`, `/coaches` and the affiliate pages bring their own scrolling box; the Academy layout did not, so `/academy`, its categories and every article showed one screen only, at 390×664 and 1280×720 alike.
+
+**Fix.** `app/academy/blog.css` releases the lock while an Academy page is shown (`body:has(.blog-shell)`), so the document scrolls. Covered by two tests in `smoke/smoke.spec.ts` that failed before the fix. Checked in Chromium at iPhone size only, not in Safari on a device.
+
+**Also fixed in the same change.** On the home page, title, description and canonical were streamed into `<body>` for crawlers such as GPTBot, ClaudeBot and PerplexityBot (`htmlLimitedBots` in `next.config.js`).
