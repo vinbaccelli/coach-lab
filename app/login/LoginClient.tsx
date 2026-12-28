@@ -92,6 +92,7 @@ export default function LoginClient({ redirect }: { redirect: string }) {
           </p>
 
           <div className="lg-links">
+            <Link href="/academy">Academy</Link>
             <Link href="/pricing">See pricing</Link>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>
