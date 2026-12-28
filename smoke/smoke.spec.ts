@@ -31,6 +31,22 @@ for (const path of ['/academy', '/academy/how-to-analyze-a-tennis-stroke-on-vide
   });
 }
 
+test('the phone header does not overlap', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/');
+  const brand = await page.locator('.am-wordmark').first().boundingBox();
+  const link = await page.locator('.am-navlink-keep').boundingBox();
+  expect(link!.x).toBeGreaterThanOrEqual(brand!.x + brand!.width);
+});
+
+for (const path of ['/', '/login']) {
+  test(`${path} shows a link to the Academy at phone size`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 664 });
+    await page.goto(path);
+    await expect(page.locator('a[href="/academy"]:visible').first()).toBeInViewport({ ratio: path === '/' ? 1 : 0 });
+  });
+}
+
 /** Collects everything that would make a coach see a broken page. */
 function watch(page: Page, origin: string) {
   const problems: string[] = [];

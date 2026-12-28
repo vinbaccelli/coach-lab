@@ -40,6 +40,12 @@ export default function LibraryPage() {
           How to prepare, store, and import videos for V1 — upload files into AngleMotion after using
           YouTube, Drive, or your camera roll.
         </p>
+        <Link
+          href="/academy"
+          style={{ display: 'block', marginBottom: 20, fontSize: 15, fontWeight: 700, color: 'var(--cl-accent)' }}
+        >
+          Read the AngleMotion Academy articles
+        </Link>
         <AngleMotionAcademy />
       </div>
     </WorkspaceChrome>

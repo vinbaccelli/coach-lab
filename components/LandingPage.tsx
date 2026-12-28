@@ -424,10 +424,10 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
         </div>
         <div className="am-nav-links">
           <a href="#season" className="am-navlink">How it works</a>
-          <a href="/academy" className="am-navlink">Academy</a>
+          <a href="/academy" className="am-navlink am-navlink-keep">Academy</a>
           <a href="#pricing" className="am-navlink">Pricing</a>
           <Link href="/login" className="am-navlink am-navlink-strong">Sign in</Link>
-          <Link href="/login" className="am-btn am-btn-sm">Start free</Link>
+          <Link href="/login" className="am-btn am-btn-sm am-nav-cta">Start free</Link>
         </div>
       </nav>
 
@@ -778,7 +778,14 @@ const CSS = `
 .am-navlink:hover { color: var(--cl-text-primary); }
 .am-navlink-strong { font-weight: 600; color: var(--cl-text-primary); }
 @media (max-width: 860px) {
-  .am-nav-links .am-navlink:not(.am-navlink-strong) { display: none; }
+  .am-nav-links .am-navlink:not(.am-navlink-strong):not(.am-navlink-keep) { display: none; }
+}
+@media (max-width: 480px) {
+  .am-nav { gap: 8px; }
+  .am-nav-links { gap: 12px; }
+  .am-nav-links .am-navlink { white-space: nowrap; }
+  /* No room for it beside Academy; the hero's trial button is on the first screen. */
+  .am-nav-links .am-nav-cta { display: none; }
 }
 
 /* BUTTONS */
