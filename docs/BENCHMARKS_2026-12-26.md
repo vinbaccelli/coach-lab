@@ -130,3 +130,16 @@ On a device the app times the ball network, the skeleton and the racket network 
 
 ## 11. The whole chain on one film
 Not measured yet: the test on a video nobody has used is still to be done.
+
+## Unseen videos: ball network in the app against the candidate mid3k (28 December)
+
+Both at threshold 0.5, on three videos never used for training (Hamburg 2011 clay, a SwingVision blue-court film, ATP Finals 2018 indoor). Every 4th, 2nd and 1st picture. Where the two answered differently, 30 pictures per video were drawn at random and each named place was judged by eye, without knowing which network named it (one judge, no second opinion).
+
+| | real ball in play | not a ball | unsure | real ball, not in play |
+|---|---|---|---|---|
+| in the app (mid3u) | **38** | 21 | 5 | 1 |
+| mid3k | 16 | 22 | 3 | 1 |
+
+By video, ball / not a ball, app against mid3k: clay 12/0 and 12/2; SwingVision 18/6 and 2/10; indoor 8/15 and 2/10. **Decision: the app keeps mid3u.** mid3k had done better on the training machine's three left-out clips (670/32 against 610/25), which did not carry over to these videos. Weak point of both: false places on dark backgrounds of indoor and picture-in-picture film.
+
+These are the places of disagreement only, not a hit rate. The second training machine's `labdistp` network was not compared here: it needs a different input, which the app does not build.
