@@ -19,7 +19,7 @@ How the 26 December ball labels were made: the app's ball network proposed the p
 
 ## Videos of 28 December 2026 (owner's sessions, sent by the owner for training)
 
-Ball places marked, **not yet used by any training recipe**. Some players look young: a parent's agreement is wanted before they are used.
+Used by `ml/ball/pc_round5.py`. The owner states that everyone filmed, or their parents, agreed (28 Dec 2026).
 
 | Name | What | Use | Ball places / wrong spots |
 |---|---|---|---|

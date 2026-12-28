@@ -21,6 +21,7 @@ if os.path.exists(os.path.join(ROOT, 'clips', 'IMG_6490.mp4')): CLIPS['6490'] = 
 # Videos of 26 December 2026 the owner has permission to train on (docs/TRAINING_DATA.md); used when they are in clips/. 30 pictures a second.
 for c, name in (('uso', 'usopen2013'), ('rg', 'rg2019')):
     if os.path.exists(os.path.join(ROOT, 'clips', name + '.mp4')): CLIPS[c] = (name, 1280, 720, 30)
+CLAY = {'cs', 'rg'}  # left out together with cb, so that the clay test is a court never seen
 LAG = {'6490': 1, 'uso': 1, 'rg': 1}  # pictures between the three that go in: 3 at 60 a second, 1 at 30
 os.environ['CLIPS'] = ','.join(CLIPS); import heatmap as H; H.G = WORK + os.sep
 # name, network, share of recoloured pictures, share of shrunk pictures, seed
@@ -56,7 +57,7 @@ def cut(c):
     done = H.G + f'hm_{c}_meta.npz'
     if os.path.exists(done): return
     name, w, h, fps = CLIPS[c]; pos, neg = labels(c); L, buf, P, N = LAG.get(c, 3), [], [], []; r = np.random.default_rng(2)
-    if len(pos) > 400: pos = dict(sorted(pos.items())[::2])  # neighbours look alike: every second one is enough
+    if len(pos) > 450: pos = dict(sorted(pos.items())[::2])  # neighbours look alike: every second one is enough
     F = np.lib.format.open_memmap(H.G + f'hm_{c}.npy', mode='w+', dtype=np.uint8, shape=(2 * len(pos), 3, Z, Z, 3))
     for f, a in enumerate(pictures(c)):
         buf = (buf + [a])[-2 * L - 1:]
@@ -78,7 +79,7 @@ def cut(c):
 def train(tag, held, seed):
     out, ck = os.path.join(WORK, f'{tag}_{held}.pt'), os.path.join(WORK, f'{tag}_{held}.part')
     if os.path.exists(out): return
-    data = {c: H.load(c) for c in CLIPS if c != held and not (held == 'cb' and c in ('cs', 'rg'))}  # the clay test leaves out EVERY clay clip: a court never seen
+    data = {c: H.load(c) for c in CLIPS if c != held and not (held == 'cb' and c in CLAY)}  # the clay test leaves out EVERY clay clip: a court never seen
     H.CLIPS = [c for c in data for _ in range(1 if c in ('cs', '6490') else 2)]; neg = np.concatenate([d[2] for d in data.values()]); pal = []
     for Fm, P, _ in data.values():
         for k in range(0, len(P), 2):
