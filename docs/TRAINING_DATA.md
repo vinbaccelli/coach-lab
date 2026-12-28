@@ -16,3 +16,21 @@ The older videos (the owner's own recordings) are listed with each model's own n
 SwingVision's earlier films (green court, clay) were used to compare and to choose, never to train.
 
 How the 26 December ball labels were made: the app's ball network proposed the places (>= 0.5), the tracker kept those on a moving path, every fourth picture was checked once by eye on a single crop. Some may be wrong, and balls the network never saw are not in them.
+
+## Videos of 28 December 2026 (owner's sessions, sent by the owner for training)
+
+Ball places marked, **not yet used by any training recipe**. Some players look young: a parent's agreement is wanted before they are used.
+
+| Name | What | Use | Ball places / wrong spots |
+|---|---|---|---|
+| grass-ballmachine-1 | indoor grass, ball machine | training | 402 / 1 |
+| clay-ballmachine-2players | indoor clay, two players | training | 367 / 3 |
+| clay-match-1 | indoor clay, match | training | 402 / 6 |
+| clay-serves | indoor clay, serves | training | 379 / 2 |
+| grass-feeding-1by1 | indoor grass, basket feeding | training | 379 / 3 |
+| clay-match-2 | indoor clay, match | **test only** | none |
+| clay-feeding-2players | indoor clay, basket feeding | **test only** | none |
+
+How they were marked: the app's ball network proposed places (>= 0.5) in four 30 s windows of each video, the tracker kept those on a moving path,
+and each kept place was looked at once by eye on a single crop (64 px). Unclear ones were left out. Balls the network did not see are not in them.
+Frame numbers are the file's pictures, every one counted once.
