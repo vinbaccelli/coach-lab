@@ -8,7 +8,7 @@ Status is one of: `not drafted`, `draft`, `approved`, `published`, `indexed`. Me
 
 | Date | `publishAt` | Keyword | Slug | Category | CTA | Status | Medium | Reddit |
 |---|---|---|---|---|---|---|---|---|
-| 2026-12-29 | `2026-12-29T09:00:00+01:00` | CONTACT | `forehand-contact-two-oclock-backhand-three` | articles | ok | not drafted | | |
+| 2026-12-29 | `2026-12-29T09:00:00+01:00` | CONTACT | `forehand-contact-two-oclock-backhand-three` | articles | ok | approved | | |
 | 2027-01-01 | `2027-01-01T09:00:00+01:00` | HEAVY | `heavy-forehand-vs-brushed-forehand` | articles | ok | not drafted | | |
 | 2027-01-05 | `2027-01-05T09:00:00+01:00` | EXTEND | `hit-three-balls-upwards-extension` | articles | **BLOCKED** | not drafted | | |
 | 2027-01-08 | `2027-01-08T09:00:00+01:00` | CLOCK | `contact-clock-positions-forehand` | articles | ok | not drafted | | |

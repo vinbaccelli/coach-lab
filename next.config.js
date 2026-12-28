@@ -28,6 +28,10 @@ const nextConfig = {
   // JSON.parse('') throws an uncaughtException, and every API route grouped
   // into that lambda returns an empty 500. Externalized, jsdom loads from
   // node_modules and spawns its worker as a real child process only if used.
+  // Title, description and canonical go in <head> for every visitor. By default Next streams them into <body> on
+  // pages rendered per request (the home page) for anything it does not list as a limited crawler, and AI crawlers
+  // such as GPTBot, ClaudeBot and PerplexityBot are not on that list.
+  htmlLimitedBots: /.*/,
   serverExternalPackages: ['jsdom', '@ybd-project/ytdl-core', 'fabric'],
   // Keep onnxruntime-node's NATIVE BINARIES out of the serverless function.
   //
