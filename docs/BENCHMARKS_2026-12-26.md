@@ -193,7 +193,7 @@ On our own clips (four clips, 9 pieces of about 10 s, network answers handed ove
 | Ball, loss that knows the movement check | at 0.5 right/wrong/missed 636/30/67 against 671/32/45 | no |
 | Ball, change pictures as extra input (3 networks) | about as many balls, twice the wrong places, on clay (26 against 13 and 14) | no |
 | Ball, continued from the app's weights | worse at 0.5, even at 0.3 and 0.4 | no |
-| Ball, fast film at 24-30 pictures a second, half mixed with the app's weights | by eye on two left-out films about level at the same number of wrong places; on blurred own clips at 0.5 fewer missed (31 against 37, 28 against 40), but fooled more often at known wrong spots (24 against 14, 29 against 23, 15 against 7) | no |
+| Ball, fast film at 24-30 pictures a second, half mixed with the app's weights | by eye on two left-out films about level at the same number of wrong places; on blurred own clips at 0.5 fewer missed (31 against 37, 28 against 40), but fooled more often at known wrong spots (24 against 14, 29 against 23, 15 against 7). On the five unseen videos 205 right and 9 wrong of 255, against 207 and 7 | no |
 | Ball, a second small network checking each place | 3889/135/175 against 3993/85/121 | no |
 | Skeleton rounds 17 and 18 | more left-right swaps on IMG_6664 | no |
 | Racket with 76 clay labels | better on clay, worse at contact on hard court | no |
