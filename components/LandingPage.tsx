@@ -452,7 +452,7 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
         <div className="am-nav-links">
           <a href="#season" className="am-navlink">How it works</a>
           <a href="/academy" className="am-navlink am-navlink-keep">Academy</a>
-          <a href="#pricing" className="am-navlink am-navlink-keep">Pricing</a>
+          <a href="#pricing" className="am-navlink am-navlink-pricing">Pricing</a>
           <Link href="/login" className="am-navlink am-navlink-strong">Sign in</Link>
           <Link href="/login" className="am-btn am-btn-sm am-nav-cta">Start free</Link>
         </div>
@@ -796,7 +796,7 @@ const CSS = `
 .am-navlink:hover { color: var(--cl-text-primary); }
 .am-navlink-strong { font-weight: 600; color: var(--cl-text-primary); }
 @media (max-width: 860px) {
-  .am-nav-links .am-navlink:not(.am-navlink-strong):not(.am-navlink-keep) { display: none; }
+  .am-nav-links .am-navlink:not(.am-navlink-strong):not(.am-navlink-keep):not(.am-navlink-pricing) { display: none; }
 }
 @media (max-width: 480px) {
   .am-nav { gap: 8px; }
@@ -805,6 +805,8 @@ const CSS = `
   /* No room for it beside Academy; the hero's trial button is on the first screen. */
   .am-nav-links .am-nav-cta { display: none; }
 }
+/* Very narrow phones have no room for a third link beside the logo. */
+@media (max-width: 359px) { .am-nav-links .am-navlink-pricing { display: none; } }
 
 /* BUTTONS */
 .am-btn {
