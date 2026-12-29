@@ -214,6 +214,45 @@ function ballHits(ball: BallTrackResult, pieces: readonly BallSegment[], torsoAt
   return hits.sort((p, q) => p.t - q.t);
 }
 
+/** The ball may be out of sight around a hit at most this long (s). */
+const LOST_AT_HIT = 0.75;
+
+/**
+ * How near (px) the line of a leaving flight, followed back for `gap` seconds, comes to the player, and which share of `gap` back that is.
+ * Near the camera the ball crosses the picture faster than where it is seen again, so the line is followed up to twice as far.
+ */
+function ledBack(out: BallSegment, to: Pt, gap: number): { d: number; u: number } {
+  const a = out.points[0], z = out.points[Math.min(4, out.points.length - 1)], vx = (z.x - a.x) / (z.t - a.t), vy = (z.y - a.y) / (z.t - a.t);
+  let near = { d: Infinity, u: 0 };
+  for (let u = 0; u <= 1.0001; u += 0.05) { const d = Math.hypot(a.x - vx * 2 * gap * u - to.x, a.y - vy * 2 * gap * u - to.y); if (d < near.d) near = { d, u }; }
+  return near;
+}
+
+/**
+ * Hits between two flights: the ball comes in to the player, is lost there, and the next flight leaves fast up the picture on a line that
+ * leads back to the player. Films with few pictures a second show the ball again only when it is metres away, where `ballHits` does not
+ * look. The two flights together are the sign; either one alone is not.
+ */
+function hitsBetween(ball: BallTrackResult, pieces: readonly BallSegment[], torsoAt: (t: number) => { c: Pt; len: number } | null): Array<{ t: number; at: Pt }> {
+  const order = [...pieces].sort((p, q) => p.start - q.start), hits: Array<{ t: number; at: Pt }> = [];
+  for (const out of order) {
+    const a = out.points[0], z = out.points[Math.min(4, out.points.length - 1)], b = torsoAt(a.t);
+    if (!b || !(z.t > a.t) || (a.y - z.y) / (z.t - a.t) < HIT_LEAVES * b.len) continue;
+    if (ball.events.some((e) => e.kind === 'bounce' && Math.abs(e.t - a.t) < 0.08)) continue;
+    const from = order.filter((p) => p !== out && p.end <= a.t + 0.02 && p.end >= a.t - LOST_AT_HIT).sort((p, q) => q.end - p.end)[0];
+    if (!from) continue;
+    const last = from.points[from.points.length - 1], early = from.points[Math.max(0, from.points.length - 6)], c = torsoAt(last.t);
+    const far = (p: Pt, q: { c: Pt }) => Math.hypot(p.x - q.c.x, p.y - q.c.y);
+    if (!c || far(last, c) > HIT_REACH * c.len || far(early, c) <= far(last, c)) continue; // it did not come in to the player
+    const gap = a.t - last.t, near = ledBack(out, b.c, gap);
+    if (near.d > HIT_REACH * b.len) continue;
+    // Where the ball was going when it was lost: it may cross the body before the hit. Never farther out than an arm and a racket.
+    const t = Math.max(last.t, a.t - gap * near.u), on = torsoAt(t) ?? c, vx = last.t > early.t ? (last.x - early.x) / (last.t - early.t) : 0, side = 1.5 * on.len;
+    hits.push({ t, at: { x: Math.min(Math.max(last.x + vx * (t - last.t), Math.min(last.x, on.c.x - side)), Math.max(last.x, on.c.x + side)), y: last.y } });
+  }
+  return hits;
+}
+
 export function detectShots(poses: PoseSample[], ball: BallTrackResult | null, options: ShotOptions = {}): Shot[] {
   const o = { ...DEF, ...options };
   const ordered = [...poses].sort((a, b) => a.t - b.t);
@@ -359,7 +398,8 @@ export function detectShots(poses: PoseSample[], ball: BallTrackResult | null, o
     if (x.ballConfirmed || shots.some((y) => y.ballConfirmed && Math.abs(y.t - x.t) < ONE_STROKE_S)) continue;
     const out = pieces.find((s) => {
       const a = s.points[0], z = s.points[Math.min(4, s.points.length - 1)], b = torsoAt(x.t);
-      return !!b && z.t > a.t && a.t >= x.t - 0.05 && a.t <= x.t + 0.25 && (a.y - z.y) / (z.t - a.t) >= HIT_LEAVES * b.len && Math.hypot(a.x - b.c.x, a.y - b.c.y) <= 4 * b.len
+      return !!b && z.t > a.t && a.t >= x.t - 0.05 && (a.y - z.y) / (z.t - a.t) >= HIT_LEAVES * b.len
+        && ((a.t <= x.t + 0.25 && Math.hypot(a.x - b.c.x, a.y - b.c.y) <= 4 * b.len) || (a.t <= x.t + 0.5 && ledBack(s, b.c, a.t - x.t).d <= HIT_REACH * b.len))
         && !ball.events.some((e) => e.kind === 'bounce' && Math.abs(e.t - a.t) < 0.08);
     });
     if (out) x.ballConfirmed = true;
@@ -367,6 +407,8 @@ export function detectShots(poses: PoseSample[], ball: BallTrackResult | null, o
   // Real time: every hit the ball shows beside the player is a stroke, whether or not the wrist was seen swinging.
   if (ball && slow === 1) {
     const hits = ballHits(ball, pieces, torsoAt);
+    for (const h of hitsBetween(ball, pieces, torsoAt)) if (!hits.some((q) => Math.abs(q.t - h.t) < ONE_STROKE_S)) hits.push(h);
+    hits.sort((p, q) => p.t - q.t);
     // A "contact" at the moment the ball bounces, with the real hit right beside it (IMG_3904, 6.57 s and 6.89 s): one stroke, the hit.
     const atBounce = (x: Shot) => ball.events.some((e) => e.kind === 'bounce' && Math.abs(e.t - x.t) < 0.08);
     const real = [...hits.map((h) => h.t), ...shots.filter((x) => x.ballConfirmed && !atBounce(x)).map((x) => x.t)];
