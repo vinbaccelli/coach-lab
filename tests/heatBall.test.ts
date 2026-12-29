@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as tf from '@tensorflow/tfjs-core';
 import '@tensorflow/tfjs-backend-cpu';
-import { giveHeat, HeatNet, heatPeaks, heatRates, heatScale, withHeat } from '@/lib/analytics/ball/heatBall';
+import { changeMap, giveHeat, HeatNet, heatPeaks, heatRates, heatScale, onlyMoving, withHeat } from '@/lib/analytics/ball/heatBall';
 import { HEAT_BALL_MODEL } from '@/lib/analytics/ball/heatBallWeights';
 
 test('heatmap detector: TensorFlow.js = PyTorch on the parity fixture (within 1e-3)', async () => {
@@ -58,4 +58,24 @@ test('giveHeat: the answer goes to the picture it was made for, the older finder
   giveHeat(frames, [], 0, 1); // it looked and saw nothing: the older finders count less there
   assert.equal(+frames[4].candidates[0].score.toFixed(2), 0.35);
   giveHeat(frames.slice(0, 1), [{ x: 1, y: 1, p: 1 }], 3, 1); // the first pictures of a section: nobody to give it to, no error
+});
+
+test('onlyMoving: a place is kept only where the picture changed both from before and to after', async () => {
+  await tf.setBackend('cpu');
+  const w = 48, h = 32, x = new Float32Array(w * h * 9).fill(0.2);
+  const dot = (f: number, cx: number, cy: number, v: number) => { for (let y = cy - 1; y <= cy + 1; y++) for (let i = cx - 1; i <= cx + 1; i++) for (let c = 0; c < 3; c++) x[(y * w + i) * 9 + f * 3 + c] = v; };
+  dot(0, 5, 9, 0.8); dot(1, 13, 9, 0.8); dot(2, 21, 9, 0.8);   // a flying ball
+  for (const f of [0, 1, 2]) dot(f, 35, 21, 0.9);               // a lamp
+  const x9 = tf.tensor4d(x, [1, h, w, 9]), z = new Float32Array(w * h / 4).fill(-8), at = (cx: number, cy: number) => ((cy - 1) / 2) * (w / 2) + (cx - 1) / 2;
+  z[at(13, 9)] = 1; z[at(35, 21)] = 3; z[at(21, 9)] = 2;        // the ball, the lamp (stronger), where the ball will be next
+  const map = await changeMap(tf, x9).data();
+  assert.equal(map.length, z.length); assert.ok(Math.abs(map[at(13, 9)] - 0.6) < 1e-5); assert.equal(map[at(35, 21)], 0);
+  const out = await onlyMoving(tf, tf.tensor4d(z, [1, h / 2, w / 2, 1]), x9).data();
+  assert.deepEqual(heatPeaks(out, w / 2, h / 2, 0.5).map((q) => [q.x, q.y]), [[13, 9]]);
+});
+
+test('changeMap: a duplicated picture on one side means nothing can be said to have moved', async () => {
+  await tf.setBackend('cpu');
+  const x = new Float32Array(16 * 16 * 9); for (let i = 0; i < 256; i++) for (let c = 6; c < 9; c++) x[i * 9 + c] = 1; // only the newest differs
+  assert.equal(Math.max(...await changeMap(tf, tf.tensor4d(x, [1, 16, 16, 9])).data()), 0);
 });

@@ -86,6 +86,24 @@ function beliefAt(D: Float32Array, p: V2): number {
   return (1 - a) * ((1 - b) * D[i * MAP + j] + b * D[i * MAP + j + 1]) + a * ((1 - b) * D[(i + 1) * MAP + j] + b * D[(i + 1) * MAP + j + 1]);
 }
 const pointMaps = (maps: Maps): Float32Array[] => [0, 1, 2, 3].map((j) => maps.subarray(j * (MAP * MAP + 1), j * (MAP * MAP + 1) + MAP * MAP));
+/**
+ * Above this the racket is not drawn in that picture (ml/racket/README.md): out of 27 labelled pictures without a visible racket, 15 still
+ * showed one without the rule and 6 with it; visible tips shown and right went from 90.6 to 88.2% on hard court and 86.4 to 83.3% on clay.
+ */
+export const HIDE_ABOVE = 0.2;
+/** How sure the wide net is that head and tip are NOT visible (0..1): the last belief of each point's map. */
+export function outOfSight(wide: Maps): number {
+  const at = (point: number) => wide[point * (MAP * MAP + 1) + MAP * MAP];
+  return (at(2) + at(3)) / 2;
+}
+/** Which pictures hide the racket. `sight`: outOfSight of each picture; null = not looked at (every second picture), then the mean of its neighbours. */
+export function hidden(sight: ReadonlyArray<number | null>): boolean[] {
+  return sight.map((v, i) => {
+    if (v !== null) return v > HIDE_ABOVE;
+    const near = [sight[i - 1], sight[i + 1]].filter((x): x is number => typeof x === 'number');
+    return near.length > 0 && near.reduce((a, b) => a + b, 0) / near.length > HIDE_ABOVE;
+  });
+}
 const best = (c: Cand[], k: number): Cand[] => c.sort((a, b) => b.u - a.u).slice(0, k);
 
 /** The likely rackets of one window, best first. */

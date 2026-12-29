@@ -72,6 +72,29 @@ export function heatPeaks(z: ArrayLike<number>, w: number, h: number, threshold:
   return out.sort((a, b) => b.p - a.p).slice(0, max);
 }
 
+/**
+ * A ball in play is never at the same place in two pictures 0.05 s apart, so the picture changes there from before AND to after. Most
+ * of our detector's wrong places (beams, trees, letters, marks on the clay) do not. On five videos no network ever saw (377 moments,
+ * 26 to 29 December 2026) this check took away 108 of 176 wrong places and none of 236 balls (docs/BENCHMARKS_2026-12-26.md).
+ * The change is the largest of the three colours, 0..1, averaged over 3 x 3 px; the highest within 2 px of the place counts.
+ */
+export const HEAT_MOVE_MIN = 10 / 255;
+/** Of one input, 1 x h x w x 9: how much the picture changed around each place of the score map, the smaller of before and after. 1 x h/2 x w/2 x 1. */
+export function changeMap(tf: typeof TF, x9: TF.Tensor4D): TF.Tensor4D {
+  return tf.tidy(() => {
+    const [old, mid, now] = tf.split(x9, 3, 3);
+    const side = (other: TF.Tensor) => {
+      const d = tf.avgPool(tf.max(tf.abs(tf.sub(mid, other)), 3, true) as TF.Tensor4D, 3, 1, 'same');
+      return tf.maxPool(tf.pad(d, [[0, 0], [1, 2], [1, 2], [0, 0]]), 5, 2, 'valid');
+    };
+    return tf.minimum(side(old), side(now)) as TF.Tensor4D;
+  });
+}
+/** The scores with every place where nothing moved taken out. */
+export function onlyMoving(tf: typeof TF, logits: TF.Tensor4D, x9: TF.Tensor4D, min = HEAT_MOVE_MIN): TF.Tensor4D {
+  return tf.tidy(() => tf.where(tf.greaterEqual(changeMap(tf, x9), min), logits, tf.fill(logits.shape, -30)) as TF.Tensor4D);
+}
+
 /** The detector's places first; the older finders' only where it saw nothing near (`radius`), at `weight`. Pure. */
 export function withHeat(heat: readonly HeatPeak[], others: ReadonlyArray<{ x: number; y: number; score: number }>, radius = 8, weight = 0.7): Array<{ x: number; y: number; score: number }> {
   return [...heat.map((q) => ({ x: q.x, y: q.y, score: Math.min(1, 0.3 + q.p) })),
@@ -136,7 +159,8 @@ export class HeatBallFinder {
       const n = this.prev.length, H = Math.ceil(h / 8) * 8, W = Math.ceil(w / 8) * 8;
       const z = tf.tidy(() => {
         const x = tf.div(tf.concat([this.prev[n - 1 - 2 * L], this.prev[n - 1 - L], c].map((q) => tf.browser.fromPixels(q)), 2), 255) as TF.Tensor3D;
-        return this.net.logits(tf.expandDims(tf.pad(x, [[0, H - h], [0, W - w], [0, 0]]), 0) as TF.Tensor4D);
+        const x9 = tf.expandDims(tf.pad(x, [[0, H - h], [0, W - w], [0, 0]]), 0) as TF.Tensor4D, scores = this.net.logits(x9);
+        return this.model.middle ? onlyMoving(tf, scores, x9) : scores;
       });
       try { out = heatPeaks(await z.data(), W / 2, H / 2, this.model.threshold).filter((q) => q.x < w && q.y < h); } finally { z.dispose(); }
     }

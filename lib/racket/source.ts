@@ -3,11 +3,11 @@
  *
  *   1. the player: AI Track's skeleton when it covers the section, else the app's skeleton model every 1/15 s
  *   2. every picture: the wide net around the player, then the zoom net around up to three places
- *   3. one racket through all pictures (lib/racket/join.ts), each point with its certainty; nothing where none was found
+ *   3. one racket through all pictures (lib/racket/join.ts), each point with its certainty; nothing where none was found or the wide net does not see one
  */
 import type * as TF from '@tensorflow/tfjs-core';
 import type { RacketHeadSource, RacketHeadTrack, RacketHeadVideo } from '@/lib/swingPath/source';
-import { joinRacket, pictureCandidates, places, VIEW, windowAt, ZOOM, type Cand, type V2 } from '@/lib/racket/join';
+import { hidden, joinRacket, outOfSight, pictureCandidates, places, VIEW, windowAt, ZOOM, type Cand, type V2 } from '@/lib/racket/join';
 import { RACKET_MODEL_URL, RacketNet, readRacketModel, type RacketModel } from '@/lib/racket/net';
 import { fitsLock, playerOf, playerTrack, type Joint, type PlayerAt } from '@/lib/racket/player';
 import { aborted, PictureReader } from '@/lib/racket/reader';
@@ -140,7 +140,7 @@ export function racketSource(video: RacketHeadVideo): RacketHeadSource {
         before = tfOf.getBackend();
         nets = await Nets.create(signal);
         if (!nets) throw new Error('no way to run the racket model on this device');
-        const { tf, ratio } = nets, h = player.h, found: Array<{ t: number; cs: Cand[] }> = [];
+        const { tf, ratio } = nets, h = player.h, found: Array<{ t: number; cs: Cand[]; sight: number | null }> = [];
         const ctx = canvas.getContext('2d', { willReadFrequently: nets.tf.getBackend() !== 'webgl' })!;
         ctx.imageSmoothingQuality = 'high';
         let readMs = 0, netMs = 0, tailMs = 0, peak = 0, seen = 0, looked = 0, zooms = 0, firstTensors = 0, mark = performance.now();
@@ -149,12 +149,12 @@ export function racketSource(video: RacketHeadVideo): RacketHeadSource {
         const reach = Math.max(...off);
         const lookAt = async (i: number) => {
           // Every second picture: the ones between still help as neighbours, and get their racket from the joining over time.
-          if (seen++ % every) { found.push({ t: ring[i].t, cs: [] }); return; }
+          if (seen++ % every) { found.push({ t: ring[i].t, cs: [], sight: null }); return; }
           const p = ring[i], five = off.map((d) => ring[Math.min(ring.length - 1, Math.max(0, i + d))]), c = player.at(p.t), mid: V2 = [c.x, c.y];
           const a = performance.now(), win = windowAt(c.x, c.y, VIEW * h), [maps] = await nets!.wide.look(five, [win]);
           const b = performance.now(), wins = places(maps, win, h, mid, ratio).map((q) => windowAt(q[0], q[1], ZOOM * h));
           const d = performance.now(), z = await nets!.zoom.look(five, wins), e = performance.now();
-          found.push({ t: p.t, cs: pictureCandidates(z.map((m, k) => ({ maps: m, win: wins[k] })), { maps, win }, mid, h, ratio) });
+          found.push({ t: p.t, cs: pictureCandidates(z.map((m, k) => ({ maps: m, win: wins[k] })), { maps, win }, mid, h, ratio), sight: outOfSight(maps) });
           netMs += b - a + e - d; tailMs += d - b + performance.now() - e;
           peak = Math.max(peak, tf.memory().numBytes); looked++; zooms += wins.length;
           if (looked === 8) firstTensors = tf.memory().numTensors;
@@ -178,9 +178,9 @@ export function racketSource(video: RacketHeadVideo): RacketHeadSource {
         });
         for (let i = 0; i < ring.length; i++) if (ring[i].t > done && inside(ring[i].t)) await lookAt(i); // the video ends inside the section
         const lastTensors = tf.memory().numTensors;
-        const joined = joinRacket(found.map((f) => f.cs), h, found.map((f) => f.t * 60), ratio);
+        const joined = joinRacket(found.map((f) => f.cs), h, found.map((f) => f.t * 60), ratio), away = hidden(found.map((f) => f.sight));
         const out: RacketHeadTrack = found.map((f, i) => {
-          const r = joined[i], c = player.at(f.t), foot = { x: c.x, y: c.y + 0.48 * h };
+          const r = away[i] ? null : joined[i], c = player.at(f.t), foot = { x: c.x, y: c.y + 0.48 * h };
           return r ? { t: f.t, x: r[3].x, y: r[3].y, score: r[3].c, handle: { x: r[0].x, y: r[0].y, score: r[0].c }, foot } : { t: f.t, x: 0, y: 0, score: 0, foot };
         }).filter((p) => p.t >= range.start - 1e-3 && p.t <= range.end + 1e-3);
         lastRacketRun = { backend: tf.getBackend(), pictures: found.length, step: reader.step, stride, poseMs, readMs, netMs, tailMs, totalMs: performance.now() - t0, peakTensorMB: peak / 1e6, every, places: zooms / looked, tensors: [firstTensors, lastTensors], player: from };
