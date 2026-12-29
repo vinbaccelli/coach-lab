@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as tf from '@tensorflow/tfjs-core';
 import '@tensorflow/tfjs-backend-cpu';
-import { changeMap, giveHeat, HeatNet, heatPeaks, heatRates, heatScale, onlyMoving, withHeat } from '@/lib/analytics/ball/heatBall';
+import { changeMap, giveHeat, HeatNet, heatPeaks, heatRates, heatScale, onlyMoving, strongFirst, withHeat } from '@/lib/analytics/ball/heatBall';
 import { HEAT_BALL_MODEL } from '@/lib/analytics/ball/heatBallWeights';
 
 test('heatmap detector: TensorFlow.js = PyTorch on the parity fixture (within 1e-3)', async () => {
@@ -78,4 +78,11 @@ test('changeMap: a duplicated picture on one side means nothing can be said to h
   await tf.setBackend('cpu');
   const x = new Float32Array(16 * 16 * 9); for (let i = 0; i < 256; i++) for (let c = 6; c < 9; c++) x[i * 9 + c] = 1; // only the newest differs
   assert.equal(Math.max(...await changeMap(tf, tf.tensor4d(x, [1, 16, 16, 9])).data()), 0);
+});
+
+test('strongFirst: weak places count only where nothing strong was seen', () => {
+  const at = (p: number) => ({ x: 1, y: 1, p });
+  assert.deepEqual(strongFirst([at(0.8), at(0.5), at(0.4)]).map((q) => q.p), [0.8, 0.5]);
+  assert.deepEqual(strongFirst([at(0.45), at(0.31)]).map((q) => q.p), [0.45, 0.31]);
+  assert.deepEqual(strongFirst([]), []);
 });

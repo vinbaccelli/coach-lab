@@ -991,3 +991,9 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** The new picture reader took the picture's own report (`requestVideoFrameCallback`) as the end of a seek. That report often comes before `seeked`, while `readyState` is still 1, and `detectPosePreciseTracked` returns null for such a video.
 **Fix.** `lib/racket/reader.ts` waits for both. Then 21 of 23; the other two were KNOWN_ISSUES 108 (small player not found in the whole picture), solved with the app's person finder as a start. Now 23 of 23.
 **Class of mistake.** "The picture is there" and "the element is ready" are two events, in no fixed order; and a helper that answers "nobody" when it means "not ready".
+
+## 032 — Five rounds of training, and the wrong places were things that never move
+**Symptom.** Ball networks trained on different machines with more and more data stayed equal on videos none had seen: 210 to 216 of 261 balls, 57 to 95 wrong places.
+**Verified root cause.** Looked at one by one, most wrong places were beams, trees, letters and marks on the clay. The network gets the differences between pictures, but nothing forces it to use them.
+**Fix.** A fixed rule after the network: no change in the picture, no ball (`onlyMoving`). 108 of 176 wrong places gone, no ball lost, and weaker places could be let in.
+**Class of mistake.** Training against a kind of mistake that one line of arithmetic excludes. Look at the mistakes before starting another round. And the setting that won on the new videos (0.25) lost 7 bounces on our own clips: always measure on both.

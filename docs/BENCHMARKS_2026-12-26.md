@@ -129,7 +129,7 @@ Green court, blind at the test: 21 of 21 pictures sure, none wrong, landings wit
 On a device the app times the ball network, the skeleton and the racket network first. Too slow (0.25 / 0.4 / 0.5 s per picture): the older way is used, or the user is asked.
 
 ## 11. The whole chain on one film
-Not measured yet: the test on a video nobody has used is still to be done.
+For the ball: see "Five unseen videos" (29 December) at the end. For hits, bounces, speeds and players together on a video nobody has used: still not measured.
 
 ## Unseen videos: ball network in the app against the candidate mid3k (28 December)
 
@@ -143,3 +143,27 @@ Both at threshold 0.5, on three videos never used for training (Hamburg 2011 cla
 By video, ball / not a ball, app against mid3k: clay 12/0 and 12/2; SwingVision 18/6 and 2/10; indoor 8/15 and 2/10. **Decision: the app keeps mid3u.** mid3k had done better on the training machine's three left-out clips (670/32 against 610/25), which did not carry over to these videos. Weak point of both: false places on dark backgrounds of indoor and picture-in-picture film.
 
 These are the places of disagreement only, not a hit rate. The second training machine's `labdistp` network was not compared here: it needs a different input, which the app does not build.
+
+## Five unseen videos: movement check and weaker places (29 December)
+
+Never used for training: Hamburg 2011 clay, a SwingVision blue-court film, ATP Finals 2018 indoor, a clay match and a clay lesson with two players. 377 moments at fixed distances; 717 places judged by eye without knowing which network or setting named them: 279 balls. One judge.
+
+**The networks are about equal; what is around them is not.** Single pictures at threshold 0.5, balls found / wrong places among the first 261 known balls: in the app 211/78, home-computer round 5 215/73, `mid3k` 216/95, second machine 210/57. More training of the same kind did not move this.
+
+**Movement check** (`onlyMoving`): a ball changes the picture at its place from before and to after. It takes away 108 of 176 wrong places and none of 236 balls. App network then: 211/34.
+
+**The followed trail**, whole chain (older finders, tracker, checker), moments with the right place shown:
+
+| | right, of 255 | wrong | own clips: known places, of 536 | own clips: bounces, of 83 |
+|---|---|---|---|---|
+| before (0.5, no check) | 184 | 7 | 498 | 74 |
+| 0.5 + check | 188 | 5 | 499 | 75 |
+| 0.3 + check | 194 | 8 | 509 | 76 |
+| 0.25 + check | 210 | 6 | 486 | 67 |
+| **0.3 + check, weak places only where nothing strong is seen (`strongFirst`, 0.5)** | **207** | **7** | **509** | **79** |
+
+By video before / now: clay match 30/33 of 37, clay lesson 50/53 of 64, Hamburg 35/46 of 62, SwingVision 41/45 of 55, indoor 28/30 of 37. Wrong ones are now mostly in the clay lesson (5 of 7: balls lying on the court, feet).
+
+**How far to trust it.** The setting was chosen on the same videos, and neighbouring settings differ by up to 7 moments, so the gain on a new video is probably smaller. "Bounces" are those that at least half of twelve settings found, not a list made by eye. The own clips are training clips, scored without the older finders; they only show that nothing got worse. The check helps less when the camera moves, because then everything changes. The browser code gives the same change map as this calculation (largest difference 1e-7). Time on this machine without a graphics chip: 0.65 s per picture against 0.58 s.
+
+**Way back:** threshold 0.5 in `heatBallWeights.ts`, and leave out `onlyMoving` and `strongFirst` in `HeatBallFinder.step`. The weights did not change.

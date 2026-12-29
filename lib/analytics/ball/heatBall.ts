@@ -73,6 +73,15 @@ export function heatPeaks(z: ArrayLike<number>, w: number, h: number, threshold:
 }
 
 /**
+ * Weak places (from the model's threshold up to this) count only in a picture where nothing strong was seen: they fill holes in the
+ * path, and next to a strong place they only pull the path away. Measured 2026-12-29 (docs/BENCHMARKS_2026-12-26.md).
+ */
+export const HEAT_STRONG = 0.5;
+export function strongFirst(places: readonly HeatPeak[], strong = HEAT_STRONG): HeatPeak[] {
+  return places.some((q) => q.p >= strong) ? places.filter((q) => q.p >= strong) : [...places];
+}
+
+/**
  * A ball in play is never at the same place in two pictures 0.05 s apart, so the picture changes there from before AND to after. Most
  * of our detector's wrong places (beams, trees, letters, marks on the clay) do not. On five videos no network ever saw (377 moments,
  * 26 to 29 December 2026) this check took away 108 of 176 wrong places and none of 236 balls (docs/BENCHMARKS_2026-12-26.md).
@@ -162,7 +171,7 @@ export class HeatBallFinder {
         const x9 = tf.expandDims(tf.pad(x, [[0, H - h], [0, W - w], [0, 0]]), 0) as TF.Tensor4D, scores = this.net.logits(x9);
         return this.model.middle ? onlyMoving(tf, scores, x9) : scores;
       });
-      try { out = heatPeaks(await z.data(), W / 2, H / 2, this.model.threshold).filter((q) => q.x < w && q.y < h); } finally { z.dispose(); }
+      try { out = strongFirst(heatPeaks(await z.data(), W / 2, H / 2, this.model.threshold).filter((q) => q.x < w && q.y < h)); } finally { z.dispose(); }
     }
     while (this.prev.length > 2 * L + 1) this.spare.push(this.prev.shift()!);
     this.spare.length = Math.min(this.spare.length, 1);
