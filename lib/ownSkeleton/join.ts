@@ -2,9 +2,10 @@
  * Joins the single pictures over time: one steady place per joint, or nothing. Pure.
  * 1 best path of whole arms and whole legs, left and right together: each joint may also come from the other side's map, so the sides
  *   stay with the player when the net names them wrongly for some pictures in a swing; 2 lone jumps out;
- * 3 gaps up to 0.1 s bridged; 4 light smoothing that follows fast wrists; 5 nothing shown where not sure.
+ * 3 gaps up to 0.1 s bridged; 4 smoothing over the whole clip (smooth.ts); 5 nothing shown where not sure.
  */
 import { PLACES } from './maps';
+import { smoothTrack } from './smooth';
 
 /** Ears and eyes. */
 const PAIRS = [[3, 4], [1, 2]];
@@ -56,22 +57,10 @@ function limbMoves(p: Offers, q: Offers, r: number[]): Float64Array {
   return t;
 }
 
-/** Solves the k x k system (row by row, k <= 3). */
-function solve(M: number[][], k: number): number[] | null {
-  for (let c = 0; c < k; c++) {
-    let p = c;
-    for (let r = c + 1; r < k; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
-    [M[c], M[p]] = [M[p], M[c]];
-    if (Math.abs(M[c][c]) < 1e-14) return null;
-    for (let r = 0; r < k; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let q = c; q < M[r].length; q++) M[r][q] -= f * M[c][q]; }
-  }
-  return M.slice(0, k).flatMap((r, i) => r.slice(k).map((v) => v / r[i]));
-}
-
 export function joinSkeleton({ n, xy, w, h, cuts = [], fps = 60 }: JoinInput, sureFrom = 0.12): Joined {
-  const K = PLACES, P = new Float64Array(n * 34), Q = new Float64Array(n * 17), S = new Float64Array(n * 17), O = new Float64Array(n * 34).fill(NaN);
-  if (!n) return { xy: O, sure: S };
-  const cut = new Set(cuts), f = 60 / fps, reach = REACH.map((r) => r * f), gap = Math.max(1, Math.round(0.1 * fps)), half = Math.max(2, Math.round((8 * fps) / 60)), side = Math.max(1, Math.round((3 * fps) / 60));
+  const K = PLACES, P = new Float64Array(n * 34), Q = new Float64Array(n * 17), S = new Float64Array(n * 17), B = new Float64Array(n * 34);
+  if (!n) return { xy: B, sure: S };
+  const cut = new Set(cuts), f = 60 / fps, reach = REACH.map((r) => r * f), gap = Math.max(1, Math.round(0.1 * fps));
   const X = (i: number, j: number, k: number, a: number) => xy[((i * 17 + j) * K + k) * 2 + a] / h[i], U = (i: number, j: number, k: number) => -Math.log(w[(i * 17 + j) * K + k] + 2e-3);
   const move = (i: number, j: number, k: number, r: number) => { const t = new Float64Array(k * k); for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) t[a * k + b] = moveCost(Math.hypot(X(i - 1, j, a, 0) - X(i, j, b, 0), X(i - 1, j, a, 1) - X(i, j, b, 1)) / r); return t; };
   /** Joint j of picture i sits on place k; from 4 on: place k - 4 of the `other` side. */
@@ -139,35 +128,18 @@ export function joinSkeleton({ n, xy, w, h, cuts = [], fps = 60 }: JoinInput, su
       if (Math.hypot(d[0], d[1]) > reach[j] * 2) c *= 0.3; // a lone jump
       S[i * 17 + j] = c >= sureFrom ? c : 0;
     }
-    const x = new Float64Array(n * 2), s0 = Array.from({ length: n }, (_, i) => S[i * 17 + j]);
+    const s0 = Array.from({ length: n }, (_, i) => S[i * 17 + j]);
     let last = -1;
     for (let i = 0; i < n; i++) {
-      x[2 * i] = px(i, j, 0) / h[i]; x[2 * i + 1] = px(i, j, 1) / h[i];
+      for (const a of [0, 1]) B[(i * 17 + j) * 2 + a] = px(i, j, a);
       if (!s0[i]) continue;
       if (last >= 0 && i - last > 1 && i - last <= gap + 1 && seg[i] === seg[last]) for (let t = last + 1; t < i; t++) {
         const u = (t - last) / (i - last);
-        for (const a of [0, 1]) x[2 * t + a] = (px(last, j, a) * (1 - u) + px(i, j, a) * u) / h[t];
+        for (const a of [0, 1]) B[(t * 17 + j) * 2 + a] = px(last, j, a) * (1 - u) + px(i, j, a) * u;
         S[t * 17 + j] = Math.min(s0[last], s0[i]) * 0.5;
       }
       last = i;
     }
-    for (let i = 0; i < n; i++) {
-      if (!(S[i * 17 + j] > 0)) continue;
-      const o = (i * 17 + j) * 2; O[o] = x[2 * i] * h[i]; O[o + 1] = x[2 * i + 1] * h[i];
-      const p0 = Math.max(0, i - side), p1 = Math.min(n - 1, i + side), v = Math.hypot(x[2 * p1] - x[2 * p0], x[2 * p1 + 1] - x[2 * p0 + 1]) / Math.max(1, p1 - p0) / f, width = (4 / (1 + v / 0.012) + 1) / f, k = v > 0.006 ? 3 : 2;
-      const M = Array.from({ length: k }, () => new Array<number>(k + 2).fill(0));
-      let many = 0;
-      for (let t = Math.max(0, i - half); t <= Math.min(n - 1, i + half); t++) {
-        const g = seg[t] === seg[i] ? S[t * 17 + j] * Math.exp(-0.5 * ((t - i) / width) ** 2) : 0;
-        if (g > 1e-6) many++;
-        const T = [1, t - i, (t - i) ** 2];
-        for (let a = 0; a < k; a++) { for (let b = 0; b < k; b++) M[a][b] += g * T[a] * T[b]; M[a][k] += g * T[a] * x[2 * t]; M[a][k + 1] += g * T[a] * x[2 * t + 1]; }
-      }
-      if (many < Math.min(4, 2 * half)) continue;
-      for (let a = 0; a < k; a++) M[a][a] += 1e-9;
-      const c = solve(M, k);
-      if (c) { O[o] = c[0] * h[i]; O[o + 1] = c[1] * h[i]; }
-    }
   }
-  return { xy: O, sure: S };
+  return { xy: smoothTrack({ n, joints: 17, xy: B, sure: S, h, cuts, fps }), sure: S };
 }
