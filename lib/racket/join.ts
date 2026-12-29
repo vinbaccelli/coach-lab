@@ -172,8 +172,10 @@ function solve(A: number[][], b: number[]): number[] {
 /**
  * One racket through the pictures, or null where nothing is to be shown.
  * `at`: the time of each picture in sixtieths of a second (the pace the model was made at), increasing.
+ * `calm`: the handle end is smoothed over a longer time than direction and length, because a hand moves more smoothly than a racket head
+ * (41 unseen hard-court swings: tip right at contact 35 -> 37 of 38, swings without a wrong tip 23 -> 25; ml/racket/README.md).
  */
-export function joinRacket(cs: ReadonlyArray<readonly Cand[]>, h: number, at: readonly number[], ratio: readonly number[]): Array<RacketPt[] | null> {
+export function joinRacket(cs: ReadonlyArray<readonly Cand[]>, h: number, at: readonly number[], ratio: readonly number[], calm = false): Array<RacketPt[] | null> {
   const n = cs.length, G = 6, win = 3, out = new Array<RacketPt[] | null>(n).fill(null);
   type Back = { i: number; a: number; fresh: boolean } | null;
   const score: number[][] = [], back: Back[][] = [];
@@ -222,7 +224,8 @@ export function joinRacket(cs: ReadonlyArray<readonly Cand[]>, h: number, at: re
       if (near > 1e-6 && before + after > G + 1 + 1e-6) continue;
       const use = d.map((x, j) => j).filter((j) => Math.abs(d[j]) <= win + near + 1e-6), ww = d.map((x, j) => w[j] * Math.exp(-((x / (0.75 + 0.55 * near)) ** 2) / 2));
       const total = use.reduce((a, j) => a + ww[j], 0), deg = Math.min(2, use.length - 1);
-      const fit = (y: (j: number) => number): number => {
+      const slow = calm ? d.map((x, j) => Math.min(1, Math.max(0.02, C[j].v[0])) ** 2 * Math.exp(-((x / (1.5 + 0.55 * near)) ** 2) / 2)) : ww, slowTotal = use.reduce((a, j) => a + slow[j], 0);
+      const fit = (y: (j: number) => number, ww: readonly number[], total: number): number => {
         const A = Array.from({ length: deg + 1 }, (_, r) => Array.from({ length: deg + 1 }, (_c, c) => (r === c && r < deg ? 1e-4 * total : 0))), b = new Array<number>(deg + 1).fill(0);
         for (const j of use) {
           const row = Array.from({ length: deg + 1 }, (_, c) => (-d[j]) ** (deg - c)), k = ww[j] + 1e-6;
@@ -230,7 +233,7 @@ export function joinRacket(cs: ReadonlyArray<readonly Cand[]>, h: number, at: re
         }
         return solve(A, b)[deg];
       };
-      const hx = fit((j) => C[j].q[0][0]), hy = fit((j) => C[j].q[0][1]), th = fit((j) => ang[j]), l = Math.min(0.47 * h, Math.max(0, fit((j) => len[j])));
+      const hx = fit((j) => C[j].q[0][0], slow, slowTotal), hy = fit((j) => C[j].q[0][1], slow, slowTotal), th = fit((j) => ang[j], ww, total), l = Math.min(0.47 * h, Math.max(0, fit((j) => len[j], ww, total)));
       const k = chain.findIndex((c) => c.i === i);
       out[i] = ratio.map((r, p) => {
         const x = hx + r * Math.cos(th) * l, y = hy + r * Math.sin(th) * l;

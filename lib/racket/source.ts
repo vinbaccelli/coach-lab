@@ -178,7 +178,7 @@ export function racketSource(video: RacketHeadVideo): RacketHeadSource {
         });
         for (let i = 0; i < ring.length; i++) if (ring[i].t > done && inside(ring[i].t)) await lookAt(i); // the video ends inside the section
         const lastTensors = tf.memory().numTensors;
-        const joined = joinRacket(found.map((f) => f.cs), h, found.map((f) => f.t * 60), ratio), away = hidden(found.map((f) => f.sight));
+        const joined = joinRacket(found.map((f) => f.cs), h, found.map((f) => f.t * 60), ratio, true), away = hidden(found.map((f) => f.sight));
         const out: RacketHeadTrack = found.map((f, i) => {
           const r = away[i] ? null : joined[i], c = player.at(f.t), foot = { x: c.x, y: c.y + 0.48 * h };
           return r ? { t: f.t, x: r[3].x, y: r[3].y, score: r[3].c, handle: { x: r[0].x, y: r[0].y, score: r[0].c }, foot } : { t: f.t, x: 0, y: 0, score: 0, foot };
