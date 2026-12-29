@@ -1,12 +1,17 @@
 import WorkspaceChrome from '@/components/WorkspaceChrome';
 import AngleMotionAcademy from '@/components/CoachLabAcademy';
 import Link from 'next/link';
+import { getPublishedPosts } from '@/lib/blog/posts.server';
 import { ChevronLeft } from 'lucide-react';
 
 // Members' uploads and Q&A. Private: gated in middleware.ts, disallowed and never indexed.
 export const metadata = { title: 'Academy library – AngleMotion', robots: { index: false, follow: false } };
 
+// The article list changes when a scheduled post comes due.
+export const revalidate = 900;
+
 export default function LibraryPage() {
+  const posts = getPublishedPosts().slice(0, 10);
   return (
     <WorkspaceChrome>
       <div
@@ -46,6 +51,13 @@ export default function LibraryPage() {
         >
           Read the AngleMotion Academy articles
         </Link>
+        <ul style={{ margin: '0 0 24px', paddingLeft: 18, fontSize: 14, lineHeight: 1.9 }}>
+          {posts.map((p) => (
+            <li key={p.slug}>
+              <Link href={`/academy/${p.slug}`} style={{ color: 'var(--cl-text-primary)' }}>{p.title}</Link>
+            </li>
+          ))}
+        </ul>
         <AngleMotionAcademy />
       </div>
     </WorkspaceChrome>

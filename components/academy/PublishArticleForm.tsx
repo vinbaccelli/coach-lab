@@ -55,7 +55,7 @@ export default function PublishArticleForm() {
       {open && (
         <div style={{ padding: 16, marginTop: 8, borderRadius: 12, border: '1px solid var(--cl-border)', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <p style={{ fontSize: 12, margin: 0, color: 'var(--cl-text-secondary)' }}>
-            Everything here becomes public once approved. Never attach a keyword-gated PDF. This creates a draft on GitHub: choose
+            Nothing is live until the pull request is merged and the publish date has passed; a future date stays hidden until then. Everything here becomes public once approved. Never attach a keyword-gated PDF. This creates a draft on GitHub: choose
             “Create a new branch and start a pull request”.
           </p>
           {input('title', 'Title (70 characters at most)')}

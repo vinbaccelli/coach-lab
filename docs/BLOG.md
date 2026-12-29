@@ -77,6 +77,9 @@ A post is public when `draft` is not `true` and `publishAt` has passed. Until th
 - End with: comment the KEYWORD on Instagram, plus the free-hour and coach links. No prices.
 - Keywords, dates and blocked calls to action: `docs/BLOG-SCHEDULE.md`.
 
+## Email sign-ups
+The box under each article adds consented sign-ups to the CRM sheet through an Apps Script web app (`scripts/crm/leads-webhook.gs`, setup steps at the top of the file). It shows only when `LEADS_WEBHOOK_URL` and `LEADS_SECRET` are set in Vercel.
+
 ## Not included (on purpose, for later)
 Site search, per-article images generated at build time, and a real 404 for unknown non-blog URLs (KNOWN_ISSUES 085; unknown `/academy/...` addresses are real 404s). The blog's default share image is `BLOG_OG_IMAGE` in `lib/seo/site.ts`.
 

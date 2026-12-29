@@ -5,6 +5,8 @@ import JsonLd from '@/components/blog/JsonLd';
 import Markdown from '@/components/blog/Markdown';
 import { TrialCta } from '@/components/blog/BlogChrome';
 import YouTubeFacade from '@/components/blog/YouTubeFacade';
+import LeadBox from '@/components/blog/LeadBox';
+import { leadsConfigured } from '@/lib/leads';
 import { faqFromBlocks } from '@/lib/blog/faq';
 import PostCard, { formatDate } from '@/components/blog/PostCard';
 import { getAuthor } from '@/lib/blog/authors';
@@ -140,6 +142,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
         />
       )}
       <TrialCta />
+      {leadsConfigured() && <LeadBox article={post.slug} />}
       {author && (
         <section className="blog-author" aria-label="About the author">
           <h2>About {author.name}</h2>
