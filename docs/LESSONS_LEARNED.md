@@ -997,3 +997,10 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** Looked at one by one, most wrong places were beams, trees, letters and marks on the clay. The network gets the differences between pictures, but nothing forces it to use them.
 **Fix.** A fixed rule after the network: no change in the picture, no ball (`onlyMoving`). 108 of 176 wrong places gone, no ball lost, and weaker places could be let in.
 **Class of mistake.** Training against a kind of mistake that one line of arithmetic excludes. Look at the mistakes before starting another round. And the setting that won on the new videos (0.25) lost 7 bounces on our own clips: always measure on both.
+
+## 033 — A rule that was right six times out of six, because it was measured with its own answer
+**Symptom.** The racket hand read around the hits was right on all six films; built in, it was wrong on IMG_6705 and lost two strokes.
+**Verified root cause.** The first measurement used strokes found by a detector that had been told "right hand". Those are the moments when the right wrist is fast.
+**Fix.** Measured again with hits read from the ball alone; the rule was dropped.
+**Class of mistake.** The thing to be judged was already in the selection. The same for the court finder's second try: +100% on drawn courts made for it, nothing on 22 stretches of real film. Judge on real film, chosen without the rule.
+

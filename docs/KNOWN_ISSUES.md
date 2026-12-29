@@ -3219,3 +3219,36 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 **Measured.** Green court against SwingVision, bounces found by both ways: near 0.25 -> 0.20 m (17), far 0.25 -> 0.27 m (9); with the older network near 0.25 -> 0.18 (16), far 0.26 -> 0.17 (7). IMG_6664 17.1 s: 214 -> 166 km/h. My reading of the nine cases also used the ball's places, so it is not fully independent.
 
 **Cost.** The search after an analysis: 28 s clip 8.3 -> 6.1 s, 46 s clip 6.8 -> 12.3 s on a desktop, in steps of about 10 ms; places above 35 a second are no longer used.
+
+---
+
+## 147 — AI Analytics: hits missed on film with few pictures a second (IMPROVED)
+
+**Found:** 2026-12-29 on three unseen films (24 to 30 pictures a second): 1 of 5, 1 of 3 and 2 of 4 strokes counted without the sound.
+
+**Root cause.** After a hit the ball is seen again only when it is metres away from the player; `ballHits` looks beside the player.
+
+**Fix.** `shots.ts` `hitsBetween`: incoming flight ends at the player, the next one leaves fast up the picture within 0.75 s on a line that leads back to the player. Tests: `tests/ballStrokesBetween.test.ts`. Measured: `BENCHMARKS_2026-12-26.md`, "The whole app on unseen film".
+
+**Still open.** Hits where one of the two flights is not found (2 of 3 on the SwingVision film).
+
+---
+
+## 148 — AI Analytics: the racket hand can be guessed wrong, then forehand and backhand are swapped (OPEN, medium)
+
+**Found:** 2026-12-29 on the Hamburg film: a right-handed player read as left-handed.
+
+**Root cause.** `guessHand` takes the wrist that is faster over the whole clip. From behind, the body hides the racket wrist most of the time (seen in 66 pictures, the other in 84).
+
+**Tried.** Only the moments around the hits: right there, but wrong on IMG_6705 (few pictures, hidden wrist), and it cost two strokes. Not used.
+
+**Proposed.** Let the user say right- or left-handed. Until then: the FH / BH buttons. Needs film of a left-handed player before any rule that prefers "right".
+
+---
+
+## 149 — Court finder: faint clay lines are found on some pictures only (OPEN, medium)
+
+**Found:** 2026-12-29 on indoor clay film: sure on 3 to 4 of 15 single pictures (right each time), not on the middle picture of the clip.
+
+**Work-around.** Pause at another moment and press "Find the court" again, or set the marks by hand.
+

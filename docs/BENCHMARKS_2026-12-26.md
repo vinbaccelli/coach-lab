@@ -129,7 +129,7 @@ Green court, blind at the test: 21 of 21 pictures sure, none wrong, landings wit
 On a device the app times the ball network, the skeleton and the racket network first. Too slow (0.25 / 0.4 / 0.5 s per picture): the older way is used, or the user is asked.
 
 ## 11. The whole chain on one film
-For the ball: see "Five unseen videos" (29 December) at the end. For hits, bounces, speeds and players together on a video nobody has used: still not measured.
+For the ball: see "Five unseen videos" (29 December) at the end. For the whole app on unseen film see "The whole app on unseen film" (29 December) at the end. Speeds on an unseen video: still not measured.
 
 ## Unseen videos: ball network in the app against the candidate mid3k (28 December)
 
@@ -167,3 +167,37 @@ By video before / now: clay match 30/33 of 37, clay lesson 50/53 of 64, Hamburg 
 **How far to trust it.** The setting was chosen on the same videos, and neighbouring settings differ by up to 7 moments, so the gain on a new video is probably smaller. "Bounces" are those that at least half of twelve settings found, not a list made by eye. The own clips are training clips, scored without the older finders; they only show that nothing got worse. The check helps less when the camera moves, because then everything changes. The browser code gives the same change map as this calculation (largest difference 1e-7). Time on this machine without a graphics chip: 0.65 s per picture against 0.58 s.
 
 **Way back:** threshold 0.5 in `heatBallWeights.ts`, and leave out `onlyMoving` and `strongFirst` in `HeatBallFinder.step`. The weights did not change.
+
+## The whole app on unseen film (29 December)
+
+AI Analytics from upload to the finished video in Chromium, `?try=court,players`, on pieces of three of the unseen videos. This machine has no graphics chip and is too slow for the ball network, so its answers were worked out beforehand (same weights, threshold and movement check) and handed to the app; everything else ran as it is. No page error; the video was made each time.
+
+| | Hamburg clay, 10 s | SwingVision blue, 10 s | indoor, 11 s |
+|---|---|---|---|
+| court | found, 0.7 px | found, 0.2 px | found, 1.0 px |
+| right player followed | yes | yes | yes |
+| skeleton shown | 77% | 100% | 93% |
+| flights / bounces | 12 / 4 | 10 / 4 | 15 / 6 |
+| strokes of the near player, picture only: before -> now, of | 2 -> 3 of 4 | 1 -> 1 of 3 | 1 -> 3 of 5 |
+| the same with the sound | 4 of 4 (2 without a side) | | |
+
+**New hit rule** (`shots.ts` `hitsBetween`): the ball comes in, is lost at the player, and the next flight leads back to the player. Every added stroke was looked at and is real. The rule was made on these three films, so their gain is not an untouched test.
+On our own clips (four clips, 9 pieces of about 10 s, network answers handed over as above): 31 strokes counted before, all 31 still there at the same moment, none counted twice, one more found (IMG_6664, 14.2 s: a backhand, looked at; its side is given as unknown).
+
+**A clay match film with very faint lines** (6 s, older ball finder): right player, skeleton 98%, court not found on the middle picture of the clip; on single pictures it is found in 3 to 4 of 15, and where it is found it is right (looked at).
+
+## What was trained on 29 December and did not win
+
+| Try | Result | In the app |
+|---|---|---|
+| Ball, loss that knows the movement check | at 0.5 right/wrong/missed 636/30/67 against 671/32/45 | no |
+| Ball, change pictures as extra input (3 networks) | about as many balls, twice the wrong places, on clay (26 against 13 and 14) | no |
+| Ball, continued from the app's weights | worse at 0.5, even at 0.3 and 0.4 | no |
+| Ball, fast film at 24-30 pictures a second, half mixed with the app's weights | by eye on two left-out films about level at the same number of wrong places; on blurred own clips at 0.5 fewer missed (31 against 37, 28 against 40), but fooled more often at known wrong spots (24 against 14, 29 against 23, 15 against 7) | no |
+| Ball, a second small network checking each place | 3889/135/175 against 3993/85/121 | no |
+| Skeleton rounds 17 and 18 | more left-right swaps on IMG_6664 | no |
+| Racket with 76 clay labels | better on clay, worse at contact on hard court | no |
+| Court, the net's tape as second line | drawn and artificially faded courts 162 -> 301 of 750 and 90 -> 119 of 196; on 22 stretches of real film from 12 videos **no court more** (one single picture more), 20 to 30% slower | no |
+| Racket hand read around the hits | right on the film it was made for, wrong on IMG_6705 | no |
+
+The gains of 29 December came from what is around the networks: movement check, weak places, calmer joints and handle, two flights read together.
