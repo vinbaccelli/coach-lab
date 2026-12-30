@@ -200,6 +200,7 @@ export function validateTrack(samples: TrackSample[]): { samples: TrackSample[];
 
   // ── 1. L/R swaps, greedy against the previous output frame ──────────────
   for (let i = 1; i < out.length; i++) {
+    if (out[i].t - out[i - 1].t > NEIGHBOUR_MAX_DT) continue; // across a gap the arms may really have changed sides: nothing to compare with
     const prev = idx[i - 1], cur = idx[i];
     for (const [L, R] of SWAP_PAIRS) {
       const pL = prev.get(L), pR = prev.get(R), cL = cur.get(L), cR = cur.get(R);

@@ -1,0 +1,33 @@
+# Our own racket model: handle end, throat, head centre, tip
+
+Own design, weights from zero, trained only on the owner's clips with 904 pictures labelled by eye (`labels/labels.json`: places in pixels of the
+original clip, picture number = position in the decoded file; no pictures are stored here). No third-party weights, data or code.
+
+- `rnet.py` the network (about 295,000 numbers; five pictures in, 224x224, four 56x56 maps out). Two of them: `weights/wide.npz` looks at 2.2 player
+  heights around the player, `weights/zoom.npz` at 1.25 around up to three places the first one proposes.
+- `join.py` one racket over time from both; `pack.py` reads the weight files (`unpack`); `test3.py` the whole chain; `ev.py`, `table.py` the scores.
+- `data.py`, `train.py` need the clips, which are not in this repository.
+
+**Clips never trained on** (joined over time): racket direction within 15 degrees 95.6% on IMG_3904 (opened once, with exactly these weights), 94.7% IMG_6768,
+92.8% IMG_6705, 83.9% IMG_6664, 80.8% CLAY_back (these four with one-clip-left-out weights; the joining settings were chosen on them). Tip found within
+0.07 player heights: 95.6 / 98.4 / 96.5 / 88.4 / 89.4%. Details: `results.txt`.
+
+**What fails.** On clay a shoe or the racket's shadow; a racket hidden behind the body is sometimes still shown; the free arm on IMG_6664; the handle end.
+Show points from certainty 0.45; from 0.65 about half as many are wrong.
+
+**In the app**: behind `/analysis?try=racket` (docs/AUTO_SWING_PATH.md). `export_web.py` writes the app's weight file.
+In the app itself (2026-12-25) IMG_3904, never trained on, gives tip found 98.9%, direction within 15 degrees 98.9% (96 labels; second time this clip was opened; the model and its settings were not changed after it).
+
+## 29 December: calmer handle in, new clay weights not in
+Every score on strokes the networks never trained on (three hard-court clips, 41 swings, 38 with a labelled contact), hiding at 0.4:
+
+| | in the app | in the app + calmer handle | trained with 76 new clay labels + calmer handle |
+|---|---|---|---|
+| hard court: tip right at contact | 35/38 | **37/38** | 34/38 |
+| swings without a wrong tip | 23/41 | **25/41** | 25/41 |
+| tip right / wrong | 90.2 / 4.4% | **90.7 / 3.9%** | 88.8 / 4.2% |
+| clay, 8 swings: tip right / wrong | 80.5 / 3.8% | 81.1 / 3.1% | **86.8 / 0.6%** |
+
+**In the app:** the handle end is smoothed over a longer time than direction and length (`joinRacket(..., calm)`, tests/racketCalm.test.ts: same numbers as the measured one). Same weights.
+**Not in the app:** the new weights. They win on clay (one video, one player) and lose at contact on hard court. The limit for hiding stays 0.2: at 0.4 an unseen racket is still drawn in 11 of 27 pictures, at 0.2 in 6 of 27, for 2 to 3% fewer visible tips.
+Still wrong: 16 of 41 hard-court swings and all 8 clay swings have at least one wrong tip.

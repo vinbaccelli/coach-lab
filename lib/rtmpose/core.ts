@@ -145,7 +145,7 @@ export function bestPerson(dets: ArrayLike<number>, labels: ArrayLike<number | b
  * (scores already sigmoided). Person = class 0; score = objectness × class score. Selection rule as bestPerson
  * (follow the overlapping player, else most confident).
  */
-export function bestPersonYoloxCoco(out: ArrayLike<number>, scale: number, minScore = 0.3, prefer?: Box, size = 416): Box | null {
+export function bestPersonYoloxCoco(out: ArrayLike<number>, scale: number, minScore = 0.3, prefer?: Box, size = 416, /** With the picture's size: nobody followed yet = the likely player (playerLike), not the surest person. */ frame?: { w: number; h: number }): Box | null {
   const stride = 85;
   const n = Math.floor(out.length / stride);
   const strides = [8, 16, 32];
@@ -161,11 +161,17 @@ export function bestPersonYoloxCoco(out: ArrayLike<number>, scale: number, minSc
       const cx = (out[o] + gx) * st, cy = (out[o + 1] + gy) * st;
       const w = Math.exp(out[o + 2]) * st, h = Math.exp(out[o + 3]) * st;
       const b = { x: (cx - w / 2) / scale, y: (cy - h / 2) / scale, w: w / scale, h: h / scale };
-      const score = prefer ? iou(b, prefer) + s * 0.01 : s;
+      const score = prefer ? iou(b, prefer) + s * 0.01 : frame ? playerLike(b, s, frame) : s;
       if (score > bestS) { bestS = score; best = b; }
     }
   }
   return best;
+}
+
+/** How much a person looks like the one being filmed: tall, near the middle (left to right), and not cut off by the lower edge (a spectator, the person filming). */
+export function playerLike(b: Box, sure: number, frame: { w: number; h: number }): number {
+  const aside = Math.abs((b.x + b.w / 2) / frame.w - 0.5);
+  return b.h * Math.sqrt(sure) * Math.max(0.05, 1 - aside) * (b.y + b.h > 0.985 * frame.h ? 0.5 : 1);
 }
 
 export function iou(a: Box, b: Box): number {

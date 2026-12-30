@@ -20,6 +20,7 @@ export const PRIVATE_PATHS = [
   '/lab',
   '/library',
   '/login',
+  '/match',
   '/match-report',
   '/players',
   '/profile',

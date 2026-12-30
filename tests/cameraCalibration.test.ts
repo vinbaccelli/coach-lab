@@ -1,7 +1,7 @@
 // AI Analytics E5: marking the court AND the net (lib/analytics/calibration/camera.ts), with a made-up camera behind the baseline.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { asFloorCalibration, backProject, calibrateCamera, courtLines, markWorld, netHeightAt, projectPoint, type Mark, type MarkName, type Mat34 } from '@/lib/analytics/calibration/camera';
+import { asFloorCalibration, DOUBLES_POST_OFFSET, NET_POST_OFFSET, backProject, calibrateCamera, courtLines, markWorld, netHeightAt, projectPoint, type Mark, type MarkName, type Mat34 } from '@/lib/analytics/calibration/camera';
 
 function rng(seed: number) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return (s / 0xffffffff) * 2 - 1; }; }
 
@@ -78,4 +78,19 @@ test('camera: the court lines to draw over the video (8 on the floor, plus the n
   assert.equal(full.length, 10);
   const trueTop = projectPoint(TRUE_P, markWorld('net_centre_top'))!;
   assert.ok(full.some(([a, b]) => [a, b].some((p) => Math.hypot(p.x - trueTop.x, p.y - trueTop.y) < 0.01)), 'the net top passes through the centre mark');
+});
+
+test('net posts: the big outer posts or the thin singles sticks, whichever was marked, give the right court (KNOWN_ISSUES 117)', () => {
+  // Places read by eye from the user's own back-view clip (IMG_6768), whose net has both kinds.
+  const base: Array<[MarkName, number, number]> = [['near_left_baseline', 199, 562.5], ['near_right_baseline', 1079, 541.5], ['near_left_service', 306, 463], ['near_right_service', 915, 451], ['near_center_service', 616, 457],
+    ['far_left_service', 403, 370], ['far_right_service', 754, 365], ['far_center_service', 586, 368], ['far_left_baseline', 421, 352], ['far_right_baseline', 730, 349.5], ['net_centre_base', 597, 400], ['net_centre_top', 596, 351]];
+  const outer: typeof base = [['net_left_base', 233, 406], ['net_right_base', 943, 396], ['net_left_top', 233, 348], ['net_right_top', 944, 339]];
+  const sticks: typeof base = [['net_left_base', 312, 405], ['net_right_base', 868, 396], ['net_left_top', 310, 346], ['net_right_top', 869, 340]];
+  for (const [posts, offset] of [[outer, DOUBLES_POST_OFFSET], [sticks, NET_POST_OFFSET]] as const) {
+    const c = calibrateCamera([...base, ...posts].map(([name, x, y]) => ({ name, image: { x, y } })))!;
+    assert.equal(c.postOffset, offset);
+    assert.ok(c.rmsPx < 4, `floor error ${c.rmsPx} px`);
+    const [a] = courtLines(c)[2]; // the left sideline starts at the near left corner
+    assert.ok(Math.hypot(a.x - 199, a.y - 562.5) < 5, `left corner drawn at ${a.x}, ${a.y}`);
+  }
 });

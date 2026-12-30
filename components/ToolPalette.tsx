@@ -82,6 +82,9 @@ interface ToolPaletteProps {
   ballTrailMode: BallTrailMode;
   onBallTrailModeChange: (mode: BallTrailMode) => void;
   onAutoSwing?: () => void;
+  /** "Auto swing path" (hooks/useAutoSwingPath): absent = the row is not shown. */
+  onAutoSwingPath?: () => void;
+  autoSwingPathActive?: boolean;
   onRacketMultiplier?: () => void;
   circleSpinning?: boolean;
   objMultiplierFrameCount?: number;
@@ -167,6 +170,8 @@ interface ToolPaletteProps {
   stroMotionPanel?: React.ReactNode;
   /** AI Analytics screen content (components/aiAnalytics/AiAnalyticsPanel). Absent = the tool is hidden. */
   aiAnalyticsPanel?: React.ReactNode;
+  /** Raised by the page to open the AI Analytics screen itself ("Carry on" after the phone closed the page). */
+  openAiAnalytics?: number;
   /** Called when the user navigates to a toolbar screen. */
   onNavigate?: (screen: 'home' | 'pan' | 'recording' | 'style' | 'draw' | 'drawContext' | 'angle' | 'skeleton' | 'tools' | 'stromotion' | 'aimetrics' | 'aianalytics' | 'webcam') => void;
   /** The toolbar went BACK (Back button, or reset to home): the screen now shown. `onNavigate` only reports screens opened. */
@@ -292,6 +297,16 @@ function SwingPathIcon({ size = 18 }: { size?: number }) {
       <path d="M4 17 C7 7, 13 7, 16 13 S20 17, 20 17" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" />
       <circle cx="4" cy="17" r="1.75" fill="currentColor" />
       <path d="M18 15 L20 17 L18 19" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** The swing path with a sparkle: the app draws it. */
+function AutoSwingPathIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg {...svgIconProps(size)}>
+      <path d="M4 20 C7 11, 13 11, 16 16 S20 20, 20 20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" />
+      <path d="M17 2 L18.4 5.6 L22 7 L18.4 8.4 L17 12 L15.6 8.4 L12 7 L15.6 5.6 Z" fill="currentColor" />
     </svg>
   );
 }
@@ -1165,6 +1180,8 @@ export default function ToolPalette(props: ToolPaletteProps) {
     ballTrailMode,
     onBallTrailModeChange,
     onAutoSwing,
+    onAutoSwingPath,
+    autoSwingPathActive = false,
     onRacketMultiplier,
     circleSpinning,
     objMultiplierFrameCount = 6,
@@ -1230,6 +1247,7 @@ export default function ToolPalette(props: ToolPaletteProps) {
     onToggleToolbarLabels,
     stroMotionPanel,
     aiAnalyticsPanel,
+    openAiAnalytics = 0,
     onNavigate,
     onNavigateBack,
     stroMotionEnabled = false,
@@ -1298,6 +1316,7 @@ export default function ToolPalette(props: ToolPaletteProps) {
     setNavStack((s) => [...s, x]);
     onNavigate?.(x);
   }, [onNavigate]);
+  useEffect(() => { if (openAiAnalytics) push('aianalytics'); }, [openAiAnalytics]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const id = 'anglemotion-toolbar-keyframes';
     if (typeof document === 'undefined' || document.getElementById(id)) return;
@@ -1645,6 +1664,9 @@ export default function ToolPalette(props: ToolPaletteProps) {
           <Row chrome={chrome} k="rect" active={activeTool === 'rect'} icon={<Square size={18} />} tooltip="Draw a rectangle" label="Rectangle" onPress={() => setTool('rect')} />
           <Row chrome={chrome} k="circle" active={activeTool === 'circle'} icon={<Circle size={18} />} tooltip="Draw a circle or ellipse" label="Circle" onPress={() => setTool('circle')} />
           <Row chrome={chrome} k="sw" active={activeTool === 'manualSwing'} icon={<SwingPathIcon size={18} />} tooltip="Trace the racket swing path" label="Swing path" onPress={() => setTool('manualSwing')} />
+          {onAutoSwingPath && (
+            <Row chrome={chrome} k="sw-auto" active={autoSwingPathActive} icon={<AutoSwingPathIcon size={18} />} tooltip="Pick the stroke, and the app draws the swing path" label="Auto swing path" onPress={onAutoSwingPath} />
+          )}
           <Row chrome={chrome} k="jc" active={activeTool === 'jointChain'} icon={<JointChainIcon size={18} />} tooltip="Connect joint points to measure body alignment" label="Joint chain" onPress={() => setTool('jointChain')} />
           {/*
             The outline eraser is a TOOL, not a Style checkbox. As a checkbox it

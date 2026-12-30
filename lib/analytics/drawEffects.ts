@@ -27,23 +27,29 @@ const OTHER_COLOR = '#bf5af2';
 
 // ── B1: ball tail ────────────────────────────────────────────────────────────
 
-export function drawTail(ctx: CanvasRenderingContext2D, tail: readonly TailPoint[], t: number, style: TailStyle, px: number): void {
+/**
+ * The ball's tail (2026-12-19: the user found it far too thick; it covered the ball). Thin: up to 3 px at the ball, little glow.
+ * `faint` (the analysis screen, while the coach checks and fixes the ball): 40% opacity, no glow and no dot on the ball, only a
+ * thin ring around it, so the ball itself stays visible to tap. The generated video draws it normally.
+ */
+export function drawTail(ctx: CanvasRenderingContext2D, tail: readonly TailPoint[], t: number, style: TailStyle, px: number, faint = false): void {
   if (!tail.length) return;
   const first = tail[0].t, span = Math.max(1e-6, t - first);
   const age = (p: TailPoint) => Math.max(0, Math.min(1, (t - p.t) / span)); // 0 = now, 1 = oldest
   const head = tail[tail.length - 1];
   ctx.save();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (faint) ctx.globalAlpha = 0.4;
   if (style === 'dots') {
     // Ghost balls: the ball where it was, fading out, evenly spaced in time (a strobe picture).
     const every = Math.max(1, Math.round(tail.length / 14));
     for (let i = tail.length - 1; i >= 0; i -= every) {
       const p = tail[i], a = 1 - age(p);
       ctx.fillStyle = `rgba(255,214,10,${0.15 + 0.75 * a})`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, (3 + 3 * a) * px, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x, p.y, (1.5 + 1.5 * a) * px, 0, Math.PI * 2); ctx.fill();
     }
   } else {
-    const glow = style === 'neon' ? 14 : style === 'fire' ? 10 : 8;
+    const glow = faint ? 0 : style === 'neon' ? 6 : style === 'fire' ? 4 : 3;
     for (let i = 1; i < tail.length; i++) {
       const a = 1 - age(tail[i]);
       let color: string;
@@ -56,19 +62,20 @@ export function drawTail(ctx: CanvasRenderingContext2D, tail: readonly TailPoint
       } else {
         color = `rgba(255,214,10,${0.1 + 0.9 * a})`;
       }
-      const width = style === 'neon' ? 3 : style === 'fire' ? 2 + 7 * a : 1 + 5 * a;
+      const width = style === 'neon' ? 1.5 : style === 'fire' ? 0.8 + 2.4 * a : 0.6 + 2 * a;
       ctx.shadowColor = color; ctx.shadowBlur = glow * px;
       ctx.strokeStyle = color; ctx.lineWidth = width * px;
       ctx.beginPath(); ctx.moveTo(tail[i - 1].x, tail[i - 1].y); ctx.lineTo(tail[i].x, tail[i].y); ctx.stroke();
     }
   }
-  // The ball itself: a dot and a ring, so it is clear which object is tracked.
-  ctx.shadowBlur = 10 * px; ctx.shadowColor = 'rgba(255,214,10,0.9)';
-  ctx.fillStyle = style === 'neon' ? '#9dffd9' : YELLOW;
-  ctx.beginPath(); ctx.arc(head.x, head.y, 5 * px, 0, Math.PI * 2); ctx.fill();
+  // The ball itself: a thin ring (and, in the video, a small dot), so it is clear which object is tracked without hiding it.
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = style === 'neon' ? 'rgba(120,255,200,0.95)' : 'rgba(255,214,10,0.95)'; ctx.lineWidth = 2.5 * px;
-  ctx.beginPath(); ctx.arc(head.x, head.y, 13 * px, 0, Math.PI * 2); ctx.stroke();
+  if (!faint) {
+    ctx.fillStyle = style === 'neon' ? '#9dffd9' : YELLOW;
+    ctx.beginPath(); ctx.arc(head.x, head.y, 2.5 * px, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.strokeStyle = style === 'neon' ? 'rgba(120,255,200,0.95)' : 'rgba(255,214,10,0.95)'; ctx.lineWidth = 1.5 * px;
+  ctx.beginPath(); ctx.arc(head.x, head.y, 10 * px, 0, Math.PI * 2); ctx.stroke();
   ctx.restore();
 }
 
@@ -160,11 +167,11 @@ export function drawNetClearance(ctx: CanvasRenderingContext2D, s: ShotInsight, 
 
 // ── B3b: highest point ───────────────────────────────────────────────────────
 
-/** "↑ 2.3 m" at the top of the ball's arc, shown for `holdSec` after the ball got there. */
-export function drawMaxHeight(ctx: CanvasRenderingContext2D, s: ShotInsight, t: number, holdSec: number, px: number): void {
-  if (s.maxHeightM === null || !s.apex || t < s.apex.t || t > s.apex.t + holdSec) return;
-  const { x, y } = s.apex.image;
-  const text = `↑ ${s.maxHeightM.toFixed(1)} m`;
+/** "↑ 2.3 m" at a crossing's highest point, for `holdSec` after the ball got there (rally.ts crossings). */
+export function drawHeightPill(ctx: CanvasRenderingContext2D, apexM: number, apex: { t: number; image: { x: number; y: number } }, t: number, holdSec: number, px: number): void {
+  if (t < apex.t || t > apex.t + holdSec) return;
+  const { x, y } = apex.image;
+  const text = `↑ ${apexM.toFixed(1)} m`;
   ctx.save();
   ctx.font = `800 ${14 * px}px ${FONT}`;
   const tw = ctx.measureText(text).width, padX = 8 * px, h = 22 * px;
@@ -188,8 +195,7 @@ export function drawMaxHeight(ctx: CanvasRenderingContext2D, s: ShotInsight, t: 
  */
 export function drawPlacementMap(ctx: CanvasRenderingContext2D, stats: RallyStats, t: number, vw: number, vh: number): void {
   const landed = stats.shots.filter((s) => s.landing?.court && s.landing.t <= t);
-  const H = Math.min(vh * 0.42, vw * 0.5), W = H * (DOUBLES_WIDTH + 2) / (COURT_LENGTH + 2);
-  const m = Math.round(vh * 0.025), x0 = vw - W - m, y0 = m;
+  const { x: x0, y: y0, w: W, h: H } = placementMapRect(vw, vh);
   const u = H / (COURT_LENGTH + 2); // px per metre
   const cx = (x: number) => x0 + (x + (DOUBLES_WIDTH - SINGLES_WIDTH) / 2 + 1) * u;
   const cy = (y: number) => y0 + (COURT_LENGTH - y + 1) * u; // far baseline (y = L) at the top
@@ -207,11 +213,18 @@ export function drawPlacementMap(ctx: CanvasRenderingContext2D, stats: RallyStat
   line({ x: Wd / 2, y: net - SERVICE_LINE_FROM_NET }, { x: Wd / 2, y: net + SERVICE_LINE_FROM_NET });
   ctx.strokeStyle = 'rgba(255,255,255,1)'; ctx.lineWidth = Math.max(1.5, u * 0.22);
   line({ x: -dx - 0.4, y: net }, { x: Wd + dx + 0.4, y: net });
+  // Bounces of no shot of this player (the other player's balls): white dots under the coloured ones, dark edge so they read on the court.
+  for (const b of stats.otherBounces) {
+    if (b.t > t) continue;
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath(); ctx.arc(cx(b.court.x), cy(b.court.y), u * 0.55, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = Math.max(1, u * 0.12); ctx.stroke();
+  }
   const newest = landed[landed.length - 1];
   for (const s of landed) {
     const c = s.landing!.court!;
     const X = cx(Math.max(-dx - 0.8, Math.min(DOUBLES_WIDTH, c.x))), Y = cy(Math.max(-0.8, Math.min(L + 0.8, c.y)));
-    const r = u * 0.45;
+    const r = u * 0.7;
     ctx.fillStyle = kindColor(s.kind);
     ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = s.landing!.inside === false ? 'rgba(255,69,58,1)' : 'rgba(255,255,255,0.9)';
@@ -227,10 +240,23 @@ export function drawPlacementMap(ctx: CanvasRenderingContext2D, stats: RallyStat
 
 // ── B5: stats card ───────────────────────────────────────────────────────────
 
+/** Where the placement map is drawn (px of a vw x vh picture): the data column keeps clear of it. */
+export function placementMapRect(vw: number, vh: number): { x: number; y: number; w: number; h: number } {
+  const h = Math.min(vh * 0.42, vw * 0.5), w = h * (DOUBLES_WIDTH + 2) / (COURT_LENGTH + 2), m = Math.round(vh * 0.025);
+  return { x: vw - w - m, y: m, w, h };
+}
+
 /** Width the placement map takes at the top right (so the stats card can leave room for it). */
 export function placementMapWidth(vw: number, vh: number): number {
-  const H = Math.min(vh * 0.42, vw * 0.5);
-  return H * (DOUBLES_WIDTH + 2) / (COURT_LENGTH + 2) + Math.round(vh * 0.025);
+  return vw - placementMapRect(vw, vh).x;
+}
+
+/** The stats card at its widest in this clip (px of a vw x vh picture), for the data column to keep clear of. Null `stats`: not analysed yet, the usual card. */
+export function statsCardRect(stats: RallyStats | null, vw: number, vh: number, rightReserve = 0, speeds = true): { x: number; y: number; w: number; h: number } {
+  const u = Math.min(vh, vw * 1.2) / 100, m = 2 * u;
+  const n = !stats ? 3 : 2 + (speeds && stats.topKmh !== null ? 2 : 0) + (stats.crossings.length ? 1 : 0) + (stats.shots.some((s) => s.clearanceCm !== null && s.clearanceCm >= 0) ? 1 : 0);
+  const w = Math.min(vw - 2 * m - rightReserve, 4 * u + n * 12.5 * u + Math.min(30 * u, Math.max(14 * u, (stats?.shots.length ?? 5) * 4 * u)));
+  return w < 20 * u ? { x: m, y: m, w: 0, h: 0 } : { x: m, y: m, w, h: 13 * u };
 }
 
 /**
@@ -239,18 +265,20 @@ export function placementMapWidth(vw: number, vh: number): number {
  * from behind, the player stands in the bottom third, and the top shows the far fence. `rightReserve` leaves room for
  * the placement map.
  */
-export function drawStatsCard(ctx: CanvasRenderingContext2D, stats: RallyStats, t: number, vw: number, vh: number, rightReserve = 0): void {
+export function drawStatsCard(ctx: CanvasRenderingContext2D, stats: RallyStats, t: number, vw: number, vh: number, rightReserve = 0, speeds = true): void {
   const so = stats.shots.filter((s) => s.t <= t);
   // Sized from the video HEIGHT (about 13% of it), so a 16:9 clip and a phone's 9:16 clip get the same card.
   const u = Math.min(vh, vw * 1.2) / 100;
   const m = 2 * u, H = 13 * u;
   const fh = so.filter((s) => s.kind === 'forehand').length, bh = so.filter((s) => s.kind === 'backhand').length;
-  const sp = so.map((s) => s.speedKmh).filter((v): v is number => v !== null);
+  const speedOf = (s: ShotInsight) => (speeds ? s.speedKmh : null); // speeds off: no numbers and no bars of them
+  const sp = so.map(speedOf).filter((v): v is number => v !== null);
   const cl = so.map((s) => s.clearanceCm).filter((v): v is number => v !== null && v >= 0);
   const top = sp.length ? Math.max(...sp) : null, avg = sp.length ? sp.reduce((a, b) => a + b, 0) / sp.length : null;
   const cards: Array<[string, string, string?]> = [['STROKES', String(so.length)], ['FH · BH', `${fh} · ${bh}`]];
   if (top !== null) cards.push(['TOP', `${Math.round(top)}`, 'km/h'], ['AVG', `${Math.round(avg!)}`, 'km/h']);
-  const hs = so.map((s) => s.maxHeightM).filter((v): v is number => v !== null);
+  // The same heights the video shows: one per crossing, once the ball has been there.
+  const hs = stats.crossings.filter((c) => c.apex.t <= t).map((c) => c.apexM);
   if (hs.length) cards.push(['HIGHEST', Math.max(...hs).toFixed(1), 'm']);
   if (cl.length) cards.push(['OVER NET', `${Math.round(cl.reduce((a, b) => a + b, 0) / cl.length)}`, 'cm']);
   const colW = 12.5 * u, pad = 2 * u;
@@ -295,16 +323,16 @@ export function drawStatsCard(ctx: CanvasRenderingContext2D, stats: RallyStats, 
     const all = stats.shots.length || 1;
     const slot = Math.min(rw / all, 4 * u), bw = Math.max(0.8 * u, slot * 0.6);
     const base = y0 + H - 3.4 * u, maxBar = H - 8.6 * u;
-    const vmax = Math.max(60, ...stats.shots.map((s) => s.speedKmh ?? 0));
+    const vmax = Math.max(60, ...stats.shots.map((s) => speedOf(s) ?? 0));
     so.forEach((s, i) => {
       const x = rx + i * slot;
-      const h = s.speedKmh !== null ? Math.max(0.8 * u, (s.speedKmh / vmax) * maxBar) : 0.8 * u;
+      const v = speedOf(s), h = v !== null ? Math.max(0.8 * u, (v / vmax) * maxBar) : 0.8 * u;
       const isNow = i === so.length - 1 && t - s.t < 1.5;
       ctx.fillStyle = kindColor(s.kind);
       ctx.globalAlpha = isNow ? 1 : 0.8;
       roundRect(ctx, x, base - h, bw, h, Math.min(bw / 2, 0.6 * u)); ctx.fill();
       ctx.globalAlpha = 1;
-      if (isNow && s.speedKmh !== null) { ctx.fillStyle = '#fff'; ctx.font = `800 ${1.8 * u}px ${FONT}`; ctx.fillText(`${Math.round(s.speedKmh)}`, x, base - h - 0.6 * u); }
+      if (isNow && v !== null) { ctx.fillStyle = '#fff'; ctx.font = `800 ${1.8 * u}px ${FONT}`; ctx.fillText(`${Math.round(v)}`, x, base - h - 0.6 * u); }
       ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = `700 ${1.5 * u}px ${FONT}`;
       ctx.fillText(kindShort(s.kind), x, base + 2.2 * u);
     });

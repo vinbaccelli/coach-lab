@@ -16,6 +16,9 @@ import { runWithWatchdog } from '@/lib/stroMotionDraft/frameWatchdog';
 // none of the SAM session, encoder or decoder code — those stay behind the
 // dynamic import inside autoRacketPass and load only when a racket is found.
 import { racketFrameKey } from '@/lib/stroMotionDraft/samRacketKey';
+import { cutNetEnabled } from '@/lib/stroMotionDraft/cutNetSwitch';
+import { tryFeature } from '@/lib/tryFeature';
+import { courtRacketEnabled } from '@/lib/stroMotionDraft/courtRacketSwitch';
 // One switch for every Motion Layer diagnostic; OFF by default (see debugFlags.ts).
 import { stroDebugEnabled } from '@/lib/stroMotionDraft/debugFlags';
 import { buildMedianBackgroundPlate, type BackgroundPlate } from '@/lib/stroMotionDraft/backgroundPlate';
@@ -1084,6 +1087,55 @@ export function useStroMotion(videoRef: React.RefObject<HTMLVideoElement | null>
         const { finishRacketSegmentation } = await import('@/lib/stroMotionDraft/autoRacketPass');
         finishRacketSegmentation();
       } catch { /* best-effort */ }
+    }
+
+    // Phase C1 — OUR OWN cut-out network (cutNet.ts). Switch, OFF by default: `?try=cut` or `localStorage['stroCutNet']='1'`. It sees the pictures 1/12 s
+    // before and after too, so a blurred racket stays in. Replaces a mask only where both agree on the player; else the mask is untouched.
+    if (current.objectType === 'racket' && (cutNetEnabled() || tryFeature('cut')) && built.length) {
+      recordStage('Auto-detect: player and racket with our own network');
+      let run: import('@/lib/stroMotionDraft/cutNetPass').CutNetRunner | null = null;
+      try {
+        const { CutNetRunner, neighbours } = await import('@/lib/stroMotionDraft/cutNetPass');
+        const { agreement, MIN_AGREEMENT } = await import('@/lib/stroMotionDraft/cutNet');
+        run = await CutNetRunner.create();
+        if (!run) console.log('[cutNet] not available on this device');
+        const specOf = new Map(specs.map((sp) => [sp.frameIndex, sp]));
+        for (const b of run ? built : []) {
+          const sp = specOf.get(b.frameIndex), frame = current.frames[b.frameIndex], kps = sp ? poseFor(sp) : null, m = b.aiSnapshot;
+          if (!run || !sp || !frame || !kps || m.width !== b.sourceFrame.width || m.height !== b.sourceFrame.height) continue;
+          const near = await neighbours(video, frame.timeSec, { w: m.width, h: m.height });
+          try {
+            const cut = await run.cut(b.sourceFrame, near[0], near[1], kps), same = cut ? agreement(cut.data, m.data) : 0;
+            if (cut && same >= MIN_AGREEMENT) { b.aiSnapshot = cut; b.working = cloneAlphaMask(cut); }
+            console.log(`[cutNet] frame ${b.frameIndex}: ${cut ? `${Math.round(same * 100)}% the same as before, ${same >= MIN_AGREEMENT ? 'replaced' : 'kept as it was'}` : 'nobody found'}`);
+          } finally { for (const q of near) q?.close(); }
+          await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        }
+      } catch (e) {
+        console.warn('[cutNet] failed — masks left as they were:', e);
+      } finally { run?.dispose(); }
+    }
+
+    // Phase C2 — racket from the EMPTY COURT (still camera only; courtRacket.ts). Switch, OFF by default: `localStorage['stroCourtRacket']='1'`.
+    // Runs after every other racket step and only ever raises a pixel, so with the switch off nothing here changes.
+    if ((current.objectType === 'racket' || current.objectType === 'custom') && courtRacketEnabled() && built.length) {
+      recordStage('Auto-detect: racket from the empty court');
+      try {
+        const { buildCourtPlate, addCourtRacket } = await import('@/lib/stroMotionDraft/courtRacketPass');
+        const { plates, reason } = await buildCourtPlate(video);
+        console.log(`[courtRacket] ${reason}`);
+        if (plates) {
+          const specOf = new Map(specs.map((sp) => [sp.frameIndex, sp]));
+          const batch = built.map((b) => { const sp = specOf.get(b.frameIndex); return { mask: b.aiSnapshot, frame: b.sourceFrame, keypoints: sp ? poseFor(sp) : null }; });
+          for (let i = 0; i < built.length; i++) {
+            const mask = addCourtRacket(batch[i], plates, batch);
+            if (mask) { built[i].aiSnapshot = mask; built[i].working = cloneAlphaMask(mask); }
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
+          }
+        }
+      } catch (e) {
+        console.warn('[courtRacket] failed — masks left as they were:', e);
+      }
     }
 
     // Phone: SAM-2 and its embeddings are done for this pass; release them, then scale

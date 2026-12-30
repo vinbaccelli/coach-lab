@@ -55,3 +55,17 @@ export function maxHeightFromFlightTime(flightS: number, h0: number, drag = true
   if (apexM > MAX_PLAUSIBLE_APEX_M) return null;
   return { apexM, apexAfterS: v / G, flightS };
 }
+
+/**
+ * The highest point of ANY flight between two known ends (2026-12-19: the user wants the height of every flight, bounce to bounce
+ * too, not only a hit's flight to its first bounce). The ball leaves height `h0` (m) and reaches `h1` (m) `flightS` real seconds
+ * later: a bounce is 0, a hit is the contact height. z(t) = h0 + v t - g t^2 / 2 with z(T) = h1. Null when it cannot be a flight.
+ */
+export function apexBetween(flightS: number, h0: number, h1: number): { apexM: number; apexAfterS: number } | null {
+  if (!(flightS >= MIN_FLIGHT_S && flightS <= MAX_FLIGHT_S) || !(h0 >= 0) || !(h1 >= 0)) return null;
+  const v = (h1 - h0 + G * flightS * flightS / 2) / flightS;
+  const tTop = v / G;
+  const apexM = v > 0 && tTop < flightS ? h0 + (v * v) / (2 * G) * DRAG_CORRECTION : Math.max(h0, h1);
+  if (apexM > MAX_PLAUSIBLE_APEX_M) return null;
+  return { apexM, apexAfterS: Math.max(0, Math.min(flightS, tTop)) };
+}

@@ -14,9 +14,11 @@ import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { StrokeKind } from '@/lib/analytics/shots';
 import { applyH, COURT_LENGTH, SINGLES_WIDTH, type Pt } from '@/lib/analytics/calibration/court';
 import { asFloorCalibration, projectPoint, type CameraCalibration } from '@/lib/analytics/calibration/camera';
+import { flightBelievable, flightFromHit, flightToLanding, pathNetCrossing } from '@/lib/analytics/flightLanding';
 import { arcAt, arcSpeedKmh, fitFlight, netCrossing, NET_Y, type PixelObs } from '@/lib/analytics/flight3d';
 import { estimateSpeed, hitToBounceSpeed } from '@/lib/analytics/speed';
 import { contactHeightM, maxHeightFromFlightTime } from '@/lib/analytics/maxHeight';
+import { crossingHeights, flightPixels, SKIP_AFTER_CONTACT, type CrossingHeight } from '@/lib/analytics/crossings';
 import { approxNetClearance, type NetRef } from '@/lib/analytics/netApprox';
 import { EMPTY_MANUAL, manualBounceFor, saidNoBounce, shotWindow, type ManualBall } from '@/lib/analytics/manualBall';
 
@@ -51,33 +53,35 @@ export interface RallyStats {
   topKmh: number | null;
   avgKmh: number | null;
   avgClearanceCm: number | null;
-  /** The highest of the shots' peaks (m). */
+  /** The highest point of any crossing (m): the same numbers the video shows (crossings below). */
   topHeightM: number | null;
   landed: number;
   landedIn: number;
+  /**
+   * One height per crossing (2026-12-21): from one change of direction (a hit, by either player) to the next, the highest point
+   * of the ball (lib/analytics/crossings.ts). It replaced the flight-by-flight heights (bounce to bounce) of 2026-12-19.
+   */
+  crossings: CrossingHeight[];
+  /** Bounces on the court that belong to no shot of the followed player (the other player's balls, or a hit nobody saw), for the map. */
+  otherBounces: Array<{ t: number; court: Pt }>;
 }
 
-/** Contact is this far in time before the flight we fit (real seconds): the racket and the ball are one blob there. */
-const SKIP_AFTER_CONTACT = 0.03;
 /** A side-view speed below this is a back view read as a side view, not a shot (see rallyInsights). */
 export const MIN_SIDE_KMH = 30;
+/** How far the fitted flight may miss the ball's places (px rms): 3 px in a 1280 px picture. */
+const flightMissPx = (a: AnalyticsResult) => Math.max(2, (3 * Math.max(a.w, a.h)) / 1280);
 /** A flight is looked at for at most this long (real seconds): see shotWindow in lib/analytics/manualBall.ts. */
 const MAX_FLIGHT = 2.6;
-
-/** The ball's seen positions after a shot, until the first bounce or the next shot. */
-function flightPixels(a: AnalyticsResult, from: number, to: number): PixelObs[] {
-  const out: PixelObs[] = [];
-  for (const s of a.ball.segments) {
-    if (s.end < from || s.start > to) continue;
-    for (const p of s.points) {
-      if (p.t < from || p.t > to || p.interpolated) continue;
-      out.push({ t: p.t, x: p.rawX ?? p.x, y: p.rawY ?? p.y });
-    }
-  }
-  out.sort((p, q) => p.t - q.t);
-  // Overlapping pieces can repeat a frame: keep one point per time.
-  return out.filter((p, i) => i === 0 || p.t - out[i - 1].t > 1e-4);
-}
+/** How far a worked-out bounce can be off along the court (m, measured against SwingVision's). */
+const PLACED_DEPTH_M = 2.5;
+/** A "bounce" this close to a hit (real seconds) is the racket. */
+const HIT_NOT_BOUNCE_S = 0.12;
+/** A bounce placed further than this outside the singles court (m) is a wrong place, not shown on the map. */
+const OUT_M = 2.5;
+/** A bounce on the hitter's own side later than this (real seconds) is not this shot in the net: it is the other player's ball. */
+const OWN_SIDE_S = 1.2;
+/** The followed player hits again within this (real seconds): the ball came back, so the shot before was in. */
+const CAME_BACK_S = 4;
 
 export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null, slow = 1, manual: ManualBall = EMPTY_MANUAL, net: NetRef | null = null): RallyStats {
   const k = slow > 0 ? slow : 1;
@@ -90,13 +94,35 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     const limit = win[1];
     // What the user said wins over what the tracker found: a tapped bounce, or "no bounce in the video".
     const tapped = manualBounceFor(manual, win);
-    const bounce = tapped ? { t: tapped.t, x: tapped.x, y: tapped.y } : saidNoBounce(manual, s.t, k) ? null : bounces.find((b) => b.t > s.t + 0.08 * k && b.t < limit) ?? null;
+    // Which side the hitter is on: their feet on the court, else the near side (filmed from behind).
+    const feetOnCourt = s.feet && floor ? applyH(floor.toCourt, s.feet) : null;
+    const hitterNear = feetOnCourt ? feetOnCourt.y < NET_Y : true;
+    const othersBall = (b: { t: number; x: number; y: number }) => {
+      const c = floor && b.t - s.t > OWN_SIDE_S * k ? applyH(floor.toCourt, { x: b.x, y: b.y }) : null;
+      return !!c && (c.y < NET_Y) === hitterNear;
+    };
+    const first = bounces.find((b) => b.t > s.t + 0.08 * k && b.t < limit) ?? null;
+    const bounce = tapped ? { t: tapped.t, x: tapped.x, y: tapped.y } : saidNoBounce(manual, s.t, k) ? null : first && !othersBall(first) ? first : null;
     const flightEnd = bounce ? bounce.t : limit;
     const obs = flightPixels(a, s.t + SKIP_AFTER_CONTACT * k, flightEnd);
 
     let speedKmh: number | null = null, speedSource: SpeedSource | null = null;
     let clearanceCm: number | null = null, crossing: ShotInsight['crossing'] = null, clearanceApprox = false;
-    if (cal?.P && obs.length >= 6) {
+    // A real camera and a bounce on the court: the flight is tied to its landing (flightLanding.ts). The free fit below is only for a camera without a size.
+    if (cal?.P && cal.real) {
+      const ground = bounce && floor ? applyH(floor.toCourt, { x: bounce.x, y: bounce.y }) : null;
+      // Where it was struck: the player's feet and body (the ball is hit a little in front of them).
+      const hitAt = feetOnCourt ? { x: feetOnCourt.x, y: feetOnCourt.y + (hitterNear ? 0.4 : -0.4), z: contactHeightM(s.contactHeight) } : null;
+      const fl = ground ? flightToLanding(cal.P, obs, { t: bounce!.t, x: ground.x, y: ground.y }, s.t, k, flightMissPx(a), hitAt) : null;
+      // The landing was not seen, or does not fit: from the hit alone.
+      const own = !fl && hitAt ? flightFromHit(cal.P, flightPixels(a, s.t, limit), { t: s.t, ...hitAt }, k, flightMissPx(a)) : null;
+      const flight = fl && fl.speedKmh > 10 && fl.speedKmh < 260 ? fl : own && flightBelievable(own) ? own : null;
+      if (flight) {
+        speedKmh = flight.speedKmh; speedSource = '3d';
+        const c = pathNetCrossing(flight.path), img = c ? projectPoint(cal.P, { x: c.x, y: NET_Y, z: c.z }) : null;
+        if (c && Math.abs(c.clearance) < 6) { clearanceCm = c.clearance * 100; if (img) crossing = { t: c.t, image: img }; }
+      }
+    } else if (cal?.P && obs.length >= 6) {
       const fit = fitFlight(cal.P, obs, k);
       if (fit) {
         const kmh = arcSpeedKmh(fit.arc, obs[0].t);
@@ -117,8 +143,9 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       if (sp && sp.kmh !== null && sp.tier !== 'unavailable' && sp.kmh >= MIN_SIDE_KMH) { speedKmh = sp.kmh; speedSource = 'side'; }
     }
     if (speedKmh === null && floor) {
-      const hb = hitToBounceSpeed(s.t, s.feet, bounces, floor, MAX_FLIGHT, k);
-      if (hb.kmh !== null) { speedKmh = hb.kmh; speedSource = 'bounce'; }
+      // With a real camera only the bounce of THIS shot counts, and nothing slower than a real shot is said ("10 km/h" was the other player's bounce).
+      const hb = hitToBounceSpeed(s.t, s.feet, cal?.real ? (bounce ? [bounce] : []) : bounces, floor, MAX_FLIGHT, k);
+      if (hb.kmh !== null && (!cal?.real || hb.kmh >= MIN_SIDE_KMH)) { speedKmh = hb.kmh; speedSource = 'bounce'; }
     }
 
     // No camera fit (the court is not marked) but the net's centre is: the approximate clearance from the flight time.
@@ -154,17 +181,30 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       const court = floor ? applyH(floor.toCourt, { x: bounce.x, y: bounce.y }) : null;
       let inside: boolean | null = null;
       if (court) {
-        // Which side the hitter is on: their feet on the court, else the near side (filmed from behind).
-        const feet = s.feet && floor ? applyH(floor.toCourt, s.feet) : null;
-        const hitterNear = feet ? feet.y < NET_Y : true;
         const inX = court.x >= 0 && court.x <= SINGLES_WIDTH;
         const inY = hitterNear ? court.y >= NET_Y && court.y <= COURT_LENGTH : court.y >= 0 && court.y <= NET_Y;
         inside = inX && inY;
+        // On the far court 2 px are over half a metre of DEPTH (sideways it is a few centimetres): a ball that looks a little long but was
+        // played back was in. A wide ball stays out.
+        const next = confirmed[i + 1], cameBack = inX && hitterNear && !!next && next.t - s.t < CAME_BACK_S * k && court.y > NET_Y && court.y < COURT_LENGTH + OUT_M;
+        if (!inside && cameBack && court.y > COURT_LENGTH) inside = true;
+        // Worked out from the path before and after (bounceBetween.ts), or seen where the path does not agree: up to 2.5 m deep or short. In or out is only
+        // said when that cannot change it, or for a seen one when the ball was played back.
+        const nearLine = Math.min(Math.abs(court.y - (hitterNear ? COURT_LENGTH : 0)), Math.abs(court.y - NET_Y)) < PLACED_DEPTH_M;
+        if (!tapped && first && nearLine && (first.placed || (first.unsure && !cameBack))) inside = null;
+        // Seen far behind the court, and the path does not prove it: from behind that is a ball lost at the net's white tape and found again later.
+        if (!tapped && first && a.placedFor && !first.placed && !first.was && hitterNear && court.y > COURT_LENGTH + OUT_M) inside = null;
       }
       landing = { t: bounce.t, image: { x: bounce.x, y: bounce.y }, court, inside };
     }
     return { n: s.n, t: s.t, kind: s.kind, speedKmh, speedSource, clearanceCm, clearanceApprox, crossing, maxHeightM, apex, bounceSource: bounce ? (tapped ? 'you' : 'tracker') : null, landing };
   });
+
+  const crossings = crossingHeights(a, k, { cal, net, manual });
+  const otherBounces = floor ? bounces
+    .filter((b) => !shots.some((s) => (s.landing && Math.abs(s.landing.t - b.t) < 0.05) || Math.abs(s.t - b.t) < HIT_NOT_BOUNCE_S * k))
+    .map((b) => ({ t: b.t, court: applyH(floor.toCourt, { x: b.x, y: b.y }) }))
+    .filter((b): b is { t: number; court: Pt } => !!b.court && b.court.x > -OUT_M && b.court.x < SINGLES_WIDTH + OUT_M && b.court.y > -OUT_M && b.court.y < COURT_LENGTH + OUT_M) : [];
 
   const speeds = shots.map((s) => s.speedKmh).filter((v): v is number => v !== null);
   const clear = shots.map((s) => s.clearanceCm).filter((v): v is number => v !== null);
@@ -177,9 +217,11 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
     topKmh: speeds.length ? Math.max(...speeds) : null,
     avgKmh: speeds.length ? speeds.reduce((p, q) => p + q, 0) / speeds.length : null,
     avgClearanceCm: clear.length ? clear.reduce((p, q) => p + q, 0) / clear.length : null,
-    topHeightM: shots.some((x) => x.maxHeightM !== null) ? Math.max(...shots.map((x) => x.maxHeightM ?? 0)) : null,
+    topHeightM: crossings.length ? Math.max(...crossings.map((x) => x.apexM)) : null,
     landed: landedCourt.length,
     landedIn: landedCourt.filter((s) => s.landing!.inside).length,
+    crossings,
+    otherBounces,
   };
 }
 

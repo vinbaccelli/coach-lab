@@ -18,8 +18,9 @@ import { angleDifferenceDeg } from '@/lib/drawingTools';
 import { runAiUndo } from '@/lib/analytics/store';
 import {
   AI_TRACK_USE_LOCK, MAX_TRACK_POSES, TRACK_GAP_SPLIT_SEC, followStep, inSection, lockForPass, matchAtLock,
-  passPlan, poseBox, startFollow, type FollowState,
+  passPlan, poseBox, startFollow, type FollowState, type LockTarget,
 } from '@/lib/aiTrackLock';
+import { seekWaitOver, SEEK_PAINT_MS, SEEK_POLL_MS } from '@/lib/trackSeek';
 import { ERASER_SIZE_DEFAULT } from '@/lib/eraser';
 import ToolPalette, { type BallTrailMode, type WebcamPipMode } from '@/components/ToolPalette';
 import PreciseTimeline from '@/components/PreciseTimeline';
@@ -44,7 +45,7 @@ import YouTubeEmbed from '@/components/YouTubeEmbed';
 import EmbedCapturePanel from '@/components/EmbedCapturePanel';
 import type { ToolType, DrawingOptions } from '@/lib/drawingTools';
 import { downloadDataURL, captureFrame } from '@/lib/drawingTools';
-import { ENABLE_GOOGLE_EXPORTS, ENABLE_YOUTUBE_UPLOAD, GOOGLE_EXPORT_SCOPES, REPORTS_IN_APP } from '@/lib/featureFlags';
+import { AUTO_SWING_PATH_DEMO, ENABLE_AUTO_SWING_PATH, ENABLE_GOOGLE_EXPORTS, ENABLE_YOUTUBE_UPLOAD, GOOGLE_EXPORT_SCOPES, REPORTS_IN_APP } from '@/lib/featureFlags';
 import { createPlayer, saveScreenshotToPlayer } from '@/lib/reports/saveScreenshot';
 import SavingNotice from '@/components/reports/SavingNotice';
 import { useYouTubeConnection } from '@/hooks/useYouTubeConnection';
@@ -57,6 +58,7 @@ import type { VideoFingerprint } from '@/lib/stroMotionDraft/persist';
 import RestoreBanner from '@/components/stroMotion/RestoreBanner';
 const StroMotionPanel = React.lazy(() => import('@/components/StroMotionPanel'));
 const AiAnalyticsPanel = React.lazy(() => import('@/components/aiAnalytics/AiAnalyticsPanel'));
+const CarryOn = React.lazy(() => import('@/components/aiAnalytics/CarryOn'));
 const SnapshotScrollPanel = React.lazy(() => import('@/components/metrics/SnapshotScrollPanel'));
 const GenerateWorkspace = React.lazy(() => import('@/components/metrics/GenerateWorkspace'));
 // Static (not lazy): Generate must open with no chunk fetch on the click.
@@ -64,12 +66,13 @@ import MetricsExportPanel from '@/components/metrics/MetricsExportPanel';
 import VideoDebugBox from '@/components/VideoDebugBox';
 import { ensureFirstFrame, firstFrameLog, firstFrameState, ignoreLoadError, tapHintVisible, videoDetailText, videoStateText } from '@/lib/firstFrame';
 import FirstFrameTapHint from '@/components/FirstFrameTapHint';
+import { rememberLocalFile } from '@/lib/localFiles';
 import { recoveryPlan, reloadSameSource, shouldRestartFromStart, watchStuckPlayback } from '@/lib/seekWait';
 import { watchPassFrames } from '@/lib/analysisFrameLog';
 import { displayedSection, metricsSectionShown, motionSectionShown, selectedSection, type TrackScope } from '@/lib/aiTrackScope';
 import { overlayBottomInset, railOverlayWidth } from '@/lib/timelineView';
 import { FADE_MS, statusKind, statusLifetimeMs } from '@/lib/statusToast';
-import { analyzeForExport } from '@/lib/exportOverlay';
+import { analyzeForExport, toGrey, type Rect } from '@/lib/exportOverlay';
 const SaveSessionModal = React.lazy(() => import('@/components/sessions/SaveSessionModal'));
 import { useSessionDraft } from '@/hooks/useSessionDraft';
 import { defaultMeasurementName, plusAction, type LastMeasurement } from '@/lib/columnPrompt';
@@ -78,6 +81,8 @@ import PrecisionTrackDialog from '@/components/PrecisionTrackDialog';
 import { poseScribble } from '@/lib/mediapipeSegmenter';
 import type { StroAutoFrameSpec } from '@/hooks/useStroMotion';
 import type { TrackQuality } from '@/lib/mediapipePose';
+import { modelWorkersOn } from '@/lib/modelWorkers/client';
+import type { OpenWork, SavedPage, SavedSettings } from '@/lib/analytics/checkpoints';
 import {
   computeGhostSampleTimes,
   resizeSampleTimes,
@@ -92,6 +97,7 @@ import { makeSnapshot, sortSnapshots, toPhaseMarkers, type Snapshot } from '@/li
 import { SKELETON_ANGLE_LABELS, hasAnyAngle, persistableRows } from '@/lib/skeletonAngles';
 import { isLegacySkeleton } from '@/lib/skeletonRefine';
 import { tagPresentedOn } from '@/lib/skeletonSwitches';
+import { tryFeature } from '@/lib/tryFeature';
 import { poseDbg } from '@/lib/tempDebugPose'; // TEMP-DEBUG-POSE
 import { percentFromStatus } from '@/lib/modelPrefetch';
 import SelectedItemDeleteBar from '@/components/metrics/SelectedItemDeleteBar';
@@ -278,6 +284,8 @@ function reloadResetDone(): boolean {
 }
 
 // Dynamic import prevents TensorFlow / Fabric from loading server-side
+// Only loaded with its switch on (lib/featureFlags.ts ENABLE_AUTO_SWING_PATH, or ?try=racket).
+const AutoSwingPathHost = dynamic(() => import('@/components/AutoSwingPathHost'), { ssr: false });
 const CanvasOverlay = dynamic(() => import('@/components/Canvas'), { ssr: false });
 
 // Tools that draw on the canvas and own the draw "context" (style controls).
@@ -1019,6 +1027,11 @@ function Home() {
     () => (snapshots.length ? toPhaseMarkers(snapshots) : null),
     [snapshots],
   );
+  // AI Analytics "Include the data column": the screen shows the video's column (Canvas columnInVideo). Only in live mode:
+  // a snapshot or a frame keeps its own column. Display only, the column's rows are not changed.
+  /** Raised by the column's × while it goes into the video: AI Analytics' switch goes off with it. */
+  const [aaColumnClosed, setAaColumnClosed] = useState(0);
+  const [columnInVideo, setColumnInVideo] = useState<{ avoid: (w: number, h: number) => Rect[] } | null>(null);
   const [measurementColumnPos, setMeasurementColumnPos] = useState<{ x: number; y: number }>({ x: 0.68, y: 0.02 });
   // Live column rect (CSS px, relative to the canvas container) reported by
   // Canvas each frame so the +/- overlay buttons anchor to the exact drawn
@@ -1252,7 +1265,13 @@ function Home() {
    * FIX 2 removed that particular trigger; this gate makes the ownership
    * structural rather than dependent on no future caller repeating the mistake.
    */
-  const dataColumnVisible = (dataColumnActive && isNearActivePhase && !stroMotionActive);
+  // The column's + − × : small to look at (20 px), with a bigger invisible area around them for a finger (34 x 40 px).
+  const columnButton = { width: isMobile ? 34 : 24, height: isMobile ? 40 : 24, padding: isMobile ? '2px 0 0' : 0, border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: isMobile ? 'flex-start' : 'center' } as const;
+  const columnChip = { width: 20, height: 20, borderRadius: 10, display: 'grid', placeItems: 'center', fontSize: 14, fontWeight: 700, lineHeight: 1 } as const;
+  const videoColumnShown = analysisMode.kind === 'live' ? columnInVideo : null;
+  // A column that goes into the AI Analytics video is always on the picture too, whoever closed or opened it before (KNOWN_ISSUES 153).
+  const dataColumnVisible = ((dataColumnActive || !!videoColumnShown) && isNearActivePhase && !stroMotionActive);
+  const columnOnPicture = useMemo(() => (videoColumnShown ? measurementColumn.filter((m) => m.type !== 'skeleton-angle') : measurementColumn), [videoColumnShown, measurementColumn]);
   const ballTrailEnabled = activeTool === 'ballShadow';
 
   // Data column header reflects the locked owner (visual feedback only).
@@ -1431,6 +1450,31 @@ function Home() {
   // AI Analytics panel hooks (stable identities so the panel's effects do not re-run every render).
   const getMainVideoTime = useCallback(() => videoRef.current?.currentTime ?? 0, []);
   const seekMainVideoPaused = useCallback((t: number) => { videoRef.current?.pause(); void seekVideoTo(t); }, [seekVideoTo]);
+  /** The people on the picture at `t` (on a crop around `around` first): AI Analytics asks which one is the player. */
+  const findPlayersForAnalytics = useCallback(async (t: number, quality: TrackQuality, around?: { x: number; y: number }) => {
+    const v = videoRef.current;
+    const none = { t, people: [], available: true, w: v?.videoWidth || 1, h: v?.videoHeight || 1 };
+    if (!v) return none;
+    v.pause();
+    await seekVideoTo(t);
+    await new Promise((r) => setTimeout(r, 200)); // the picture of that time is painted
+    const mp = await import('@/lib/mediapipePose');
+    let people: Array<Array<{ x: number; y: number; score: number; name: string }>> = [];
+    const keep = (c: typeof people) => { people = c; return -1; };
+    // Around the tap, else the whole picture; a player small in a wide shot is missed there, so parts of the court are
+    // then looked at closer, nearest first (measured on a stadium clip: nobody on the whole picture).
+    const W = v.videoWidth, H = v.videoHeight;
+    const boxes = around ? [{ cx: around.x, cy: around.y, side: 0.45 * H }]
+      : [null, ...[[0.5, 0.7], [0.28, 0.7], [0.72, 0.7], [0.5, 0.45]].map(([x, y]) => ({ cx: x * W, cy: y * H, side: 0.55 * H }))];
+    let available = true;
+    for (const box of boxes) {
+      people = [];
+      available = (await mp.detectLockedPoseInCrop(v, mp.TRACK_QUALITY[quality], MAX_TRACK_POSES, keep, box).catch(() => ({ available: false }))).available;
+      if (people.length || !available) break;
+    }
+    return { ...none, t: v.currentTime, people, available };
+  }, [seekVideoTo]);
+
   /** A still of the main video's current frame (at most 1600 px wide) for marking the court (AI Analytics). */
   const getMainVideoFrame = useCallback(() => {
     const v = videoRef.current;
@@ -1741,7 +1785,7 @@ function Home() {
    * samples baked (0 = failed or cancelled — already-baked sections are left
    * untouched either way). Caller owns the precisionTrackState UI.
    */
-  const runPrecisionPass = useCallback(async (start: number, end: number, quality: TrackQuality = 'balanced'): Promise<number> => {
+  const runPrecisionPass = useCallback(async (start: number, end: number, quality: TrackQuality = 'balanced', engineByAvailability = false, onFrac?: (frac: number) => void, chosen: LockTarget | null = null): Promise<number> => {
     const v = videoRef.current;
     if (!v) return 0;
     const originalRate = v.playbackRate || 1;
@@ -1773,6 +1817,7 @@ function Home() {
       // instead, an experiment for the phone: the two differ by up to a couple of frames (desktop: a
       // few ms to 33 ms, sign varies), and a tag that is early/late makes the skeleton lead/lag its
       // frame (KNOWN_ISSUES 076). The panel line `AI Track timing` reports the measured difference.
+      let givenUp = 0; // samples in a row whose picture never came
       const seekTo = (t: number) => new Promise<number | null>((resolve) => {
         const vv = videoRef.current;
         if (!vv) { resolve(null); return; }
@@ -1780,13 +1825,20 @@ function Home() {
         let done = false;
         const fin = (mediaTime?: number) => { if (!done) { done = true; vv.removeEventListener('seeked', onSeeked); resolve(typeof mediaTime === 'number' && Number.isFinite(mediaTime) ? mediaTime : null); } };
         const rvfc = (vv as unknown as { requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime?: number }) => void) => number }).requestVideoFrameCallback;
-        const onSeeked = () => { if (rvfc) rvfc.call(vv, (_now, meta) => fin(meta?.mediaTime)); else fin(); };
+        const onSeeked = () => { if (rvfc) rvfc.call(vv, (_now, meta) => fin(meta?.mediaTime)); else fin(); givenUp = 0; };
         vv.addEventListener('seeked', onSeeked, { once: true });
         vv.currentTime = t;
-        window.setTimeout(() => fin(), 300);
+        // Still seeking after 300 ms (slow device, few key frames): wait on, or this sample finds nobody (lib/trackSeek.ts).
+        const asked = performance.now();
+        const look = () => {
+          if (done) return;
+          if (precisionAbortRef.current || seekWaitOver(vv, performance.now() - asked, givenUp)) { givenUp = vv.seeking ? givenUp + 1 : 0; fin(); }
+          else window.setTimeout(look, SEEK_POLL_MS);
+        };
+        window.setTimeout(look, SEEK_PAINT_MS);
       });
       const tagLegacy = isLegacySkeleton();
-      const tagPresented = tagPresentedOn() && !tagLegacy;
+      const tagPresented = (tagPresentedOn() || tryFeature('live')) && !tagLegacy; // ?try=live draws by the presented picture's time too
       let noFrameTime = 0;
       /** Time to tag a sample with, and the offset (presented − asked, ms) kept for the panel summary. */
       const offsetsMs: number[] = [];
@@ -1802,6 +1854,29 @@ function Home() {
         poseDbg.event(`AI Track timing: presented frame vs asked time · mean ${mean >= 0 ? '+' : ''}${mean.toFixed(1)} ms · max ${max.toFixed(1)} ms over ${offsetsMs.length} samples (${noFrameTime} without a frame time) · tagged with ${tagPresented ? 'the presented frame time (?tag=presented)' : 'the asked time'}`); // TEMP-DEBUG-POSE
       };
 
+      // OUR OWN SKELETON (?try=skeleton, docs/OWN_SKELETON.md). Whenever it cannot do the section, today's skeleton below does it, as before.
+      if (tryFeature('skeleton')) {
+        const { ownSkeletonPass } = await import('@/lib/ownSkeleton/pass');
+        setProcessingStatus('AI Track: starting our own skeleton…');
+        const lock = chosen ?? lockForPass(AI_TRACK_USE_LOCK, skeletonLockedRef.current, canvasRef.current?.getLockTarget?.() ?? null), t0 = performance.now();
+        const own = await ownSkeletonPass({
+          video: v, start, end, fps: 60, lock, // the joining over time was made at 60 pictures a second; at 30 it loses fast arms
+          seek: async (t) => tagFor(await seekTo(t), t), stopped: () => precisionAbortRef.current,
+          onFrac: (f) => { onFrac?.(f); setProcessingStatus(`AI-tracking with our own skeleton… ${Math.round(f * 100)}%`); },
+        }).catch((e) => { console.warn('[own skeleton]', e); return { poses: null, why: 'an error' }; });
+        if (precisionAbortRef.current) return 0;
+        console.log(`[own skeleton] ${own.poses ? `${own.poses.length} pictures in ${Math.round(performance.now() - t0)} ms` : `not used: ${own.why}`}`);
+        if (own.poses) {
+          passFinalRef.current = null; lockNoteRef.current = null;
+          canvasRef.current?.startBakeCapture?.(false);
+          for (const q of own.poses) canvasRef.current?.addBakeSample?.(q.t, q.kps);
+          const kept = canvasRef.current?.finishBakeCapture?.({ start, end }, { splitGapSec: TRACK_GAP_SPLIT_SEC, locked: !!lock, joined: true }) ?? 0;
+          passFinalRef.current = kept >= 2 ? `AI Track ready with our own skeleton: ${kept} poses. Play at any speed.` : null;
+          return kept;
+        }
+        setProcessingStatus(`Our own skeleton was not used (${own.why}). Using the usual one…`);
+      }
+
       // The FIRST seek of the pass is the longest (the playhead is wherever the coach left it) and
       // the probe taken right after it is the track's first sample AND the seed of the crop tracker.
       // It used to wait only for 'seeked', not for the painted frame like every other sample (the
@@ -1812,14 +1887,16 @@ function Home() {
       // Probe once: cold model init + first inference. Decides the engine for
       // the whole pass so MoveNet and MediaPipe coords never mix in one track.
       const probe = await mp.detectPosePrecise(v, params).catch(() => null);
-      const useMediaPipe = !!probe;
+      // engineByAvailability (AI Analytics only, KNOWN_ISSUES 108): MediaPipe whenever its model loads, even when the first frame
+      // shows nobody it can find (a small far player); the toolbar's AI Track keeps deciding by the first frame, as before.
+      const useMediaPipe = !!probe || (engineByAvailability && await mp.precisionModelReady(params));
       poseDbg.event(`AI Track first sample: asked ${start.toFixed(3)} s · video at ${v.currentTime.toFixed(3)} s · readyState ${v.readyState}${isLegacySkeleton() ? ' · legacy wait (no paint wait)' : ''}`); // TEMP-DEBUG-POSE
       poseDbg.event(`AI Track: model ready in ${Math.round(performance.now() - tModel)} ms (${probe ? 'MediaPipe' : 'MoveNet fallback'}, ${params.model}, ${params.fps} fps)`); // TEMP-DEBUG-POSE
       // LOCKED PLAYER (lib/aiTrackLock.ts). No lock, or AI_TRACK_USE_LOCK off →
       // `lock` is null and everything below runs exactly as before.
       passFinalRef.current = null;
       lockNoteRef.current = null;
-      const lockWanted = lockForPass(AI_TRACK_USE_LOCK, skeletonLockedRef.current, canvasRef.current?.getLockTarget?.() ?? null);
+      const lockWanted = chosen ?? lockForPass(AI_TRACK_USE_LOCK, skeletonLockedRef.current, canvasRef.current?.getLockTarget?.() ?? null);
       const lock = useMediaPipe ? lockWanted : null;
       if (lockWanted && !useMediaPipe) {
         // MoveNet fallback does not follow the lock (decision P7): say so, keep today's behaviour.
@@ -1855,6 +1932,8 @@ function Home() {
           seedOthers = c.filter((_, j) => j !== i).map((k) => poseBox(k)).filter((b): b is NonNullable<typeof b> => !!b);
           return i;
         });
+        // AI Analytics' player check found the player closer than the whole picture shows them: start from that skeleton.
+        if (!first.pose && chosen?.kps && first.available) first.pose = chosen.kps as NonNullable<typeof first.pose>;
         const seedBox = poseBox(first.pose);
         if (!first.pose || !seedBox) {
           canvasRef.current?.discardBakeCapture?.();
@@ -1909,6 +1988,7 @@ function Home() {
             done++;
             if (done % 10 === 0) poseDbg.event(`AI Track ${done}/${total} · ${Math.round((performance.now() - passT0) / done)} ms/frame`); // TEMP-DEBUG-POSE
             if (done % 3 === 0 || done === total - 1) {
+              onFrac?.((done + 1) / total);
               setProcessingStatus(`AI-tracking your locked player… ${Math.round(((done + 1) / total) * 100)}% (${params.speedLabel} · real feet)`);
             }
           }
@@ -1960,6 +2040,7 @@ function Home() {
         }
         if (k % 10 === 0) poseDbg.event(`AI Track ${k}/${total} · ${Math.round((performance.now() - passT0) / k)} ms/frame`); // TEMP-DEBUG-POSE
         if (k % 3 === 0 || k === total) {
+          onFrac?.(k / total);
           setProcessingStatus(`AI-tracking… ${Math.round((k / total) * 100)}% (${params.speedLabel}${useMediaPipe ? ' · real feet' : ''})`);
         }
       }
@@ -1988,11 +2069,11 @@ function Home() {
    * Metrics export's skeleton analysis both go through here (KNOWN_ISSUES 061).
    * Resolves to the poses kept (0 when cancelled or none were found).
    */
-  const runAiTrackRange = useCallback(async (start: number, end: number, quality: TrackQuality): Promise<number> => {
+  const runAiTrackRange = useCallback(async (start: number, end: number, quality: TrackQuality, engineByAvailability = false, onFrac?: (frac: number) => void, chosen: LockTarget | null = null): Promise<number> => {
     precisionAbortRef.current = false;
     setPrecisionTrackState('running');
     try {
-      const kept = await runPrecisionPass(start, end, quality);
+      const kept = await runPrecisionPass(start, end, quality, engineByAvailability, onFrac, chosen);
       // Foot Lines are part of the standard AI Track output: on when this baked track really carries foot
       // points (MediaPipe passes do; the MoveNet fallback bake does not). Draw-only flag, see aiTrackFootLines.
       if (!precisionAbortRef.current && kept >= 2
@@ -2014,6 +2095,8 @@ function Home() {
       // Earlier sections survive a failed/cancelled pass — reflect reality.
       setPrecisionTrackState(canvasRef.current?.getBakedTrackInfo?.() ? 'ready' : 'idle');
       void seekVideoTo(start);
+      // Phones: the track is in the page now, so its models give their memory back (docs/IPHONE_MEMORY.md).
+      if (modelWorkersOn()) await (await import('@/lib/mediapipePose')).releaseTrackModels();
     }
   }, [seekVideoTo, runPrecisionPass]);
 
@@ -4092,6 +4175,9 @@ function Home() {
   // whatever the skeleton did to open it, turning the skeleton OFF closes only a column the skeleton opened,
   // never one the coach opened on purpose, and the coach can always close it while the skeleton stays on.
   const columnOpenedBySkeletonRef = useRef(false);
+  /** AI Analytics' "Include the data column" opened the column (so switching it off there closes it again). */
+  const aaOpenedColumnRef = useRef(false);
+  const aaSampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     if (skeletonEnabled) {
       setDataColumnActive((on) => { if (!on) columnOpenedBySkeletonRef.current = true; return true; });
@@ -4928,6 +5014,7 @@ function Home() {
   ) => {
     revokeBlobUrl(target === 'A' ? lastBlobUrlARef.current : lastBlobUrlBRef.current);
     const url = URL.createObjectURL(file);
+    rememberLocalFile(url, file);
     if (target === 'A') {
       lastBlobUrlARef.current = url;
       videoFileARef.current = file;
@@ -6099,6 +6186,13 @@ function Home() {
     if (isNaN(idx) || idx < 0 || idx >= swings.length) return;
     canvasRef.current?.drawSwingFromSegment(swings[idx], '#FF8C00');
   }, [videoRef, youtubeVideoIdA]);
+
+  // ── Auto swing path ── the coach picks the section, the app draws the path as a normal swing path (hooks/useAutoSwingPath).
+  const [racketTry, setRacketTry] = useState(false);
+  useEffect(() => { setRacketTry(tryFeature('racket')); }, []);
+  const autoSwingOn = ENABLE_AUTO_SWING_PATH || AUTO_SWING_PATH_DEMO || racketTry;
+  const autoSwingOffered = autoSwingOn && stroMotionHtml5Only && !stroMotionActive;
+  const [autoSwingPath, setAutoSwingPath] = useState<{ open: boolean; toggle: () => void }>({ open: false, toggle: () => undefined });
 
   // ── Racket Multiplier ─────────────────────────────────────────────────────
   const handleRacketMultiplier = useCallback(async () => {
@@ -7358,6 +7452,32 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
   // ── Centralized ToolPalette prop assembly ──────────────────────────────
   // Single source of truth: edit here and all three toolbar instances
   // (desktop left, mobile strip, desktop-reels) pick up the change.
+  // The phone closed the page during an analysis (docs/IPHONE_MEMORY.md): the drawings and the section are kept with the video, and
+  // "Carry on" (CarryOn.tsx) puts them back once the video is open.
+  const [aaOpen, setAaOpen] = useState(0);
+  const [aaCarryOn, setAaCarryOn] = useState<SavedSettings | null>(null);
+  const getPageForAnalytics = useCallback((): SavedPage => ({
+    strokes: canvasRef.current?.exportStrokes?.() ?? '[]', angles: canvasRef.current?.exportAngles?.() ?? '[]',
+    section: metricsSectionStart != null && metricsSectionEnd != null ? { start: metricsSectionStart, end: metricsSectionEnd } : null,
+  }), [metricsSectionStart, metricsSectionEnd]);
+  const carryOnAnalysis = (w: OpenWork) => {
+    setRestartNotice(null);
+    loadVideoFileIntoSlotNow(new File([w.file], w.name, { type: w.file.type }), 'A'); // the working copy itself: not shrunk again, so it is the same file
+    const t0 = performance.now();
+    const wait = () => {
+      const v = videoRef.current;
+      if (!(v && v.readyState >= 2 && v.videoWidth && v.currentSrc === lastBlobUrlARef.current)) { if (performance.now() - t0 < 20000) window.setTimeout(wait, 150); return; }
+      window.setTimeout(() => {
+        canvasRef.current?.importStrokes?.(w.page.strokes);
+        canvasRef.current?.importAngles?.(w.page.angles);
+        if (w.page.section) { setMetricsSectionStart(w.page.section.start); setMetricsSectionEnd(w.page.section.end); setMetricsTrimUserAdjusted(true); setMetricsSectionOpened(true); }
+        setAaOpen((n) => n + 1);
+        setAaCarryOn(w.settings);
+      }, 500);
+    };
+    wait();
+  };
+
   // AI Analytics (components/aiAnalytics/AiAnalyticsPanel): its own tool. It only hands the canvas a READ-ONLY
   // draw function (Canvas setAiAnalyticsOverlay) and seeks the main video; it never touches Metrics, AI Track's
   // bake or any pose display.
@@ -7377,6 +7497,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         setPicker={setAiAnalyticsPicker}
         showLabels={panelShowLabels}
         onCollapsePanel={() => setToolbarLabelsExpanded(false)}
+        onExpandPanel={() => setToolbarLabelsExpanded(true)}
         section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
         drawExportOverlay={(ctx, t, w, h, o) => canvasRef.current?.drawExportOverlay?.(ctx, t, w, h, o)
           ?? { box: { dx: 0, dy: 0, dw: 0, dh: 0 }, videoW: 0, videoH: 0, drawingCount: 0, strokes: [], angles: [] }}
@@ -7386,6 +7507,49 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
             : [],
           title: 'Data Column',
         })}
+        // AI Analytics' skeleton is AI Track's frame-exact pass (KNOWN_ISSUES 108): run through the same handler as the toolbar's.
+        runAiTrack={async (start, end, quality, onFrac, chosen) => {
+          const v = videoRef.current;
+          const dur = v && Number.isFinite(v.duration) ? v.duration : 0;
+          const e = Math.min(dur, end ?? dur), s0 = Math.max(0, start);
+          if (e - s0 < 0.2) return 0;
+          return runAiTrackRange(s0, e, quality, true, onFrac, chosen ?? null);
+        }}
+        cancelAiTrack={() => { precisionAbortRef.current = true; }}
+        findPlayers={findPlayersForAnalytics}
+        getPage={getPageForAnalytics}
+        carryOn={aaCarryOn}
+        onCarriedOn={() => setAaCarryOn(null)}
+        isRangeBaked={(start, end) => {
+          const v = videoRef.current;
+          const dur = v && Number.isFinite(v.duration) ? v.duration : 0;
+          return !!canvasRef.current?.isRangeBaked?.(Math.max(0, start), Math.min(dur, end ?? dur));
+        }}
+        getBakedPoseAt={(t) => canvasRef.current?.getBakedPoseNear?.(t, 0.12) ?? null}
+        // A look at what the skeleton pass sees, and forgetting its track when that was one frozen picture (KNOWN_ISSUES 116).
+        samplePicture={() => {
+          const v = videoRef.current;
+          if (!v || v.readyState < 2 || v.seeking || !v.videoWidth) return null;
+          const c = (aaSampleCanvasRef.current ??= document.createElement('canvas'));
+          if (c.width !== 64) { c.width = 64; c.height = 64; }
+          const g = c.getContext('2d', { willReadFrequently: true });
+          if (!g) return null;
+          try { g.drawImage(v, 0, 0, 64, 64); return { t: v.currentTime, grey: toGrey(g.getImageData(0, 0, 64, 64).data) }; } catch { return null; }
+        }}
+        dropAiTrack={(start, end) => {
+          const v = videoRef.current;
+          canvasRef.current?.dropBakedRange?.(Math.max(0, start), end ?? (v && Number.isFinite(v.duration) ? v.duration : Infinity));
+        }}
+        // "Include the data column": the column shows on the picture at once, so the coach can move and size it before
+        // generating (2026-12-20: it only existed in the video, at its default place). Off hides it only if this opened it.
+        onColumnInVideo={setColumnInVideo}
+        columnClosed={aaColumnClosed}
+        onIncludeColumn={(on) => {
+          // On a phone the open menu lies over the column: it folds, so the coach sees the column and can drag it.
+          if (on && (isMobile || phoneGate)) { setToolbarLabelsExpanded(false); setProcessingStatus('Drag the data column where you want it. Pull its corner to resize.'); }
+          if (on) { if (!dataColumnActive) aaOpenedColumnRef.current = true; columnOpenedBySkeletonRef.current = false; setDataColumnActive(true); }
+          else if (aaOpenedColumnRef.current) { aaOpenedColumnRef.current = false; setDataColumnActive(false); }
+        }}
       />
     </LazyPanelBoundary>
   );
@@ -7417,6 +7581,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     ballTrailMode,
     onBallTrailModeChange:           setBallTrailMode,
     onAutoSwing:                     handleAutoSwing,
+    onAutoSwingPath:                 autoSwingOffered ? autoSwingPath.toggle : undefined,
+    autoSwingPathActive:             autoSwingPath.open,
     onRacketMultiplier:              handleRacketMultiplier,
     circleSpinning,
     onCircleSpinningChange:          handleCircleSpinningChange,
@@ -7452,6 +7618,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     onSkeletonShowLeftLegChange:     setSkeletonShowLeftLeg,
     stroMotionPanel: stroMotionPanelEl,
     aiAnalyticsPanel: aiAnalyticsPanelEl,
+    openAiAnalytics: aaOpen,
     authContent: <AuthButton iconOnly={compactToolbarRail} />,
     // Back to the toolbar's home screen: Metrics was left, its green handles hide again
     // (they still show when snapshots exist or the skeleton is on, as before).
@@ -8050,6 +8217,23 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           </button>
         </div>
       )}
+      {phoneGate && !videoSrc && <React.Suspense fallback={null}><CarryOn closed={!!restartNotice} onCarryOn={carryOnAnalysis} /></React.Suspense>}
+      {autoSwingOn && (
+        <AutoSwingPathHost
+          videoSrc={autoSwingOffered ? videoSrc : null}
+          getVideo={() => videoRef.current}
+          section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
+          setSection={(r) => { setMetricsSectionStart(r.start); setMetricsSectionEnd(r.end); setMetricsTrimUserAdjusted(true); }}
+          showHandles={() => setMetricsSectionOpened(true)}
+          addSwingPath={(pts, times) => canvasRef.current?.addSwingPath(pts, times) ?? false}
+          addSwingPieces={(pts, times, breaks) => canvasRef.current?.addSwingPieces(pts, times, breaks) ?? false}
+          poseAt={(t) => canvasRef.current?.getBakedPoseNear?.(t, 0.1) ?? null}
+          lockedBox={() => (skeletonLockedRef.current ? canvasRef.current?.getLockTarget?.()?.box ?? null : null)}
+          setRacketOverlay={(draw) => canvasRef.current?.setRacketOverlay(draw)}
+          onDone={setProcessingStatus}
+          onState={setAutoSwingPath}
+        />
+      )}
       {precisionDialog && (
         <PrecisionTrackDialog
           sectionSec={precisionDialog.sectionSec}
@@ -8294,7 +8478,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   onSkeletonAnglesUpdate={handleSkeletonAnglesUpdate}
                   poseMode={analysisMode.kind}
                   showMeasurementOverlays={showMeasurementOverlays && isNearActivePhase}
-                  measurementColumnItems={dataColumnVisible ? measurementColumn : null}
+                  measurementColumnItems={dataColumnVisible ? columnOnPicture : null}
+                  columnInVideo={videoColumnShown}
                   measurementColumnTitle={measurementColumnTitle}
                   measurementColumnPos={measurementColumnPos}
                   onMeasurementColumnDrag={setMeasurementColumnPos}
@@ -8462,13 +8647,14 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                   <div style={{
                     position: 'absolute',
                     left: measurementColumnRect.x,
-                    top: measurementColumnRect.y + measurementColumnRect.h + 4,
+                    // Under a narrow column these buttons took the touch meant for its resize corner: they start below the corner's 22 px (KNOWN_ISSUES 119).
+                    top: measurementColumnRect.y + measurementColumnRect.h + (isMobile && measurementColumnRect.w < 3 * 34 + 22 ? 22 : 4),
                     zIndex: 15,
                     pointerEvents: 'none',
                   }}>
                     {/* + and − toggle buttons — sit just under the column */}
                     <div style={{
-                      display: 'flex', gap: 4, pointerEvents: 'auto',
+                      display: 'flex', gap: isMobile ? 0 : 4, marginLeft: isMobile ? -6 : 0, pointerEvents: 'auto',
                     }}>
                       <button type="button" title={lastMeasurement ? 'Add your last drawing to the column' : 'Add a note to the column'} aria-label={lastMeasurement ? 'Add last drawing to the column' : 'Add a note to the column'} onClick={() => {
                         setColumnDeleteMode(false);
@@ -8479,22 +8665,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                         const val = valStr ? parseFloat(valStr) : 0;
                         const unit = valStr && !isNaN(val) ? (prompt('Unit (°, px, m):') ?? '') : '';
                         setMeasurementColumn(prev => [...prev, { id: `n-${Date.now()}`, label: label.trim(), value: isNaN(val) ? 0 : val, unit, type: 'note' }]);
-                      }} style={{
-                        width: 24, height: 24, minWidth: isMobile ? 44 : undefined, minHeight: isMobile ? 44 : undefined, borderRadius: 6, border: 'none',
-                        background: lastMeasurement ? '#007AFF' : 'rgba(255,255,255,0.2)', color: '#fff',
-                        fontSize: 16, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
-                      }}>+</button>
-                      <button type="button" onClick={() => setColumnDeleteMode(d => !d)} style={{
-                        width: 24, height: 24, minWidth: isMobile ? 44 : undefined, minHeight: isMobile ? 44 : undefined, borderRadius: 6, border: 'none',
-                        background: columnDeleteMode ? 'rgba(255,59,48,0.5)' : 'rgba(255,59,48,0.3)',
-                        color: '#FF3B30',
-                        fontSize: 16, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
-                      }}>−</button>
-                      <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); }} style={{
-                        width: 24, height: 24, borderRadius: 6, border: 'none',
-                        background: 'rgba(255,255,255,0.2)', color: '#fff',
-                        fontSize: 14, fontWeight: 700, cursor: 'pointer', lineHeight: 1,
-                      }}>×</button>
+                      }} style={columnButton}><span style={{ ...columnChip, background: lastMeasurement ? '#007AFF' : 'rgba(0,0,0,0.6)', color: '#fff' }}>+</span></button>
+                      <button type="button" title="Remove a row" aria-label="Remove a row" aria-pressed={columnDeleteMode} onClick={() => setColumnDeleteMode(d => !d)} style={columnButton}><span style={{ ...columnChip, background: columnDeleteMode ? '#FF3B30' : 'rgba(0,0,0,0.6)', color: columnDeleteMode ? '#fff' : '#FF6961' }}>−</span></button>
+                      <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); if (videoColumnShown) setAaColumnClosed((n) => n + 1); }} style={columnButton}><span style={{ ...columnChip, background: 'rgba(0,0,0,0.6)', color: '#fff' }}>×</span></button>
                     </div>
                     {columnDeleteMode && (
                       <div style={{ marginTop: 4, fontSize: 10, color: '#FF9F9F', pointerEvents: 'none', whiteSpace: 'nowrap' }}>
@@ -10469,13 +10642,14 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
             maxWidth: 'calc(100vw - 24px)',
           }}
         >
-          <span>Loading…</span>
+          <span>Shrinking to {shrinkState.label}… {shrinkState.pct}%</span>
           <button
             type="button"
+            title="Opens the video at its full size instead"
             onClick={() => shrinkHandleRef.current.cancel()}
             style={{ border: '1px solid rgba(255,255,255,0.4)', background: 'transparent', color: '#fff', borderRadius: 8, padding: '4px 10px', fontSize: 12, cursor: 'pointer' }}
           >
-            Skip
+            Cancel shrinking
           </button>
         </div>
       )}
