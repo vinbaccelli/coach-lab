@@ -125,6 +125,8 @@ export interface AiAnalyticsPanelProps {
   onCarriedOn?: () => void;
   /** "Include the data column" switched: the page shows (or hides) the column on the picture, so it can be moved and sized first. */
   onIncludeColumn?: (on: boolean) => void;
+  /** Raised when the coach closed the column on the picture: it is not in the video either. */
+  columnClosed?: number;
   /** While the column is included: what it must keep clear of in the video (the map, the stats card), so the screen shows it where the video will. */
   onColumnInVideo?: (c: { avoid: (w: number, h: number) => Rect[] } | null) => void;
 }
@@ -138,7 +140,7 @@ const ANALYZE_SPEEDS = [
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, onIncludeColumn, onColumnInVideo, findPlayers, onExpandPanel, getPage, carryOn, onCarriedOn }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, onIncludeColumn, onColumnInVideo, findPlayers, onExpandPanel, getPage, carryOn, onCarriedOn, columnClosed = 0 }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   // Every video starts clean: no clicks, marks or fixes come back from an earlier session (the user asked for this on 2026-12-16:
@@ -192,6 +194,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   const [playing, setPlaying] = useState(false);
   const [incDrawings, setIncDrawings] = useState(true);
   const [incColumn, setIncColumn] = useState(false);
+  useEffect(() => { if (columnClosed) setIncColumn(false); }, [columnClosed]);
   const resultVideoRef = useRef<HTMLVideoElement | null>(null);
   // What Generate was asked for and what the renderer did, so a video that is not the length of the selection says why.
   const [report, setReport] = useState<{ start: number; end: number; asked: number; used: number | null; lines: string[]; yours?: string } | null>(null);

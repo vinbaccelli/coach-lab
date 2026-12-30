@@ -1029,6 +1029,8 @@ function Home() {
   );
   // AI Analytics "Include the data column": the screen shows the video's column (Canvas columnInVideo). Only in live mode:
   // a snapshot or a frame keeps its own column. Display only, the column's rows are not changed.
+  /** Raised by the column's × while it goes into the video: AI Analytics' switch goes off with it. */
+  const [aaColumnClosed, setAaColumnClosed] = useState(0);
   const [columnInVideo, setColumnInVideo] = useState<{ avoid: (w: number, h: number) => Rect[] } | null>(null);
   const [measurementColumnPos, setMeasurementColumnPos] = useState<{ x: number; y: number }>({ x: 0.68, y: 0.02 });
   // Live column rect (CSS px, relative to the canvas container) reported by
@@ -1266,8 +1268,9 @@ function Home() {
   // The column's + − × : small to look at (20 px), with a bigger invisible area around them for a finger (34 x 40 px).
   const columnButton = { width: isMobile ? 34 : 24, height: isMobile ? 40 : 24, padding: isMobile ? '2px 0 0' : 0, border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: isMobile ? 'flex-start' : 'center' } as const;
   const columnChip = { width: 20, height: 20, borderRadius: 10, display: 'grid', placeItems: 'center', fontSize: 14, fontWeight: 700, lineHeight: 1 } as const;
-  const dataColumnVisible = (dataColumnActive && isNearActivePhase && !stroMotionActive);
   const videoColumnShown = analysisMode.kind === 'live' ? columnInVideo : null;
+  // A column that goes into the AI Analytics video is always on the picture too, whoever closed or opened it before (KNOWN_ISSUES 153).
+  const dataColumnVisible = ((dataColumnActive || !!videoColumnShown) && isNearActivePhase && !stroMotionActive);
   const columnOnPicture = useMemo(() => (videoColumnShown ? measurementColumn.filter((m) => m.type !== 'skeleton-angle') : measurementColumn), [videoColumnShown, measurementColumn]);
   const ballTrailEnabled = activeTool === 'ballShadow';
 
@@ -7540,7 +7543,10 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         // "Include the data column": the column shows on the picture at once, so the coach can move and size it before
         // generating (2026-12-20: it only existed in the video, at its default place). Off hides it only if this opened it.
         onColumnInVideo={setColumnInVideo}
+        columnClosed={aaColumnClosed}
         onIncludeColumn={(on) => {
+          // On a phone the open menu lies over the column: it folds, so the coach sees the column and can drag it.
+          if (on && (isMobile || phoneGate)) { setToolbarLabelsExpanded(false); setProcessingStatus('Drag the data column where you want it. Pull its corner to resize.'); }
           if (on) { if (!dataColumnActive) aaOpenedColumnRef.current = true; columnOpenedBySkeletonRef.current = false; setDataColumnActive(true); }
           else if (aaOpenedColumnRef.current) { aaOpenedColumnRef.current = false; setDataColumnActive(false); }
         }}
@@ -8661,7 +8667,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                         setMeasurementColumn(prev => [...prev, { id: `n-${Date.now()}`, label: label.trim(), value: isNaN(val) ? 0 : val, unit, type: 'note' }]);
                       }} style={columnButton}><span style={{ ...columnChip, background: lastMeasurement ? '#007AFF' : 'rgba(0,0,0,0.6)', color: '#fff' }}>+</span></button>
                       <button type="button" title="Remove a row" aria-label="Remove a row" aria-pressed={columnDeleteMode} onClick={() => setColumnDeleteMode(d => !d)} style={columnButton}><span style={{ ...columnChip, background: columnDeleteMode ? '#FF3B30' : 'rgba(0,0,0,0.6)', color: columnDeleteMode ? '#fff' : '#FF6961' }}>−</span></button>
-                      <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); }} style={columnButton}><span style={{ ...columnChip, background: 'rgba(0,0,0,0.6)', color: '#fff' }}>×</span></button>
+                      <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); if (videoColumnShown) setAaColumnClosed((n) => n + 1); }} style={columnButton}><span style={{ ...columnChip, background: 'rgba(0,0,0,0.6)', color: '#fff' }}>×</span></button>
                     </div>
                     {columnDeleteMode && (
                       <div style={{ marginTop: 4, fontSize: 10, color: '#FF9F9F', pointerEvents: 'none', whiteSpace: 'nowrap' }}>

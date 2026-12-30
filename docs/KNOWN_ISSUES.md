@@ -3286,3 +3286,9 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 ## 152 — AI Analytics: Analyze did not ask who the player is (FIXED)
 
 AI Track asks, Analyze did not. It now does when the skeleton is on and the selection has no skeleton yet. A skeleton already made by AI Track on that selection is reused, at whatever speed it was made. Switching Skeleton on inside AI Analytics runs AI Track on the selection.
+
+---
+
+## 153 — AI Analytics on a phone: the included data column was in the video but not to be seen on the picture (FIXED)
+
+**Symptom.** iPhone: "Include the data column" switched on, nothing to drag on the picture; the generated video had it. **Cause.** The column was drawn at the left of the picture, under the open menu (menu 195 px wide, column at 65 to 145 px). Also, its × hid it on the picture but not in the video. **Fix.** Switching it on folds the menu on a phone and says what to do; the × also switches it off in AI Analytics; a column that goes into the video is always shown. Checked in a phone-size test browser.
