@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lockFor, pickPerson } from '../lib/analytics/playerCheck';
-import { usableFor } from '../lib/analytics/lastResult';
+import { savedPoseAt, skeletonFits, usableFor } from '../lib/analytics/lastResult';
 
 const frame = { w: 1280, h: 720 };
 const person = (x: number, y: number, h: number) => [[-0.1, 0], [0.1, 0], [-0.08, 0.5], [0.08, 0.5], [-0.08, 1], [0.08, 1]]
@@ -32,4 +32,22 @@ test('a saved analysis is offered only for the same file and only when whole', (
   assert.equal(usableFor(s, 'b'), false);
   assert.equal(usableFor({ ...s, result: { ...s.result, frames: [] } }, 'a'), false);
   assert.equal(usableFor(null, 'a'), false);
+});
+
+test('a saved skeleton continues only the same file and speed, over a selection it covers', () => {
+  const s = { fp: 'a', start: 0, end: 30, quality: 'fast', savedAt: 1, poses: [{ t: 0, kps: [] }, { t: 1, kps: [] }] };
+  assert.equal(skeletonFits(s, 'a', 0, 30, 'fast'), true);
+  assert.equal(skeletonFits(s, 'a', 5, 11, 'fast'), true);
+  assert.equal(skeletonFits(s, 'b', 0, 30, 'fast'), false);
+  assert.equal(skeletonFits(s, 'a', 0, 30, 'max'), false);
+  assert.equal(skeletonFits(s, 'a', 0, 32, 'fast'), false);
+});
+
+test('the saved pose nearest to a time is read, and none across a gap', () => {
+  const a = [{ x: 1, y: 1, score: 1, name: 'a' }], b = [{ x: 2, y: 2, score: 1, name: 'b' }];
+  const poses = [{ t: 0, kps: a }, { t: 1, kps: b }];
+  assert.equal(savedPoseAt(poses, 0.05), a);
+  assert.equal(savedPoseAt(poses, 0.95), b);
+  assert.equal(savedPoseAt(poses, 0.5), null);
+  assert.equal(savedPoseAt([], 0), null);
 });

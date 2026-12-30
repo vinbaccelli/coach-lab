@@ -40,7 +40,7 @@ import { checkAnalyzedTrack, type ColumnRow, type Rect } from '@/lib/exportOverl
 import { FrozenPictureWatch, trackIsStill, type PictureSample } from '@/lib/analytics/frozenPicture';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
 import { forgetAllWork, fingerprintBlob } from '@/lib/analytics/persist';
-import { loadLastAnalysis, saveLastAnalysis, type SavedAnalysis } from '@/lib/analytics/lastResult';
+import { clearSkeleton, loadLastAnalysis, loadSkeleton, saveLastAnalysis, savedPoseAt, saveSkeleton, type SavedAnalysis, type SavedPose } from '@/lib/analytics/lastResult';
 import { usePlayerCheck, type FindPlayers } from '@/components/aiAnalytics/PlayerCheck';
 import type { LockTarget } from '@/lib/aiTrackLock';
 import { recordStage } from '@/lib/restartBreadcrumb';
@@ -288,13 +288,18 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // What the page is doing, for the message after a restart (phones): the step and, in tens, how far.
   const stageNow = phase === 'analyzing' || phase === 'rendering' ? `AI Analytics: ${progress.label} ${Math.floor(progress.frac * 10) * 10}%` : null;
   useEffect(() => { if (stageNow) recordStage(stageNow); }, [stageNow]);
-  // The last finished analysis of this same file, kept on the device: offered, never put back by itself.
-  const [saved, setSaved] = useState<SavedAnalysis | null>(null);
   const fingerprint = useCallback(async (): Promise<string | null> => {
     if (!videoSrc) return null;
     const file = localFile(videoSrc) ?? (await openLocal(videoSrc));
     return typeof file === 'string' ? null : fingerprintBlob(file as Blob);
   }, [videoSrc]);
+  const getDuration = useCallback(() => new Promise<number>((resolve) => {
+    const v = document.createElement('video');
+    const done = () => { const d = Number.isFinite(v.duration) ? v.duration : 0; v.removeAttribute('src'); v.load(); resolve(d); };
+    v.preload = 'metadata'; v.onloadedmetadata = done; v.onerror = done; v.src = videoSrc ?? '';
+  }), [videoSrc]);
+  // The last finished analysis of this same file, kept on the device: offered, never put back by itself.
+  const [saved, setSaved] = useState<SavedAnalysis | null>(null);
   useEffect(() => {
     let live = true;
     setSaved(null);
@@ -345,11 +350,22 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
   // The skeleton step, for Analyze and for switching Skeleton on: the player is checked first, then AI Track runs the section.
   // Already done (by an earlier run here, or by AI Track from the toolbar) = nothing to ask and nothing to run.
+  const [resumed, setResumed] = useState(false);
   const skeletonPass = useCallback(async (signal: AbortSignal) => {
     const s0 = section.start ?? 0, e0 = section.end, tapKey = JSON.stringify(playerTap);
     const b = bakedRef.current, baked = isRangeBaked?.(s0, e0);
     const mine = !!b && b.start === s0 && b.end === e0;
     const fresh = mine ? b.quality === aSpeed.quality && b.tap === tapKey && (baked ?? true) : !playerTap && baked === true;
+    // The page was closed during the last analysis of this file: its skeleton is on the device, so the models are not loaded.
+    setResumed(false);
+    const fp = fresh ? null : await fingerprint().catch(() => null);
+    const span = e0 ?? (await getDuration());
+    const kept0 = fp && !playerTap ? await loadSkeleton(fp, s0, span, aSpeed.quality) : null;
+    if (kept0) {
+      setResumed(true);
+      const at = (t: number) => savedPoseAt(kept0.poses, t);
+      return { poseAt: at, frozen: false, player: null };
+    }
     // Asked first, so the coach answers at once and can leave the phone to work.
     let lock: LockTarget | null = null;
     if (runAiTrack && getBakedPoseAt && !fresh && getAiAnalytics().options.skeleton) {
@@ -382,13 +398,21 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         if (frozen) { dropAiTrack?.(s0, e0); bakedRef.current = null; }
         else bakedRef.current = { start: s0, end: e0, quality: aSpeed.quality, tap: tapKey };
         // The skeleton is stored now: its models make room for the ball (a phone closes the page when memory runs out).
-        if (kept >= 2 && !frozen) await releaseTrackModels();
+        if (kept >= 2 && !frozen) {
+          // Saved first: the phone has closed the page right as the skeleton finished.
+          if (fp) {
+            const poses: SavedPose[] = [];
+            for (let t = s0; t <= span + 1e-6; t += 1 / 60) { const k = getBakedPoseAt(t); if (k) poses.push({ t, kps: k.map((q) => ({ x: q.x, y: q.y, score: q.score, name: q.name ?? '' })) }); }
+            await saveSkeleton({ fp, start: s0, end: span, quality: aSpeed.quality, poses, savedAt: Date.now() });
+          }
+          await releaseTrackModels();
+        }
       }
       poseAt = frozen ? null : getBakedPoseAt;
     }
     const chosen = lock?.box ? { x: (lock.box.x0 + lock.box.x1) / 2, y: (lock.box.y0 + lock.box.y1) / 2 } : null;
     return { poseAt, frozen, player: playerTap ?? chosen };
-  }, [section, aSpeed, playerTap, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, playerCheck.check]);
+  }, [section, aSpeed, playerTap, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, playerCheck.check, fingerprint, getDuration]);
 
   const analyze = useCallback(async (signal: AbortSignal) => {
     if (!videoSrc) throw new Error('Load a video file first.');
@@ -424,6 +448,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     const fp = await fingerprint().catch(() => null), court = getAiAnalytics().court;
     if (fp) await saveLastAnalysis({ fp, result: out, marks: court.marks, slowFactor: court.slowFactor, savedAt: Date.now() });
     setSaved(null);
+    await clearSkeleton(); // finished: the next Analyze takes its own skeleton again
     return out;
   }, [videoSrc, section, playerTap, aSpeed, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, skeletonPass, fingerprint]);
 
@@ -595,6 +620,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         sub={pickingPlayer ? 'tap the player who is hitting, on the picture' : playerTap ? `the one you tapped${result ? ' · press Analyze again' : ''}` : 'nearest the camera · tap to choose'}
         disabled={busy} onPress={() => { if (pickingPlayer) { setPickingPlayer(false); return; } onPause(); setFixMode(null); setPickingPlayer(true); }} />
       {playerCheck.bar}
+      {resumed && showLabels && <p role="status" data-testid="aa-resumed" style={note}>Using the skeleton saved before the page restarted: straight to the ball.</p>}
       {!busy && !result && saved && <AaRow sl={showLabels} testId="aa-restore" icon={<Download size={18} />} label="Bring back your last analysis" accent sub="of this same video, no waiting" onPress={restore} />}
       {busy && <AaRow sl={showLabels} testId="aa-cancel" icon={<X size={18} />} label="Cancel" onPress={cancel} />}
       {busy && (

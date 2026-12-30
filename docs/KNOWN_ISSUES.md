@@ -3275,6 +3275,8 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 
 **Measured** (desktop test browser, software graphics, 4 s clip; not an iPhone): page + graphics memory 283 MB with the video loaded, 2527 MB in the skeleton step at 0.25× (heavy model), 2143 MB at 0.5× (full model), about 2200 MB in the ball step. Closing the skeleton models returned about 330 MB of page memory and none of the graphics memory, so that change is not enough.
 
+**Resume (2026-12-30, the user chose to keep the heavy skeleton).** The skeleton is saved on the device as soon as its pass ends; Analyze of the same file, speed and selection then skips it, so the ball step runs in a page that never loaded the skeleton models. Removed once an analysis finishes. Measured on the same 4 s clip: page memory in the ball step 432 MB resumed against 1006 MB straight through (test browser). Releasing the models' WebGL contexts was tried and did not lower graphics memory. Next, not built: run the skeleton in a worker that is ended afterwards, which frees its memory without a restart.
+
 **Changes.** The step is now recorded; the skeleton models are closed after the skeleton pass and the ball model before the sound step; Generate no longer copies the whole video into memory; the finished analysis is kept on the device and offered back ("Bring back your last analysis"). One analysis only, offered, never restored by itself.
 
 ---
