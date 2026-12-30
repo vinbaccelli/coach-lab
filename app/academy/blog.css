@@ -41,6 +41,8 @@ body:has(.blog-shell) { overflow: visible; height: auto; }
 .blog-prose code { background: var(--cl-bg-secondary); padding: 2px 6px; border-radius: 6px; font-size: 0.9em; }
 .blog-prose pre { background: var(--cl-bg-secondary); padding: 14px 16px; border-radius: 12px; overflow-x: auto; }
 .blog-prose pre code { background: none; padding: 0; }
+.blog-inline-cta { margin: 24px 0; padding: 14px 18px; border-left: 3px solid var(--cl-action-primary); background: var(--cl-bg-secondary); line-height: 1.6; }
+.blog-inline-cta a { color: #0062cc; text-decoration: underline; text-underline-offset: 2px; }
 .blog-cta, .blog-author { margin: 40px 0 0; padding: 22px; border-radius: 16px; background: var(--cl-bg-secondary); }
 .blog-cta h2, .blog-author h2 { font-size: 20px; margin: 0 0 8px; }
 .blog-cta p, .blog-author p { margin: 0 0 14px; color: var(--cl-text-secondary); line-height: 1.5; }

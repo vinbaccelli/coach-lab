@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import JsonLd from '@/components/blog/JsonLd';
 import Markdown from '@/components/blog/Markdown';
-import { TrialCta } from '@/components/blog/BlogChrome';
+import { CoachCta, InlineCta, TrialCta } from '@/components/blog/BlogChrome';
 import YouTubeFacade from '@/components/blog/YouTubeFacade';
 import LeadBox from '@/components/blog/LeadBox';
 import { leadsConfigured } from '@/lib/leads';
@@ -64,6 +64,9 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
   const picked = post.related.flatMap((s) => published.filter((p) => p.slug === s));
   const related = [...picked, ...published.filter((p) => p.category === post.category && !picked.includes(p))].slice(0, 3);
   const faq = faqFromBlocks(post.blocks);
+  // The mid-article line goes before the second heading; a short post without one only has the boxes at the end.
+  const headings = post.blocks.flatMap((b, i) => (b.t === 'h' && b.level === 2 ? [i] : []));
+  const split = headings[1];
 
   return (
     <article>
@@ -130,7 +133,15 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
         // eslint-disable-next-line @next/next/no-img-element
         <img className="blog-hero" src={post.image} alt={post.imageAlt} />
       )}
-      <Markdown blocks={post.blocks} />
+      {split === undefined ? (
+        <Markdown blocks={post.blocks} />
+      ) : (
+        <>
+          <Markdown blocks={post.blocks.slice(0, split)} />
+          <InlineCta />
+          <Markdown blocks={post.blocks.slice(split)} />
+        </>
+      )}
       {post.pdf && <p><a href={post.pdf}>Download the PDF: {post.title}</a></p>}
       {faq.length > 0 && (
         <JsonLd
@@ -142,6 +153,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
         />
       )}
       <TrialCta />
+      <CoachCta />
       {leadsConfigured() && <LeadBox article={post.slug} />}
       {author && (
         <section className="blog-author" aria-label="About the author">

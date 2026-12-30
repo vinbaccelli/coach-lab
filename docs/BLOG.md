@@ -80,6 +80,16 @@ A post is public when `draft` is not `true` and `publishAt` has passed. Until th
 ## Email sign-ups
 The box under each article adds consented sign-ups to the CRM sheet through an Apps Script web app (`scripts/crm/leads-webhook.gs`, setup steps at the top of the file). It shows only when `LEADS_WEBHOOK_URL` and `LEADS_SECRET` are set in Vercel.
 
+## Search checklist (every article)
+Muse writes; this is what helps an article be found and turn readers into users or coaching clients.
+- One search phrase a player would type ("why is my forehand going into the net"), used in the title, the first paragraph and one heading. The schedule's KEYWORD is for Instagram, not for search.
+- Answer the question in the first two sentences, then explain.
+- Headings written as questions where natural, and a `## FAQ` with two or three `###` questions.
+- 800 words or more, one topic per article, never a second article on the same phrase.
+- Two links to other Academy articles (`related:` plus one in the text).
+- Your own image or video, with a real description in `imageAlt`.
+- Do not add the "try the app" or "hire a coach" boxes: the page adds them.
+
 ## Not included (on purpose, for later)
 Site search, per-article images generated at build time, and a real 404 for unknown non-blog URLs (KNOWN_ISSUES 085; unknown `/academy/...` addresses are real 404s). The blog's default share image is `BLOG_OG_IMAGE` in `lib/seo/site.ts`.
 
