@@ -45,7 +45,7 @@ export class PersonFinder {
     if (!ort) configureOrt(this.ort, opts);
     this.det = await this.ort.InferenceSession.create(await fetchModel('/models/rtmpose/yolox-tiny-coco.onnx'), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   }
-  async find(video: HTMLVideoElement, prefer?: Box | null): Promise<Box | null> {
+  async find(video: HTMLVideoElement, prefer?: Box | null, likelyPlayer = false): Promise<Box | null> {
     const W = video.videoWidth, H = video.videoHeight, S = 416;
     const c = (this.canvas ??= Object.assign(document.createElement('canvas'), { width: S, height: S }));
     const ctx = c.getContext('2d', { willReadFrequently: true })!;
@@ -54,7 +54,7 @@ export class PersonFinder {
     ctx.drawImage(video, 0, 0, Math.round(W * scale), Math.round(H * scale));
     const tensor = rgba416ToYoloxTensor(ctx.getImageData(0, 0, S, S).data, S);
     const r = await this.det.run({ [this.det.inputNames[0]]: new this.ort.Tensor('float32', tensor, [1, 3, S, S]) });
-    return bestPersonYoloxCoco(r[this.det.outputNames[0]].data as Float32Array, scale, 0.3, prefer ?? undefined);
+    return bestPersonYoloxCoco(r[this.det.outputNames[0]].data as Float32Array, scale, 0.3, prefer ?? undefined, S, likelyPlayer ? { w: W, h: H } : undefined);
   }
   dispose() { void this.det?.release?.(); }
 }
@@ -75,7 +75,7 @@ export class RtmposeEngine {
   private ortWorkers: Worker[] = [];
   private dead = false;
 
-  constructor(private size: RtmposeSize, private opts: { threads?: number; detEvery?: number; proxy?: boolean } = {}) {}
+  constructor(private size: RtmposeSize, private opts: { threads?: number; detEvery?: number; proxy?: boolean; /** Start with the likely player instead of the surest person (?try=live). */ likelyPlayer?: boolean } = {}) {}
 
   async init(): Promise<RtmposeInfo> {
     const t0 = performance.now();
@@ -109,14 +109,17 @@ export class RtmposeEngine {
 
   reset() { this.box = null; this.frameNo = 0; }
 
+  /** Look for the player where these joints are (pictures were skipped since the last detect). */
+  seed(kps: Kp[]) { this.box = boxFromKeypoints(kps) ?? this.box; }
+
 
   /** One pose for the CURRENT video frame, or null when no person was found. */
-  async detect(video: HTMLVideoElement): Promise<Kp[] | null> {
+  async detect(video: HTMLVideoElement, /** Called when the picture is read (after the person finder, when it runs). */ onCapture?: () => void): Promise<Kp[] | null> {
     this.lastDetMs = 0;
     const every = this.opts.detEvery ?? 0;
     if (!this.box || (every > 0 && this.frameNo % every === 0)) {
       const t0 = performance.now();
-      const b = await this.finder.find(video, this.box);
+      const b = await this.finder.find(video, this.box, this.opts.likelyPlayer);
       this.lastDetMs = performance.now() - t0;
       if (b) { this.box = b; this.detections++; }
     }
@@ -129,6 +132,7 @@ export class RtmposeEngine {
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, IN_W, IN_H);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.setTransform(a, 0, 0, d, -(c.cx - c.sw / 2) * a, -(c.cy - c.sh / 2) * d);
+    onCapture?.();
     ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const tensor = rgbaCropToTensor(ctx.getImageData(0, 0, IN_W, IN_H).data);

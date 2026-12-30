@@ -84,9 +84,9 @@ export class AheadBuffer {
 }
 
 /** How far ahead (video seconds) the second video should run: one round trip plus margin, scaled by speed. */
-export function leadSeconds(rttMs: number, playbackRate: number, marginMs = 40): number {
+export function leadSeconds(rttMs: number, playbackRate: number, marginMs = 40, most = 0.8): number {
   const lead = ((Math.max(0, rttMs) + marginMs) * Math.max(0.05, playbackRate)) / 1000;
-  return Math.min(0.8, Math.max(0.04, lead));
+  return Math.min(most, Math.max(0.04, lead));
 }
 
 /**
@@ -115,11 +115,11 @@ export type DriftAction =
  * its playbackRate (≤ ±10 %, no visible/audible effect — it is hidden and muted); large
  * error (a seek, a stall) ⇒ jump it.
  */
-export function driftAction(aheadT: number, mainT: number, lead: number, mainRate: number): DriftAction {
+export function driftAction(aheadT: number, mainT: number, lead: number, mainRate: number, catchUp = 0.1): DriftAction {
   const err = aheadT - mainT - lead; // + ⇒ too far ahead
   if (Math.abs(err) > 0.35) return { kind: 'seek', to: mainT + lead };
   if (Math.abs(err) > 0.03) {
-    const nudge = Math.max(-0.1, Math.min(0.1, -err / 0.5));
+    const nudge = Math.max(-0.1, Math.min(catchUp, -err / 0.5));
     return { kind: 'rate', rate: mainRate * (1 + nudge) };
   }
   return { kind: 'rate', rate: mainRate };
@@ -189,7 +189,7 @@ export class LookAheadVideo {
   }
 
   /** Call every detection tick while the main video plays. */
-  sync(main: HTMLVideoElement, lead: number) {
+  sync(main: HTMLVideoElement, lead: number, /** Share it may run faster while it is behind its place. */ catchUp?: number) {
     const v = this.video;
     if (!v || this.failed) return;
     const now = performance.now();
@@ -200,7 +200,7 @@ export class LookAheadVideo {
     else if (now - this.unplayableSince > 3000) { this.fail('unplayable for 3 s'); return; }
     if (v.currentTime !== this.lastT) { this.lastT = v.currentTime; this.lastProgressAt = now; }
     else if (!v.paused && now - this.lastProgressAt > 2500) { this.fail('stalled 2.5 s'); return; }
-    const act = driftAction(v.currentTime, main.currentTime, lead, main.playbackRate || 1);
+    const act = driftAction(v.currentTime, main.currentTime, lead, main.playbackRate || 1, catchUp);
     try {
       if (act.kind === 'seek') v.currentTime = Math.min(act.to, Math.max(0, (main.duration || act.to) - 0.001));
       else if (Math.abs(v.playbackRate - act.rate) > 0.005) v.playbackRate = Math.min(16, Math.max(0.0625, act.rate));

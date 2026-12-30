@@ -246,3 +246,13 @@ test('wide stance, a few frames swapped: repaired; clean wide stance is never to
   assert.equal(compareToTruth(back(clean), t).meanError, 0);
 });
 
+
+test('a gap: sides are not swapped by comparing with a pose from before it (KNOWN_ISSUES 122)', () => {
+  // The player faces the camera, is lost for half a second, and comes back turned round: left and right have really changed places.
+  const t = truth('lateral');
+  const samples = toTrackSamples(t, 60).slice(0, 60);
+  const mid = (k: typeof samples[number]['kps']) => { const v = k.filter((p) => /hip/.test(p.name ?? '')); return v.reduce((a, p) => a + p.x, 0) / v.length; };
+  const turned = samples.map((s, i) => i < 30 ? s : { t: s.t + 0.5, kps: s.kps.map((p) => ({ ...p, x: 2 * mid(s.kps) - p.x })) });
+  const r = validateTrack(turned);
+  assert.equal(r.report.swapsFixed, 0);
+});

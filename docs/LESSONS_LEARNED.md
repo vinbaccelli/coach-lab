@@ -974,8 +974,47 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Fix.** No silent restore; a sampled hit-rate audit (48 frames, crops judged by eye) before and after any tracker change.
 **Class of mistake.** Judging a detector from how a session feels instead of a fixed measurement, and state that reappears with no visible sign. Any "better" claim about the tracker needs the before/after hit rate on the same clips.
 
+## 030 — "0 wrong of 84" was counted on pictures nobody had measured
+**Symptom.** The court finder reported all 21 pictures of CLAY_back as sure and none wrong; one of them had the service line 17 px off and the net floating in the air.
+**Verified root cause.** The count of wrong answers only looked at the one picture with marks set by eye; the other 20 counted as right because nothing contradicted them. The cause in the finder: a net half seen was enough, and a near service line that did not show was no reason to doubt.
+**Fix.** Every picture was drawn with its found court and looked at; the net and the near service line must show; regression tests on drawn courts that fooled earlier versions (tests/findCourt.test.ts).
+**Class of mistake.** Reading "no error found" as "no error" where nothing was compared.
+
+## 030 — A fix for a made-up case broke five real strokes
+**Symptom.** Both players: 46 of 47 far strokes read on the right side; after making the start safer for two people standing together (a unit test), five came out on the wrong side.
+**Verified root cause.** To look for a second person, the engine was also shown the places beside the player. There it sometimes returned the SAME man with his joints shifted, and that copy was taken for somebody else.
+**Fix.** The places beside are only looked at when the hand of the one in the middle does not move.
+**Class of mistake.** Fixing what a made-up test shows without running the real clips again. Every change of a rule reruns all of them.
+
+## 031 — The player was "not there" because the video was still seeking
+**Symptom.** Racket model behind `?try=racket`: 14 of 23 strokes gave nothing at all, different ones each run; the rest were right.
+**Verified root cause.** The new picture reader took the picture's own report (`requestVideoFrameCallback`) as the end of a seek. That report often comes before `seeked`, while `readyState` is still 1, and `detectPosePreciseTracked` returns null for such a video.
+**Fix.** `lib/racket/reader.ts` waits for both. Then 21 of 23; the other two were KNOWN_ISSUES 108 (small player not found in the whole picture), solved with the app's person finder as a start. Now 23 of 23.
+**Class of mistake.** "The picture is there" and "the element is ready" are two events, in no fixed order; and a helper that answers "nobody" when it means "not ready".
+
+## 032 — Five rounds of training, and the wrong places were things that never move
+**Symptom.** Ball networks trained on different machines with more and more data stayed equal on videos none had seen: 210 to 216 of 261 balls, 57 to 95 wrong places.
+**Verified root cause.** Looked at one by one, most wrong places were beams, trees, letters and marks on the clay. The network gets the differences between pictures, but nothing forces it to use them.
+**Fix.** A fixed rule after the network: no change in the picture, no ball (`onlyMoving`). 108 of 176 wrong places gone, no ball lost, and weaker places could be let in.
+**Class of mistake.** Training against a kind of mistake that one line of arithmetic excludes. Look at the mistakes before starting another round. And the setting that won on the new videos (0.25) lost 7 bounces on our own clips: always measure on both.
+
+## 033 — A rule that was right six times out of six, because it was measured with its own answer
+**Symptom.** The racket hand read around the hits was right on all six films; built in, it was wrong on IMG_6705 and lost two strokes.
+**Verified root cause.** The first measurement used strokes found by a detector that had been told "right hand". Those are the moments when the right wrist is fast.
+**Fix.** Measured again with hits read from the ball alone; the rule was dropped.
+**Class of mistake.** The thing to be judged was already in the selection. The same for the court finder's second try: +100% on drawn courts made for it, nothing on 22 stretches of real film. Judge on real film, chosen without the rule.
+
+
+## 034 — "The clip works here" was not the clip the coach used
+
+**Symptom.** 0% skeleton on the phone, strokes found on pieces of the same film here. **Cause.** The whole-picture pose search finds nobody on this wide shot; it was never checked on the opening picture the pass starts from. **Fix.** Ask and show the skeleton before the long wait, and look closer when the whole picture shows nobody (KNOWN_ISSUES 150). **Class.** A long pass whose first step can fail silently: check that step first and show it.
+
+## 035 — Ending a worker did not give its graphics memory back
+
+**Symptom.** After the ball model's worker was ended, 810 MB of graphics memory stayed. **Cause.** The browser frees a dead worker's graphics context when it gets round to it. **Fix.** The worker drops its own context first, says so, and only then is ended; the next model waits for that. Now about 90 MB within 1.5 s. **Class.** "Closed" is not "freed": measure the process, not the object. The other way round too: 43 MB per run that "leaked" were copies kept by the test tool's network recorder, seen only by reading the memory itself and repeating in a plain browser.
+
 ## A public page inside an app that locks `<body>`
 **Symptom.** Published Academy articles could not be scrolled.
-**Verified root cause.** The app-wide `body { overflow: hidden }` reaches every route; the new public layout had no scrolling box of its own, and the tests only checked that pages load (KNOWN_ISSUES 147).
+**Verified root cause.** The app-wide `body { overflow: hidden }` reaches every route; the new public layout had no scrolling box of its own, and the tests only checked that pages load (KNOWN_ISSUES 154).
 **Fix.** The layout releases the lock; a browser test scrolls to the footer.
 **Class of mistake.** "The page loads and the HTML is complete" is not "a reader can read it". Every new public page needs a scroll check at phone size.

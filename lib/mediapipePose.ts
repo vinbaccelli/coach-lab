@@ -22,6 +22,8 @@
  *   /models/pose_landmarker_full.task
  */
 
+import { GRAPHICS_LOST, modelWorkersOn, openModelWorker, type ModelWorker } from '@/lib/modelWorkers/client';
+import { unpackLandmarks } from '@/lib/modelWorkers/landmarks';
 import { cropRect, shouldCrop, acceptCropPose, mapFromCrop, trackBox, type Box as CropBox, type Rect as CropRect } from './skeletonCrop';
 export type PoseKeypoint = { x: number; y: number; score: number; name: string };
 
@@ -61,6 +63,10 @@ const FOOT_FROM_MEDIAPIPE: Array<{ mp: number; name: keyof FootPoints }> = [
 ];
 
 type PoseLandmarkerT = import('@mediapipe/tasks-vision').PoseLandmarker;
+/** What the detections below need of a model: the one in the page answers at once, the one in a worker (phones) a moment later. */
+type Answer = { landmarks: Array<Array<{ x: number; y: number; visibility?: number }>> };
+type Picture = HTMLVideoElement | HTMLCanvasElement | ImageBitmap;
+interface Detector { detect(picture: Picture): Answer | Promise<Answer>; close(): void; readonly dead?: boolean }
 
 export type PoseModel = 'full' | 'heavy';
 
@@ -77,7 +83,7 @@ export function trackAssetUrls(model: PoseModel): string[] {
 // One cached landmarker per model. FULL (9.4MB) backs the live AI-Detect + the
 // fast track tier; HEAVY (30MB) is lazily loaded only when the coach picks a
 // more precise track speed.
-const landmarkerPromises: Partial<Record<PoseModel, Promise<PoseLandmarkerT | null>>> = {};
+const landmarkerPromises: Partial<Record<PoseModel, Promise<Detector | null>>> = {};
 
 export function preloadFeetDetector(): void {
   if (typeof window === 'undefined') return;
@@ -89,9 +95,74 @@ export async function warmFullLandmarker(): Promise<boolean> {
   return (await getLandmarker('full')) !== null;
 }
 
-async function getLandmarker(model: PoseModel = 'full'): Promise<PoseLandmarkerT | null> {
+/**
+ * AI Analytics keeps the models' answers on the device (lib/analytics/checkpoints.ts), so a pass that was cut off runs again without
+ * asking the model for what it already answered. Set for the length of one pass; null = every detection asks the model.
+ */
+export interface DetectBook { get(name: string): Answer['landmarks'] | undefined; put(name: string, answer: Answer['landmarks']): void }
+let book: DetectBook | null = null;
+export function setDetectBook(b: DetectBook | null): void { book = b; }
+/** One detection. `what` names the picture (region, mirrored, how many people), so that with the video's time it is unique in a pass. */
+async function ask(lm: Detector, picture: Picture, video: HTMLVideoElement, model: PoseModel, what: string): Promise<Answer> {
+  const b = book, name = `${model}|${video.currentTime.toFixed(5)}|${what}`, kept = b?.get(name);
+  if (kept) return { landmarks: kept };
+  const got = await lm.detect(picture);
+  b?.put(name, got.landmarks);
+  return got;
+}
+const region = (r: { x: number; y: number; w: number; h: number }) => [r.x, r.y, r.w, r.h].map((q) => q.toFixed(3)).join(',');
+
+// ── The AI Track models in a worker (phones; lib/modelWorkers/client.ts) ────
+let worker: ModelWorker | null = null;
+/** Set when a worker could not start or died: from then on the models run in the page, as before. */
+let workerFailed = false;
+let sendScratch: HTMLCanvasElement | null = null;
+
+async function workerDetector(model: PoseModel, numPoses: number): Promise<Detector | null> {
+  if (workerFailed || !modelWorkersOn()) return null;
+  try {
+    if (!worker || worker.dead) worker = openModelWorker('skeleton', () => new Worker(new URL('./modelWorkers/skeleton.worker.ts', import.meta.url)));
+    const own = worker, key = `${model}/${numPoses}`;
+    const delegate = await own.call<string>({ op: 'open', key, asset: MODEL_ASSET[model], numPoses });
+    console.log(`[mediapipePose] ${key} runs in a worker (${delegate})`);
+    return {
+      get dead() { return own.dead; },
+      close: () => own.close(),
+      async detect(picture) {
+        // The page's picture is copied before anything waits, so the video may move on.
+        let from: HTMLCanvasElement | ImageBitmap;
+        if (typeof HTMLVideoElement !== 'undefined' && picture instanceof HTMLVideoElement) {
+          const c = (sendScratch ||= document.createElement('canvas'));
+          if (c.width !== picture.videoWidth || c.height !== picture.videoHeight) { c.width = picture.videoWidth; c.height = picture.videoHeight; }
+          c.getContext('2d')!.drawImage(picture, 0, 0, c.width, c.height);
+          from = c;
+        } else from = picture as HTMLCanvasElement | ImageBitmap;
+        const copy = await createImageBitmap(from);
+        const packed = await own.call<Float32Array>({ op: 'detect', key, picture: copy }, [copy])
+          .catch((e: Error) => { if (e.message === GRAPHICS_LOST) void own.close(); throw e; }); // the next picture opens a new one
+        return { landmarks: unpackLandmarks(packed) };
+      },
+    };
+  } catch (e) {
+    console.warn('[mediapipePose] the skeleton worker is not usable here, the page runs the model:', e);
+    workerFailed = true;
+    worker?.close(); worker = null;
+    return null;
+  }
+}
+
+/** A cached model whose worker died is forgotten: the next detection loads it again, in the page. */
+async function alive(cache: Partial<Record<PoseModel, Promise<Detector | null>>>, model: PoseModel): Promise<void> {
+  const d = await cache[model];
+  if (d?.dead) { workerFailed = true; delete cache[model]; }
+}
+
+async function getLandmarker(model: PoseModel = 'full'): Promise<Detector | null> {
+  if (landmarkerPromises[model]) await alive(landmarkerPromises, model);
   if (!landmarkerPromises[model]) {
     landmarkerPromises[model] = (async () => {
+      const away = await workerDetector(model, 1);
+      if (away) return away;
       try {
         const { FilesetResolver, PoseLandmarker } = await import('@mediapipe/tasks-vision');
         const fileset = await FilesetResolver.forVisionTasks('/mediapipe-wasm');
@@ -115,6 +186,22 @@ async function getLandmarker(model: PoseModel = 'full'): Promise<PoseLandmarkerT
   return landmarkerPromises[model]!;
 }
 
+/**
+ * Close the AI Track models and free their memory; the next use loads them again. For AI Analytics after its skeleton pass
+ * (phones). A model in a worker gives everything back (the worker ends); one in the page only a part. Call it between passes.
+ */
+export async function releaseTrackModels(): Promise<void> {
+  const held: Array<Promise<Detector | null>> = [];
+  for (const cache of [landmarkerPromises, multiLandmarkerPromises]) {
+    for (const m of Object.keys(cache) as PoseModel[]) { const p = cache[m]; if (p) held.push(p); delete cache[m]; }
+  }
+  for (const p of held) { try { (await p)?.close(); } catch { /* already gone */ } }
+  const w = worker;
+  worker = null;
+  await w?.close(); // done when its memory is given back
+  if (sendScratch) { sendScratch.width = 0; sendScratch.height = 0; sendScratch = null; }
+}
+
 /** COCO-17 left/right slot pairs, for un-mirroring a flipped-frame detection. */
 const LR_PAIRS: Array<[number, number]> = [
   [1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16],
@@ -131,7 +218,7 @@ const FOOT_SWAP: Record<string, string> = {
  * When `flip` is set the source image was horizontally mirrored, so x is
  * un-flipped and anatomical left/right are swapped back to real orientation.
  */
-function landmarksToKeypoints(
+export function landmarksToKeypoints(
   pts: Array<{ x?: number; y?: number; visibility?: number }> | undefined,
   vw: number,
   vh: number,
@@ -190,7 +277,7 @@ export async function detectFullPoseOnFrame(video: HTMLVideoElement): Promise<Po
   const lm = await getLandmarker('full');
   if (!lm) return null;
   try {
-    return landmarksToKeypoints(lm.detect(video)?.landmarks?.[0], video.videoWidth, video.videoHeight, false);
+    return landmarksToKeypoints((await lm.detect(video))?.landmarks?.[0], video.videoWidth, video.videoHeight, false);
   } catch (e) {
     console.warn('[mediapipePose] detect failed:', e);
     return null;
@@ -223,7 +310,7 @@ export async function detectFullPoseOnBitmap(
     // Landmarks come back NORMALIZED, so the source's own pixel size never enters
     // the maths — scaling to vw/vh here is what puts them in video space.
     return landmarksToKeypoints(
-      lm.detect(src as unknown as HTMLCanvasElement)?.landmarks?.[0], vw, vh, false,
+      (await lm.detect(src as unknown as HTMLCanvasElement))?.landmarks?.[0], vw, vh, false,
     );
   } catch (e) {
     console.warn('[mediapipePose] bitmap detect failed:', e);
@@ -287,7 +374,7 @@ export async function detectPoseAttemptOnBitmap(
 
   try {
     return landmarksToKeypoints(
-      lm.detect(input as unknown as HTMLCanvasElement)?.landmarks?.[0], vw, vh, !!opts.flip,
+      (await lm.detect(input as unknown as HTMLCanvasElement))?.landmarks?.[0], vw, vh, !!opts.flip,
     );
   } catch (e) {
     console.warn('[mediapipePose] attempt detect failed:', e);
@@ -341,6 +428,14 @@ function drawFlipped(video: HTMLVideoElement): HTMLCanvasElement {
  * width); on disagreement the base wins, so augmentation can never drag a joint
  * off the athlete. Falls back to the FULL model if the tier model won't load.
  */
+/**
+ * Is the precision (MediaPipe) model usable on this device? For a pass that must not fall back to MoveNet just because the first
+ * frame shows nobody the model can find (a small player far away: KNOWN_ISSUES 108).
+ */
+export async function precisionModelReady(params: TrackParams): Promise<boolean> {
+  return !!((await getLandmarker(params.model)) ?? (await getLandmarker('full')));
+}
+
 export async function detectPosePrecise(
   video: HTMLVideoElement,
   params: TrackParams,
@@ -351,7 +446,7 @@ export async function detectPosePrecise(
 
   let base: PoseKeypoint[] | null;
   try {
-    base = landmarksToKeypoints(lm.detect(video)?.landmarks?.[0], video.videoWidth, video.videoHeight, false);
+    base = landmarksToKeypoints((await ask(lm, video, video, params.model, 'one'))?.landmarks?.[0], video.videoWidth, video.videoHeight, false);
   } catch {
     return null;
   }
@@ -359,7 +454,7 @@ export async function detectPosePrecise(
 
   let flip: PoseKeypoint[] | null = null;
   try {
-    flip = landmarksToKeypoints(lm.detect(drawFlipped(video))?.landmarks?.[0], video.videoWidth, video.videoHeight, true);
+    flip = landmarksToKeypoints((await ask(lm, drawFlipped(video), video, params.model, 'one,mirrored'))?.landmarks?.[0], video.videoWidth, video.videoHeight, true);
   } catch {
     flip = null;
   }
@@ -413,19 +508,19 @@ function drawCrop(video: HTMLVideoElement, r: CropRect, flip: boolean): HTMLCanv
   return target;
 }
 
-function detectInCrop(lm: PoseLandmarkerT, video: HTMLVideoElement, r: CropRect, tta: boolean): PoseKeypoint[] | null {
+async function detectInCrop(lm: Detector, video: HTMLVideoElement, r: CropRect, { tta, model }: TrackParams): Promise<PoseKeypoint[] | null> {
   let base: PoseKeypoint[] | null;
   try {
     const c = drawCrop(video, r, false);
     if (!c) return null;
-    const k = landmarksToKeypoints(lm.detect(c)?.landmarks?.[0], r.w, r.h, false);
+    const k = landmarksToKeypoints((await ask(lm, c, video, model, region(r)))?.landmarks?.[0], r.w, r.h, false);
     base = k ? mapFromCrop(k, r) : null;
   } catch { return null; }
   if (!base || !tta) return base;
   let flip: PoseKeypoint[] | null = null;
   try {
     const c = drawCrop(video, r, true);
-    const k = c ? landmarksToKeypoints(lm.detect(c)?.landmarks?.[0], r.w, r.h, true) : null;
+    const k = c ? landmarksToKeypoints((await ask(lm, c, video, model, `${region(r)},mirrored`))?.landmarks?.[0], r.w, r.h, true) : null;
     flip = k ? mapFromCrop(k, r) : null;
   } catch { flip = null; }
   if (!flip) return base;
@@ -463,7 +558,7 @@ export async function detectCropOnly(
   const lm = (await getLandmarker(params.model)) ?? (await getLandmarker('full'));
   if (!lm) return null;
   const r = cropRect(tracker.box!, vw, vh);
-  const pose = detectInCrop(lm, video, r, params.tta);
+  const pose = await detectInCrop(lm, video, r, params);
   if (pose && acceptCropPose(tracker.box!, pose, r, vw, vh)) {
     tracker.box = trackBox(pose) ?? tracker.box;
     tracker.cropFrames++;
@@ -496,11 +591,14 @@ export async function detectPosePreciseTracked(
 // instance on purpose: the shared IMAGE landmarkers above (numPoses 1) back
 // AI Track without a lock, AI Detect and the foot probe, and must stay exactly
 // as they are.
-const multiLandmarkerPromises: Partial<Record<PoseModel, Promise<PoseLandmarkerT | null>>> = {};
+const multiLandmarkerPromises: Partial<Record<PoseModel, Promise<Detector | null>>> = {};
 
-async function getMultiLandmarker(model: PoseModel, numPoses: number): Promise<PoseLandmarkerT | null> {
+async function getMultiLandmarker(model: PoseModel, numPoses: number): Promise<Detector | null> {
+  if (multiLandmarkerPromises[model]) await alive(multiLandmarkerPromises, model);
   if (!multiLandmarkerPromises[model]) {
     multiLandmarkerPromises[model] = (async () => {
+      const away = await workerDetector(model, numPoses);
+      if (away) return away;
       try {
         const { FilesetResolver, PoseLandmarker } = await import('@mediapipe/tasks-vision');
         const fileset = await FilesetResolver.forVisionTasks('/mediapipe-wasm');
@@ -563,7 +661,7 @@ export async function detectLockedPose(
   const vw = video.videoWidth, vh = video.videoHeight;
   let cands: PoseKeypoint[][];
   try {
-    cands = (lm.detect(video)?.landmarks ?? [])
+    cands = ((await ask(lm, video, video, params.model, `up to ${maxPoses}`))?.landmarks ?? [])
       .map((l) => landmarksToKeypoints(l, vw, vh, false))
       .filter((k): k is PoseKeypoint[] => !!k);
   } catch {
@@ -576,7 +674,7 @@ export async function detectLockedPose(
 
   let flip: PoseKeypoint[] | null = null;
   try {
-    const flips = (lm.detect(drawFlipped(video))?.landmarks ?? [])
+    const flips = ((await ask(lm, drawFlipped(video), video, params.model, `up to ${maxPoses},mirrored`))?.landmarks ?? [])
       .map((l) => landmarksToKeypoints(l, vw, vh, true))
       .filter((k): k is PoseKeypoint[] => !!k);
     let bestIou = 0.3;
@@ -605,6 +703,74 @@ export async function detectLockedPose(
     };
   });
   return { pose: merged, candidates: cands.length, available: true };
+}
+
+// ── AI Analytics: the skeleton on a crop around the followed player ─────────
+//
+// Measured on a wide stadium shot (IMG_6664, player about 300 px tall in 1280x720): on the WHOLE picture the model found the
+// player in 36 of 60 frames, and in several of those put every joint on the upper body (a skeleton squashed upward, ankles at
+// the knees). On a square crop around the player (2.4x their shoulder-to-ankle height, scaled to 512 px) it found them in 56 of
+// 60 (the 4 misses are before the first sighting) with the legs right (KNOWN_ISSUES 107). Used by AI Analytics only: AI Track,
+// AI Detect and the live skeleton keep detectLockedPose / their own paths unchanged.
+
+/** A square region of the video (video px): centre and side. */
+export type PoseCropBox = { cx: number; cy: number; side: number };
+const CROP_PX = 512;
+let cropCanvas: HTMLCanvasElement | null = null;
+
+/** The crop box for the next frame from a pose (null when the pose does not show shoulders and ankles well enough). */
+export function poseCropBox(kps: readonly PoseKeypoint[] | null, vw: number, vh: number): PoseCropBox | null {
+  if (!kps) return null;
+  const k = (n: string) => kps.find((q) => q.name === n && q.score >= 0.3) ?? null;
+  const sh = [k('left_shoulder'), k('right_shoulder')].filter((q): q is PoseKeypoint => !!q);
+  const an = [k('left_ankle'), k('right_ankle')].filter((q): q is PoseKeypoint => !!q);
+  if (!sh.length || !an.length) return null;
+  const top = Math.min(...sh.map((q) => q.y)), bottom = Math.max(...an.map((q) => q.y));
+  const height = bottom - top;
+  if (!(height > 0.03 * vh)) return null;
+  const pts = kps.slice(0, 17).filter((q) => q.score >= 0.3);
+  const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+  const side = Math.min(Math.max(vw, vh), Math.max(0.15 * Math.min(vw, vh), 2.4 * height));
+  return { cx: (Math.min(...xs) + Math.max(...xs)) / 2, cy: (Math.min(...ys) + Math.max(...ys)) / 2, side };
+}
+
+/**
+ * detectLockedPose on a crop of the video around `box` (the followed player), falling back to the whole picture when the crop
+ * shows nobody. Keypoints come back in video px, like detectLockedPose's.
+ */
+export async function detectLockedPoseInCrop(
+  video: HTMLVideoElement,
+  params: TrackParams,
+  maxPoses: number,
+  pick: (candidates: PoseKeypoint[][]) => number,
+  box: PoseCropBox | null,
+): Promise<{ pose: PoseKeypoint[] | null; candidates: number; available: boolean; cropped: boolean }> {
+  if (!box || !video || video.videoWidth < 16 || video.readyState < 2) return { ...(await detectLockedPose(video, params, maxPoses, pick)), cropped: false };
+  const lm = (await getMultiLandmarker(params.model, maxPoses)) ?? (await getMultiLandmarker('full', maxPoses));
+  if (!lm) return { pose: null, candidates: 0, available: false, cropped: false };
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const x0 = box.cx - box.side / 2, y0 = box.cy - box.side / 2;
+  let cands: PoseKeypoint[][] = [];
+  try {
+    if (!cropCanvas) { cropCanvas = document.createElement('canvas'); cropCanvas.width = CROP_PX; cropCanvas.height = CROP_PX; }
+    const g = cropCanvas.getContext('2d');
+    if (!g) throw new Error('no 2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, CROP_PX, CROP_PX);
+    // Only the part of the box inside the picture is copied (a source rectangle outside the video is not portable).
+    const sx = Math.max(0, x0), sy = Math.max(0, y0), ex = Math.min(vw, x0 + box.side), ey = Math.min(vh, y0 + box.side);
+    if (ex - sx < 8 || ey - sy < 8) throw new Error('box outside');
+    const k = CROP_PX / box.side;
+    g.drawImage(video, sx, sy, ex - sx, ey - sy, (sx - x0) * k, (sy - y0) * k, (ex - sx) * k, (ey - sy) * k);
+    cands = ((await lm.detect(cropCanvas))?.landmarks ?? [])
+      .map((l) => landmarksToKeypoints(l.map((p) => ({ x: (x0 + (p.x ?? 0) * box.side) / vw, y: (y0 + (p.y ?? 0) * box.side) / vh, visibility: p.visibility })), vw, vh, false))
+      .filter((c): c is PoseKeypoint[] => !!c);
+  } catch {
+    cands = [];
+  }
+  if (!cands.length) return { ...(await detectLockedPose(video, params, maxPoses, pick)), cropped: false };
+  const idx = pick(cands);
+  if (idx < 0 || !cands[idx]) return { pose: null, candidates: cands.length, available: true, cropped: true };
+  return { pose: cands[idx], candidates: cands.length, available: true, cropped: true };
 }
 
 // ── LIVE path: a SECOND landmarker, in VIDEO running mode ──────────────────

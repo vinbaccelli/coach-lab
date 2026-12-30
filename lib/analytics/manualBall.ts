@@ -36,6 +36,8 @@ export interface ManualBall {
   ignoreTracker?: boolean;
   /** The user said which stroke a shot is (2026-12-16: an added backhand was read as a forehand). `t` = the shot's time. */
   strokes?: StrokeSay[];
+  /** "No contact here": the user said there is no hit at these times (a detected shot there is dropped). */
+  noShots?: Array<{ t: number }>;
 }
 export interface StrokeSay { t: number; kind: 'forehand' | 'backhand' }
 
@@ -306,6 +308,20 @@ export function addShot(m: ManualBall, a: Pick<AnalyticsResult, 'poses'>, c: { t
   };
   return { ...m, shots: [...(m.shots ?? []).filter((q) => Math.abs(q.t - c.t) > lim), shot] };
 }
+/**
+ * "No contact here" at `t`: the detected shot within SHOT_REACH_S (real) of `t` is dropped, and a shot or contact the user put
+ * there is removed too. Undo brings it back.
+ */
+export function markNoShot(m: ManualBall, t: number, slow: number): ManualBall {
+  const reach = SHOT_REACH_S * Math.max(1, slow);
+  const shots = (m.shots ?? []).filter((q) => Math.abs(q.t - t) > reach);
+  const contacts = (m.contacts ?? []).filter((q) => Math.abs(q.t - t) > reach);
+  const { shots: _s, contacts: _c, ...rest } = m; void _s; void _c;
+  return {
+    ...rest, ...(shots.length ? { shots } : {}), ...(contacts.length ? { contacts } : {}),
+    noShots: [...(m.noShots ?? []).filter((q) => Math.abs(q.t - t) > 1e-3), { t }],
+  };
+}
 export function removeShot(m: ManualBall, t: number, slow: number): ManualBall {
   const lim = SAME_SHOT_S * Math.max(1, slow);
   const left = (m.shots ?? []).filter((q) => Math.abs(q.t - t) > lim);
@@ -364,7 +380,7 @@ export function withManualBall(a0: AnalyticsResult, m: ManualBall, slow: number)
   const a = pruneTracker(a0, m);
   const contacts = m.contacts ?? [];
   const added = m.shots ?? [];
-  if (!m.points.length && !m.absent.length && !contacts.length && !added.length && !m.bounces.length && !m.none.length && !m.strokes?.length) return a;
+  if (!m.points.length && !m.absent.length && !contacts.length && !added.length && !m.bounces.length && !m.none.length && !m.strokes?.length && !m.noShots?.length) return a;
   const k = Math.max(1, slow);
   // Shots first (contacts moved, shots added): a shot between two clicks ends the user's flight.
   let shots = contacts.length
@@ -383,6 +399,12 @@ export function withManualBall(a0: AnalyticsResult, m: ManualBall, slow: number)
     }));
     let n = 0;
     shots = [...base, ...mineShots].sort((p, q) => p.t - q.t).map((s) => (s.n ? { ...s, n: ++n } : s));
+  }
+  // "No contact here": a shot the user said is not one is dropped; the rest are numbered again.
+  if (m.noShots?.length) {
+    const reach = SHOT_REACH_S * k;
+    let n = 0;
+    shots = shots.filter((s) => !(s.n && m.noShots!.some((q) => Math.abs(q.t - s.t) <= reach))).map((s) => (s.n ? { ...s, n: ++n } : s));
   }
   // What the user said a stroke is wins over the skeleton's reading (forehand when it could not tell).
   if (m.strokes?.length) {

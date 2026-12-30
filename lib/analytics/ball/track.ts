@@ -61,6 +61,17 @@ export interface BallEvent {
   angleDeg: number;
   /** True when the USER marked this event (lib/analytics/manualBall.ts withManualBall), not the tracker. */
   manual?: boolean;
+  /** The ball left faster than it came, at real speed: a racket (never the ground). */
+  racket?: boolean;
+  /** Read from few places (a small turn on the far court, a slowdown towards the camera): only trusted on a piece that is the ball (ballTurnsOnly). */
+  small?: boolean;
+  /** Not seen by the tracker: found between two hits heard in the sound (lib/analytics/sound/heardLandings.ts); how sure, 0-1. */
+  heard?: number;
+  /** Not called by the tracker: the path before and after proves it (lib/analytics/bounceBetween.ts). */
+  placed?: boolean;
+  /** Seen by the tracker, put between its place and the one the path gives (placeBounces.ts): `was` = where the tracker had it; `unsure` = the two are far apart. */
+  was?: { t: number; x: number; y: number };
+  unsure?: boolean;
 }
 
 export interface BallTrackResult { segments: BallSegment[]; events: BallEvent[] }
@@ -441,7 +452,10 @@ function closestApproach(a: BallSegment, b: BallSegment, o: Opts): { t: number; 
   return { t: bestT, d: bestD };
 }
 
-function eventBetween(a: BallSegment, b: BallSegment, bestT: number, o: Opts): BallEvent | null {
+/** Real-time speed (video diagonals per second, up or down the picture) above which a turn says by itself what it is. */
+const FAST_TURN = 0.2;
+
+function eventBetween(a: BallSegment, b: BallSegment, bestT: number, o: Opts): (BallEvent & { fast: boolean }) | null {
   const va = { x: derivPoly(a.fitX, bestT), y: derivPoly(a.fitY, bestT) };
   const vb = { x: derivPoly(b.fitX, bestT), y: derivPoly(b.fitY, bestT) };
   const ang = angleDeg(va.x, va.y, vb.x, vb.y);
@@ -450,8 +464,151 @@ function eventBetween(a: BallSegment, b: BallSegment, bestT: number, o: Opts): B
   const y = (evalPoly(a.fitY, bestT) + evalPoly(b.fitY, bestT)) / 2;
   // Image y grows downward: falling then rising, still travelling the same horizontal way = a bounce.
   const sameWay = Math.sign(va.x) === Math.sign(vb.x) || Math.abs(va.x) + Math.abs(vb.x) < 1e-9;
-  const kind: BallEventKind = va.y > 0 && vb.y < 0 && sameWay ? 'bounce' : 'deflection';
-  return { kind, t: bestT, x, y, angleDeg: ang };
+  // Off the ground a ball rises SLOWER than it fell; off a racket it leaves faster (KNOWN_ISSUES 118: right on 25 of 25 near-side
+  // bounces and on all 11 near-side hits of the four back-view clips). Only for fast turns: a far or slow-motion ball is too slow to tell.
+  // Up-and-down speeds over the last / first few pictures: a curve's own slope at its very end bends too easily.
+  const slopeY = (s: BallSegment, i: number, j: number) => (s.points[j].y - s.points[i].y) / (s.points[j].t - s.points[i].t);
+  const na = a.points.length - 1, fall = slopeY(a, Math.max(0, na - 4), na), rise = -slopeY(b, 0, Math.min(4, b.points.length - 1));
+  const fast = FAST_TURN * o.frameDiagPx;
+  const turn = fall > 0 && rise > 0;
+  const offRacket = turn && rise > fall && rise >= fast;
+  // A ball coming almost straight down the picture may drift a little to either side after the bounce.
+  const offGround = turn && fall >= fast && rise <= fall && Math.max(Math.abs(va.x), Math.abs(vb.x)) <= 0.35 * fall;
+  // Coming towards a high camera (TOWARD): the last pictures AND the whole curve must say so, and the ball must go on moving.
+  const slowed = Math.min(fall, va.y) >= fast && rise <= 0 && Math.max(-rise, vb.y) <= TOWARD.maxKeep * Math.min(fall, va.y) && Math.hypot(vb.x, vb.y) >= TOWARD.minAfter * o.frameDiagPx && (sameWay || Math.max(Math.abs(va.x), Math.abs(vb.x)) <= 0.35 * fall);
+  const kind: BallEventKind = slowed || (turn && !offRacket && (offGround || (sameWay && va.y > 0 && vb.y < 0))) ? 'bounce' : 'deflection';
+  return { kind, t: bestT, x, y, angleDeg: ang, ...(offRacket && kind === 'deflection' ? { racket: true } : null), ...(slowed ? { small: true } : null), fast: slowed || turn && (kind === 'bounce' ? fall : rise) >= fast && Math.min(fall, rise) >= 0.02 * o.frameDiagPx };
+}
+
+/**
+ * A bounce of a ball coming towards a high camera: it goes on DOWN the picture, only slower. In free flight a falling ball never slows
+ * its way down the picture (gravity and coming nearer both speed it up), and the near player's racket sends it up. So a fast fall that
+ * keeps at most `maxKeep` of its speed from one picture to the next is the ground (KNOWN_ISSUES 120).
+ */
+const TOWARD = {
+  windowS: 0.15, minPoints: 3, maxKeep: 0.6, maxSideways: 0.5, maxGapS: 0.075,
+  /** Each side must be seen for this long: three places at 60 pictures a second are over before noise is. */
+  minSpanS: 0.06,
+  /** After it the ball still moves (diagonals per second). What stands still is a racket or a mark the track ended on. */
+  minAfter: 0.05,
+};
+
+function towardBounces(raw: TrackPoint[], o: Opts): BallEvent[] {
+  const out: Array<BallEvent & { keep: number }> = [], fast = FAST_TURN * o.frameDiagPx;
+  for (let i = TOWARD.minPoints - 1; i < raw.length - TOWARD.minPoints; i++) {
+    const a = raw.slice(0, i + 1).filter((p) => raw[i].t - p.t <= TOWARD.windowS), b = raw.slice(i + 1).filter((p) => p.t - raw[i + 1].t <= TOWARD.windowS);
+    if (a.length < TOWARD.minPoints || b.length < TOWARD.minPoints || raw[i + 1].t - raw[i].t > Math.max(TOWARD.maxGapS, 2.5 / o.fps)) continue;
+    if (raw[i].t - a[0].t < TOWARD.minSpanS || b[b.length - 1].t - raw[i + 1].t < TOWARD.minSpanS) continue;
+    const line = (q: TrackPoint[], k: 'x' | 'y') => fitPoly(q.map((p) => p.t), q.map((p) => p[k]), 1);
+    const ya = line(a, 'y'), yb = line(b, 'y'), xa = line(a, 'x'), xb = line(b, 'x'), vy = derivPoly(ya, raw[i].t), wy = derivPoly(yb, raw[i].t), vx = derivPoly(xa, raw[i].t), wx = derivPoly(xb, raw[i].t);
+    if (vy < fast || wy < 0 || wy > TOWARD.maxKeep * vy || Math.hypot(wx, wy) < TOWARD.minAfter * o.frameDiagPx || Math.abs(wx - vx) > TOWARD.maxSideways * (vy - wy)) continue;
+    // The fall must be there before its last step too: one jump to another yellow thing is not a fall.
+    if (derivPoly(line(a.slice(0, -1), 'y'), raw[i].t) < TOWARD.maxKeep * vy) continue;
+    const off = (P: Poly, q: TrackPoint[]) => Math.sqrt(q.reduce((v, p) => v + (evalPoly(P, p.t) - p.y) ** 2, 0) / q.length);
+    const tol = 0.5 * o.noisePx + 0.003 * vy; // a fast ball is a streak: its place along the path is less exact
+    if (off(ya, a) > tol || off(yb, b) > tol) continue;
+    // Where the two lines meet, never outside the two pictures around it.
+    let t = raw[i].t, d = Infinity;
+    for (let k = 0; k <= 20; k++) { const q = raw[i].t + ((raw[i + 1].t - raw[i].t) * k) / 20, e = Math.abs(evalPoly(ya, q) - evalPoly(yb, q)); if (e < d) { d = e; t = q; } }
+    const ev = { kind: 'bounce' as const, t, x: (evalPoly(xa, t) + evalPoly(xb, t)) / 2, y: evalPoly(yb, t), angleDeg: angleDeg(vx, vy, wx, wy), small: true, keep: wy / vy };
+    const last = out[out.length - 1];
+    if (last && t - last.t < 0.2) { if (ev.keep < last.keep) out[out.length - 1] = ev; } else out.push(ev);
+  }
+  return out.map((e) => ({ kind: e.kind, t: e.t, x: e.x, y: e.y, angleDeg: e.angleDeg, small: true }));
+}
+
+/** Few places are only a ball when it was seen in a good part of the pictures between them: noise is full of holes. */
+const dense = (q: TrackPoint[], o: Opts) => q.length >= 0.4 * ((q[q.length - 1].t - q[0].t) * o.fps + 1);
+
+/**
+ * A bounce that was not seen: on the far court the ball often disappears against the white line or the net as it lands. It came down, was
+ * lost for up to `maxGapS`, and goes up again; carried on in straight lines, both paths lead to the same place (`meet`, diagonals) at the
+ * same moment, and it goes on in the same direction. Each side is seen at least `minPoints` times over `minSpanS`.
+ */
+const LOST_TURN = { windowS: 0.27, minPoints: 4, minSpanS: 0.09, maxGapS: 0.3, meet: 0.008, cutS: 0.1 };
+
+function lostBounces(raws: readonly TrackPoint[][], o: Opts): BallEvent[] {
+  const runs: TrackPoint[][] = [], out: Array<BallEvent & { d: number }> = [];
+  for (const raw of raws) {
+    let from = 0;
+    for (let i = 1; i <= raw.length; i++) if (i === raw.length || raw[i].t - raw[i - 1].t > LOST_TURN.cutS) { if (i - from >= LOST_TURN.minPoints) runs.push(raw.slice(from, i)); from = i; }
+  }
+  const minV = SMALL_TURN.minSpeed * o.frameDiagPx, min = SMALL_TURN.minNoise * o.noisePx, tol = 1.5 * o.noisePx;
+  const side = (q: TrackPoint[]) => {
+    if (q.length < LOST_TURN.minPoints || q[q.length - 1].t - q[0].t < LOST_TURN.minSpanS || !dense(q, o)) return null;
+    const x = fitPoly(q.map((p) => p.t), q.map((p) => p.x), 1), y = fitPoly(q.map((p) => p.t), q.map((p) => p.y), 1), fall = q.length < 5 ? y : fitPoly(q.map((p) => p.t), q.map((p) => p.y), 2);
+    const off = Math.sqrt(q.reduce((v, p) => v + (evalPoly(x, p.t) - p.x) ** 2 + (evalPoly(y, p.t) - p.y) ** 2, 0) / q.length);
+    return { x, y, fall, off, vx: derivPoly(x, q[0].t), vy: derivPoly(y, q[0].t), moved: Math.abs(q[q.length - 1].y - q[0].y) };
+  };
+  for (const ra of runs) {
+    const end = ra[ra.length - 1], a = side(ra.filter((p) => end.t - p.t <= LOST_TURN.windowS));
+    if (!a || a.vy < minV || a.moved < min || a.off > 2 * tol) continue;
+    for (const rb of runs) {
+      const first = rb[0], gap = first.t - end.t;
+      if (gap <= 0 || gap > LOST_TURN.maxGapS) continue;
+      const b = side(rb.filter((p) => p.t - first.t <= LOST_TURN.windowS));
+      if (!b || -b.vy < minV || b.moved < min || b.off > 2 * tol) continue;
+      if (Math.sign(a.vx) !== Math.sign(b.vx) && Math.max(Math.abs(a.vx), Math.abs(b.vx)) > 0.5 * Math.max(a.vy, -b.vy)) continue; // sent back sideways: a racket
+      const meet = (p: Poly, r: Poly) => {
+        let t = end.t, d = Infinity;
+        for (let k = 0; k <= 40; k++) { const q = end.t + (gap * k) / 40, e = Math.hypot(evalPoly(a.x, q) - evalPoly(b.x, q), evalPoly(p, q) - evalPoly(r, q)); if (e < d) { d = e; t = q; } }
+        return { t, d, y: (evalPoly(p, t) + evalPoly(r, t)) / 2 };
+      };
+      // Lines find it. The ball falls faster and faster, so curves say better how low it came (lines: about 10 px too high in a 720p picture).
+      const line = meet(a.y, b.y), curve = meet(a.fall, b.fall), limit = LOST_TURN.meet * o.frameDiagPx, { t, d, y } = curve.d <= limit ? curve : line;
+      if (line.d > limit) continue;
+      out.push({ kind: 'bounce', t, x: (evalPoly(a.x, t) + evalPoly(b.x, t)) / 2, y, angleDeg: angleDeg(a.vx, a.vy, b.vx, b.vy), small: true, d });
+    }
+  }
+  // One bounce per moment: the one whose paths meet best.
+  return out.sort((p, q) => p.d - q.d).filter((e, i, all) => !all.slice(0, i).some((v) => Math.abs(v.t - e.t) < 0.25))
+    .map((e) => ({ kind: e.kind, t: e.t, x: e.x, y: e.y, angleDeg: e.angleDeg, small: true }));
+}
+
+/**
+ * A small turn: within `windowS` the ball falls, then rises, at least `minNoise` detector-noise widths, each at `minSpeed` (diagonals per
+ * second) or more. A far-court ball does 0.06-0.13; slow motion drifts at about 0.01.
+ */
+const SMALL_TURN = { windowS: 0.25, minNoise: 4, minSpeed: 0.035, minPoints: 5, maxGapS: 0.2 };
+
+/**
+ * The far court seen from behind: a bounce there is a V of a few pixels, which one smooth curve passes through within its
+ * tolerance, so no event came out of it (KNOWN_ISSUES 118). In free flight the ball never falls and then rises, so every lowest point
+ * of the MEASURED places with a clear fall before it and a clear rise after it is a turn: the ground, or a racket.
+ */
+function smallTurns(raw: TrackPoint[], o: Opts): BallEvent[] {
+  const out: BallEvent[] = [];
+  const min = SMALL_TURN.minNoise * o.noisePx, minV = SMALL_TURN.minSpeed * o.frameDiagPx;
+  // As long as five pictures at 60 a second: three at 30. So few make a line, not a curve.
+  const need = Math.max(3, Math.min(SMALL_TURN.minPoints, Math.ceil((SMALL_TURN.minPoints * o.fps) / 60)));
+  const curve = (q: TrackPoint[], k: 'x' | 'y', deg: 1 | 2) => fitPoly(q.map((p) => p.t), q.map((p) => p[k]), q.length < SMALL_TURN.minPoints ? 1 : deg);
+  for (let i = 0; i < raw.length - 1; i++) {
+    // The turn is somewhere between raw[i] and raw[i + 1] (on the far court the ball is often lost there: the white line, the net).
+    const a = raw.slice(0, i + 1).filter((p) => raw[i].t - p.t <= SMALL_TURN.windowS), b = raw.slice(i + 1).filter((p) => p.t - raw[i + 1].t <= SMALL_TURN.windowS);
+    if (a.length < need || b.length < need) continue;
+    if ((a.length < SMALL_TURN.minPoints && !dense(a, o)) || (b.length < SMALL_TURN.minPoints && !dense(b, o))) continue;
+    if (raw[i].y - a[0].y < min || raw[i + 1].y - b[b.length - 1].y < min) continue;
+    const ya = curve(a, 'y', 2), yb = curve(b, 'y', 2);
+    const rms = (P: Poly, q: TrackPoint[]) => Math.sqrt(q.reduce((v, p) => v + (evalPoly(P, p.t) - p.y) ** 2, 0) / q.length);
+    if (raw[i + 1].t - raw[i].t > SMALL_TURN.maxGapS || rms(ya, a) > 0.8 * o.noisePx || rms(yb, b) > 0.8 * o.noisePx) continue;
+    // Where the two curves meet: the lowest point.
+    let t = raw[i].t, d = Infinity;
+    for (let k = 0; k <= 40; k++) { const q = raw[i].t + ((raw[i + 1].t - raw[i].t) * k) / 40, e = Math.abs(evalPoly(ya, q) - evalPoly(yb, q)); if (e < d) { d = e; t = q; } }
+    if (d > 3 * o.noisePx) continue;
+    const vy = derivPoly(ya, t), wy = derivPoly(yb, t);
+    // Three or four places can be noise: then both sides must be fast.
+    const v = a.length < SMALL_TURN.minPoints || b.length < SMALL_TURN.minPoints ? 2 * minV : minV;
+    if (vy < v || -wy < v) continue;
+    const xa = fitPoly(a.map((p) => p.t), a.map((p) => p.x), 1), xb = fitPoly(b.map((p) => p.t), b.map((p) => p.x), 1);
+    const vx = derivPoly(xa, t), wx = derivPoly(xb, t);
+    // Sent back sideways: a racket. A drift (less than the fall) may change side.
+    const sideways = Math.sign(vx) !== Math.sign(wx) && Math.max(Math.abs(vx), Math.abs(wx)) > Math.max(vy, -wy);
+    const ev: BallEvent & { d: number } = { kind: sideways ? 'deflection' : 'bounce', t, x: (evalPoly(xa, t) + evalPoly(xb, t)) / 2, y: (evalPoly(ya, t) + evalPoly(yb, t)) / 2, angleDeg: angleDeg(vx, vy, wx, wy), small: true, d };
+    const last = out[out.length - 1] as (BallEvent & { d: number }) | undefined;
+    // Neighbouring splits see the same turn: the one whose curves meet best.
+    if (last && t - last.t < SMALL_TURN.windowS) { if (d < last.d) out[out.length - 1] = ev; } else out.push(ev);
+  }
+  return out.map((e) => ({ kind: e.kind, t: e.t, x: e.x, y: e.y, angleDeg: e.angleDeg, small: true }));
 }
 
 /**
@@ -462,12 +619,30 @@ export function trackBall(frames: BallFrame[], options: TrackOptions): BallTrack
   const o = withDefaults(options);
   const ordered = [...frames].sort((a, b) => a.t - b.t);
   const frameTimes = ordered.map((f) => f.t);
-  const tracks = stitchTracks(linkTracks(ordered, o), o)
-    .filter((pts) => pts.length >= minPiecePoints(o) && travel(pts) >= o.minTravelDiag * o.frameDiagPx);
+  const stitched = stitchTracks(linkTracks(ordered, o), o);
+  const tracks = stitched.filter((pts) => pts.length >= minPiecePoints(o) && travel(pts) >= o.minTravelDiag * o.frameDiagPx);
 
   const segments: BallSegment[] = [];
-  tracks.forEach((raw, ti) => {
-    const runs = splitRun(dropSpikes(raw, o), o).filter((r) => r.length >= minPiecePoints(o));
+  const small: BallEvent[] = [];
+  const cleaned = tracks.map((raw) => dropSpikes(raw, o));
+  // Too short to be a flight of its own, but long enough to be the fall just before a bounce, or the rise just after it.
+  const scraps = stitched.filter((q) => !tracks.includes(q) && q.length >= SMALL_TURN.minPoints);
+  for (const a of cleaned) small.push(...smallTurns(a, o), ...towardBounces(a, o));
+  small.push(...lostBounces([...cleaned, ...stitched.filter((q) => !tracks.includes(q))], o));
+  // The ball is often lost for a moment as it lands: the turn is then between the end of one track and the start of another.
+  for (const a of [...cleaned, ...scraps]) {
+    const end = a[a.length - 1];
+    if (!end) continue;
+    for (const b of cleaned.includes(a) ? [...cleaned, ...scraps] : cleaned) {
+      const gap = b.length ? b[0].t - end.t : -1;
+      if (b === a || gap <= 0 || gap > SMALL_TURN.maxGapS || Math.hypot(b[0].x - end.x, b[0].y - end.y) > 0.03 * o.frameDiagPx) continue;
+      const near = (p: TrackPoint) => Math.abs(p.t - end.t) <= 2 * SMALL_TURN.windowS;
+      const joined = [...a.filter(near), ...b.filter(near)];
+      small.push(...[...smallTurns(joined, o), ...towardBounces(joined, o)].filter((e) => e.t >= end.t - 1e-6 && e.t <= b[0].t + 1e-6));
+    }
+  }
+  tracks.forEach((_, ti) => {
+    const runs = splitRun(cleaned[ti], o).filter((r) => r.length >= minPiecePoints(o));
     segments.push(...runs
       .map((r) => buildSegment(ti, r, frameTimes, o))
       // A run that still fits nothing is chained noise, not a ball.
@@ -478,6 +653,7 @@ export function trackBall(frames: BallFrame[], options: TrackOptions): BallTrack
   // Events: piece A ends and, within a few frames, piece B (same track or not: the linker may have
   // cut the flight) begins where A's curve arrives. Each piece has at most one successor.
   const events: BallEvent[] = [];
+  const sure = new Set<BallEvent>(); // the fast turns: never replaced by a small one
   const meetPx = Math.max(6 * o.noisePx, 0.008 * o.frameDiagPx);
   const maxJoin = (o.maxGapFrames + 1) / o.fps;
   const taken = new Set<BallSegment>();
@@ -486,18 +662,35 @@ export function trackBall(frames: BallFrame[], options: TrackOptions): BallTrack
   // drifting 0.3 px per frame, cut into 43 short pieces): 16 fake "hits" in one stroke.
   const minPieceTravel = 20 * o.noisePx;
   const moves = (s: BallSegment) => travel(s.points) >= minPieceTravel;
+  // A ball hit soon after its bounce has a short piece between the two (15-34 px on IMG_6768, where 7 of 11 bounces were lost). It
+  // counts when the turn itself is fast; the slow-motion drift above never is. The same for two pieces that share a frame or two.
+  const short = (s: BallSegment) => travel(s.points) >= 6 * o.noisePx;
   for (const a of [...segments].sort((p, q) => p.end - q.end)) {
-    if (!moves(a)) continue;
+    if (!short(a)) continue;
     let best: { b: BallSegment; t: number; d: number } | null = null;
     for (const b of segments) {
-      if (b === a || taken.has(b) || b.start < a.end - 1e-9 || b.start - a.end > maxJoin || !moves(b)) continue;
+      if (b === a || taken.has(b) || b.start <= a.start || b.end <= a.end || b.start < a.end - 2.5 / o.fps || b.start - a.end > maxJoin || !short(b)) continue;
+      if (!(moves(a) && moves(b) && b.start >= a.end - 1e-9) && !eventBetween(a, b, closestApproach(a, b, o).t, o)?.fast) continue;
       const c = closestApproach(a, b, o);
       if (c.d <= meetPx && (!best || c.d < best.d)) best = { b, ...c };
     }
     if (!best) continue;
     taken.add(best.b);
     const ev = eventBetween(a, best.b, best.t, o);
-    if (ev) events.push(ev);
+    if (!ev) continue;
+    const { fast, ...event } = ev;
+    events.push(event);
+    if (fast) sure.add(event);
+  }
+  // The small turns the curves passed through. One replaces a slow turn right beside it (read off two smoothed curves, less exact).
+  for (const e of small.sort((p, q) => p.t - q.t)) {
+    const beside = events.filter((v) => Math.abs(v.t - e.t) < 0.2);
+    if (beside.some((v) => sure.has(v) || v.small)) continue;
+    for (const v of beside) events.splice(events.indexOf(v), 1);
+    // A second one at the same end of the court with nothing between them: the ground, then the racket.
+    const before = events.filter((v) => v.t < e.t).sort((p, q) => q.t - p.t)[0];
+    const again = e.kind === 'bounce' && before?.kind === 'bounce' && e.t - before.t < 1.5 && Math.abs(e.y - before.y) < 0.07 * o.frameDiagPx && Math.abs(e.x - before.x) < 0.15 * o.frameDiagPx;
+    events.push(again ? { ...e, kind: 'deflection', racket: true } : e);
   }
   events.sort((a, b) => a.t - b.t);
   return { segments, events };

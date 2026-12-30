@@ -3,7 +3,7 @@
  * lib/analytics/overlay.ts draws it. Each visible effect is one checkbox in the panel (see EFFECTS in overlay.ts), so
  * effects can be added one at a time.
  */
-import { trackerBallPieces } from '@/lib/analytics/ball/ballPieces';
+import { SURE, trackerBallPieces } from '@/lib/analytics/ball/ballPieces';
 import type { BallSegment } from '@/lib/analytics/ball/track';
 
 export interface TailPoint { x: number; y: number; t: number }
@@ -32,11 +32,18 @@ export function ballTail(segments: readonly BallSegment[], t: number, videoW: nu
   const chosen = pool.some((s) => s.track >= 100000) ? null : trackerBallPieces(segments, videoW).filter((s) => pool.includes(s)).reduce<BallSegment | null>((b, s) => (!b || s.end > b.end ? s : b), null);
   const cur = chosen ?? pool.reduce((b, s) => (s.confidence * s.points.length > b.confidence * b.points.length ? s : b));
   const used = new Set<BallSegment>([cur]);
-  let tail: TailPoint[] = cur.points.filter((p) => p.t <= t).map((p) => ({ x: p.x, y: p.y, t: p.t }));
+  // Where the ball was lost inside a piece the checker (ballPieces.ts sureBall) left a hole: no line is drawn across it.
+  let broken = false;
+  const seen = (s: BallSegment, before: (p: TailPoint) => boolean): TailPoint[] => {
+    const p = s.points.filter(before).map((q) => ({ x: q.x, y: q.y, t: q.t }));
+    if (s.track < 100000) for (let i = p.length - 1; i > 0; i--) if (p[i].t - p[i - 1].t > SURE.holeS + 0.01) { broken = true; return p.slice(i); }
+    return p;
+  };
+  let tail = seen(cur, (p) => p.t <= t);
   if (!tail.length) return [];
   const minLen = TAIL_MIN_WIDTH_SHARE * videoW;
   const reach = Math.max(60, 0.06 * videoW);
-  for (let link = 0; link < 12; link++) {
+  for (let link = 0; link < 12 && !broken; link++) {
     const span = t - tail[0].t;
     if (span >= TAIL_MAX_SEC || (span >= TAIL_MIN_SEC && len(tail) >= minLen)) break;
     const first = tail[0];
@@ -49,7 +56,7 @@ export function ballTail(segments: readonly BallSegment[], t: number, videoW: nu
     }
     if (!best) break;
     used.add(best);
-    tail = [...best.points.filter((p) => p.t < first.t).map((p) => ({ x: p.x, y: p.y, t: p.t })), ...tail];
+    tail = [...seen(best, (p) => p.t < first.t), ...tail];
   }
   return tail.filter((p) => t - p.t <= TAIL_MAX_SEC);
 }

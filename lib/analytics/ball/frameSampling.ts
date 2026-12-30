@@ -30,6 +30,19 @@ export function detectionLag(fps: number): number {
   return Math.max(1, Math.min(MAX_DETECTION_LAG, Math.round(fps * 0.05)));
 }
 
+/** Pictures one interval apart with here and there one of two, three ... whole intervals: some were skipped, the times are right. */
+function someMissing(times: readonly number[], lo: number, hi: number): boolean {
+  let u = Infinity, one = 0, whole = 0, more = 0;
+  for (let k = lo + 1; k <= hi; k++) u = Math.min(u, times[k] - times[k - 1]);
+  if (!(u > 0)) return false;
+  for (let k = lo + 1; k <= hi; k++) {
+    const q = (times[k] - times[k - 1]) / u, n = Math.round(q);
+    if (Math.abs(q - n) > 0.2) continue;
+    whole++; if (n === 1) one++; else more++;
+  }
+  return more > 0 && one >= 0.5 * (hi - lo) && whole >= 0.9 * (hi - lo);
+}
+
 /**
  * Even spacing for pictures that really are evenly spaced. A 24 fps film shown at 60 Hz (3:2 repeats) or a 20 fps clip
  * shown three times each gives kept pictures whose media times alternate 2 and 3 container frames apart, though the
@@ -39,6 +52,9 @@ export function detectionLag(fps: number): number {
  * Each picture's time is replaced by a straight-line fit of time against picture number over the 8 pictures either
  * side of it (a local fit: an odd extra picture or a real gap only disturbs its neighbourhood). A picture keeps its
  * real time when that fit is further than 0.6 of a picture interval away (a real gap, variable frame rate).
+ *
+ * Not where a picture is MISSING (a recorder or a slow device skipped one): there the pictures are one interval apart and now
+ * and then exactly two or three. Those times are right, and evening them out bent the ball's path (KNOWN_ISSUES 143).
  */
 export function evenFrameTimes(times: number[]): number[] {
   const n = times.length;
@@ -46,6 +62,7 @@ export function evenFrameTimes(times: number[]): number[] {
   const W = 8;
   return times.map((t, i) => {
     const lo = Math.max(0, i - W), hi = Math.min(n - 1, i + W);
+    if (someMissing(times, lo, hi)) return t;
     const m = hi - lo + 1;
     let sx = 0, sy = 0, sxx = 0, sxy = 0;
     for (let k = lo; k <= hi; k++) { const x = k - lo; sx += x; sy += times[k]; sxx += x * x; sxy += x * times[k]; }

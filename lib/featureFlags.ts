@@ -103,3 +103,15 @@ export const ENABLE_MOTION_LAYER_PRECISION = true;
  * To disable: set to false. That is the whole revert.
  */
 export const ENABLE_RULER_PRECISION = true;
+
+/**
+ * ENABLE_AUTO_SWING_PATH — "Auto swing path" under Swing path in the Draw list: the coach picks the stroke section, the app finds
+ * the racket head there and draws the path as a normal swing path (hooks/useAutoSwingPath.ts, lib/swingPath/). OFF: the racket-head
+ * detector is not plugged in yet (lib/swingPath/source.ts loadRacketHeadSource). Off means no row, no card, nothing loaded.
+ *
+ * AUTO_SWING_PATH_DEMO shows the same button on a development server with a made-up racket head, to try the UI
+ * (NEXT_PUBLIC_AUTO_SWING_PATH=demo npm run dev). A production build always has it off.
+ */
+export const ENABLE_AUTO_SWING_PATH: boolean = false;
+export const AUTO_SWING_PATH_DEMO: boolean =
+  process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_AUTO_SWING_PATH === 'demo';
