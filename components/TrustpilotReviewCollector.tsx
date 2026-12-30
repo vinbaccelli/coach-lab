@@ -57,7 +57,15 @@ export default function TrustpilotReviewCollector() {
   useEffect(() => {
     const el = boxRef.current;
     if (!el || typeof MutationObserver === 'undefined') return;
-    const mo = new MutationObserver(() => { el.querySelectorAll('iframe').forEach((f) => { markCredentialless(f); }); });
+    const mo = new MutationObserver(() => {
+      el.querySelectorAll('iframe').forEach((f) => {
+        if (!markCredentialless(f)) return;
+        // Re-setting the same #hash URL does not load it again (measured on the live page: the box stayed
+        // empty), so take the frame out and put it back: that always starts a fresh, credentialless load.
+        f.remove();
+        el.appendChild(f);
+      });
+    });
     mo.observe(el, { childList: true, subtree: true });
     return () => mo.disconnect();
   }, []);
