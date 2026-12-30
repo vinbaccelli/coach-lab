@@ -16,12 +16,11 @@ export function usableFor(saved: unknown, fp: string): saved is SavedAnalysis {
     && Array.isArray(r.poses) && Array.isArray(r.shots) && !!r.ball && Array.isArray(r.ball.segments);
 }
 
-const DB = 'anglemotion-ai-analytics', STORE = 'last', KEY = 'last', SKELETON = 'skeleton';
+const DB = 'anglemotion-ai-analytics', STORE = 'last', KEY = 'last';
 
 /**
- * The skeleton of an analysis that has not finished: saved as soon as the skeleton pass ends, so that after the page is closed
- * (memory) Analyze carries on at the ball step, in a page that never loaded the skeleton models. Removed when the analysis
- * finishes, so it never stands in for a new skeleton pass afterwards.
+ * The skeleton of an analysis that has not finished (kept by lib/analytics/checkpoints.ts), so that after the page is closed
+ * (memory) Analyze carries on at the ball step, in a page that never loaded the skeleton models.
  */
 export interface SavedPose { t: number; kps: Array<{ x: number; y: number; score: number; name: string }> }
 export interface SavedSkeleton { fp: string; start: number; end: number; quality: string; poses: SavedPose[]; savedAt: number }
@@ -40,6 +39,16 @@ export function savedPoseAt(poses: readonly SavedPose[], t: number, within = 0.1
   let best: SavedPose | null = null;
   for (const p of [poses[lo - 1], poses[lo]]) if (p && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p;
   return best && Math.abs(best.t - t) <= within ? best.kps : null;
+}
+
+/** Pure: like savedPoseAt, but between two saved poses the joints are blended, as the page reads its own AI Track. */
+export function savedPoseBetween(poses: readonly SavedPose[], t: number, within = 0.12): SavedPose['kps'] | null {
+  let lo = 0, hi = poses.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (poses[m].t < t) lo = m + 1; else hi = m; }
+  const a = poses[lo - 1], b = poses[lo];
+  if (!a || !b || b.t - a.t > 0.02 || t > b.t) return savedPoseAt(poses, t, within); // the edges of the track and of its gaps
+  const f = (t - a.t) / (b.t - a.t);
+  return a.kps.map((q) => { const r = b.kps.find((k) => k.name === q.name); return r ? { name: q.name, x: q.x + (r.x - q.x) * f, y: q.y + (r.y - q.y) * f, score: q.score + (r.score - q.score) * f } : q; });
 }
 
 function run<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
@@ -61,15 +70,18 @@ function run<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest
   });
 }
 
-export async function saveLastAnalysis(s: SavedAnalysis): Promise<void> { await run('readwrite', (store) => store.put(s, KEY)); }
-export async function loadLastAnalysis(fp: string): Promise<SavedAnalysis | null> {
-  const s = await run<unknown>('readonly', (store) => store.get(KEY));
-  return usableFor(s, fp) ? s : null;
+/** Finished analyses kept, newest first; older ones are dropped (each is a few MB). */
+const KEEP_FINISHED = 5;
+const finished = (fp: string) => `done:${fp}`;
+export async function saveLastAnalysis(s: SavedAnalysis): Promise<void> {
+  await run('readwrite', (store) => { store.put(s, finished(s.fp)); return store.put(s, KEY); });
+  const keys = ((await run('readonly', (store) => store.getAllKeys())) ?? []).filter((k) => String(k).startsWith('done:'));
+  if (keys.length <= KEEP_FINISHED) return;
+  const ages: Array<{ k: IDBValidKey; at: number }> = [];
+  for (const k of keys) ages.push({ k, at: ((await run<unknown>('readonly', (store) => store.get(k))) as SavedAnalysis | null)?.savedAt ?? 0 });
+  for (const { k } of ages.sort((x, y) => y.at - x.at).slice(KEEP_FINISHED)) await run('readwrite', (store) => store.delete(k));
 }
-
-export async function saveSkeleton(s: SavedSkeleton): Promise<void> { await run('readwrite', (store) => store.put(s, SKELETON)); }
-export async function clearSkeleton(): Promise<void> { await run('readwrite', (store) => store.delete(SKELETON)); }
-export async function loadSkeleton(fp: string, start: number, end: number, quality: string): Promise<SavedSkeleton | null> {
-  const s = await run<unknown>('readonly', (store) => store.get(SKELETON));
-  return skeletonFits(s, fp, start, end, quality) ? s : null;
+export async function loadLastAnalysis(fp: string): Promise<SavedAnalysis | null> {
+  for (const k of [finished(fp), KEY]) { const s = await run<unknown>('readonly', (store) => store.get(k)); if (usableFor(s, fp)) return s; }
+  return null;
 }

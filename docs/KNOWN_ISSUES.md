@@ -3265,7 +3265,7 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 
 ---
 
-## 151 — AI Analytics: the phone closed the page near the end of Analyze or Generate (MITIGATED, step not known, needs the phone)
+## 151 — AI Analytics: the phone closed the page near the end of Analyze or Generate (REBUILT, needs the phone to confirm)
 
 **Symptom.** iPhone, 0.1× and 0.5×: after the long wait the page restarted ("killed by the phone").
 
@@ -3278,6 +3278,8 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 **Resume (2026-12-30, the user chose to keep the heavy skeleton).** The skeleton is saved on the device as soon as its pass ends; Analyze of the same file, speed and selection then skips it, so the ball step runs in a page that never loaded the skeleton models. Removed once an analysis finishes. Measured on the same 4 s clip: page memory in the ball step 432 MB resumed against 1006 MB straight through (test browser). Releasing the models' WebGL contexts was tried and did not lower graphics memory. Next, not built: run the skeleton in a worker that is ended afterwards, which frees its memory without a restart.
 
 **Changes.** The step is now recorded; the skeleton models are closed after the skeleton pass and the ball model before the sound step; Generate no longer copies the whole video into memory; the finished analysis is kept on the device and offered back ("Bring back your last analysis"). One analysis only, offered, never restored by itself.
+
+**Rebuilt, 2026-12-30 (docs/IPHONE_MEMORY.md).** Each model runs in its own worker and hands its memory back before the next is loaded; every step saves as it goes; after a crash "Carry on" goes on with the first unfinished step. The second crash above was the frozen-picture route (116), which loaded the skeleton and ball models together: it is now two steps. Checked by killing the page in a test browser; not on an iPhone yet. Still in the page: both players, racket nets, Motion Layer cut-out models, live skeleton.
 
 ---
 

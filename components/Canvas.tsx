@@ -474,6 +474,9 @@ export interface CanvasHandle {
   exportStrokes: () => string;
   /** Import strokes from a previously exported JSON string, replacing current strokes */
   importStrokes: (json: string) => void;
+  /** The drawn angles (they are kept apart from the strokes), to put a drawing back after the phone closed the page. */
+  exportAngles: () => string;
+  importAngles: (json: string) => void;
   /** Record animated Stromotion build-up to a downloadable video (Chrome/desktop) */
   exportStroMotionVideo: (options?: { speed?: number; finalHoldMs?: number }) => Promise<{ ok: boolean; reason?: string; blob?: Blob; url?: string }>;
   canvasSupportsStroMotionVideoExport: () => boolean;
@@ -4820,6 +4823,20 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       exportStrokes: () => {
         try { return JSON.stringify(strokesRef.current); }
         catch { return '[]'; }
+      },
+      exportAngles: () => {
+        try { return JSON.stringify(angleMeasRef.current); }
+        catch { return '[]'; }
+      },
+      importAngles: (json: string) => {
+        try {
+          const parsed = JSON.parse(json);
+          if (!Array.isArray(parsed)) return;
+          angleMeasRef.current = parsed;
+          historyRef.current = [{ strokes: [...strokesRef.current], angles: parsed }];
+          historyIdxRef.current = 0;
+          renderDirtyRef.current = true;
+        } catch { /* invalid JSON — ignore */ }
       },
       importStrokes: (json: string) => {
         try {

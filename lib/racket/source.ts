@@ -11,6 +11,7 @@ import { hidden, joinRacket, outOfSight, pictureCandidates, places, VIEW, window
 import { RACKET_MODEL_URL, RacketNet, readRacketModel, type RacketModel } from '@/lib/racket/net';
 import { fitsLock, playerOf, playerTrack, type Joint, type PlayerAt } from '@/lib/racket/player';
 import { aborted, PictureReader } from '@/lib/racket/reader';
+import { modelWorkersOn } from '@/lib/modelWorkers/client';
 
 /** Points less certain than this are never shown (ml/racket/README.md). */
 export const RACKET_MIN = 0.45;
@@ -105,7 +106,7 @@ async function findPlayer(reader: PictureReader, range: { start: number; end: nu
       if (signal.aborted) throw aborted();
       onProgress((i + 1) / n);
     }
-  } finally { finder?.dispose(); }
+  } finally { finder?.dispose(); if (modelWorkersOn()) await mp.releaseTrackModels(); } // phones: before the racket nets are loaded
   return { track: playerTrack(found), from: 'own' as const };
 }
 

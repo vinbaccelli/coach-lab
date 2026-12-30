@@ -58,6 +58,7 @@ import type { VideoFingerprint } from '@/lib/stroMotionDraft/persist';
 import RestoreBanner from '@/components/stroMotion/RestoreBanner';
 const StroMotionPanel = React.lazy(() => import('@/components/StroMotionPanel'));
 const AiAnalyticsPanel = React.lazy(() => import('@/components/aiAnalytics/AiAnalyticsPanel'));
+const CarryOn = React.lazy(() => import('@/components/aiAnalytics/CarryOn'));
 const SnapshotScrollPanel = React.lazy(() => import('@/components/metrics/SnapshotScrollPanel'));
 const GenerateWorkspace = React.lazy(() => import('@/components/metrics/GenerateWorkspace'));
 // Static (not lazy): Generate must open with no chunk fetch on the click.
@@ -80,6 +81,8 @@ import PrecisionTrackDialog from '@/components/PrecisionTrackDialog';
 import { poseScribble } from '@/lib/mediapipeSegmenter';
 import type { StroAutoFrameSpec } from '@/hooks/useStroMotion';
 import type { TrackQuality } from '@/lib/mediapipePose';
+import { modelWorkersOn } from '@/lib/modelWorkers/client';
+import type { OpenWork, SavedPage, SavedSettings } from '@/lib/analytics/checkpoints';
 import {
   computeGhostSampleTimes,
   resizeSampleTimes,
@@ -2089,6 +2092,8 @@ function Home() {
       // Earlier sections survive a failed/cancelled pass — reflect reality.
       setPrecisionTrackState(canvasRef.current?.getBakedTrackInfo?.() ? 'ready' : 'idle');
       void seekVideoTo(start);
+      // Phones: the track is in the page now, so its models give their memory back (docs/IPHONE_MEMORY.md).
+      if (modelWorkersOn()) await (await import('@/lib/mediapipePose')).releaseTrackModels();
     }
   }, [seekVideoTo, runPrecisionPass]);
 
@@ -7444,6 +7449,32 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
   // ── Centralized ToolPalette prop assembly ──────────────────────────────
   // Single source of truth: edit here and all three toolbar instances
   // (desktop left, mobile strip, desktop-reels) pick up the change.
+  // The phone closed the page during an analysis (docs/IPHONE_MEMORY.md): the drawings and the section are kept with the video, and
+  // "Carry on" (CarryOn.tsx) puts them back once the video is open.
+  const [aaOpen, setAaOpen] = useState(0);
+  const [aaCarryOn, setAaCarryOn] = useState<SavedSettings | null>(null);
+  const getPageForAnalytics = useCallback((): SavedPage => ({
+    strokes: canvasRef.current?.exportStrokes?.() ?? '[]', angles: canvasRef.current?.exportAngles?.() ?? '[]',
+    section: metricsSectionStart != null && metricsSectionEnd != null ? { start: metricsSectionStart, end: metricsSectionEnd } : null,
+  }), [metricsSectionStart, metricsSectionEnd]);
+  const carryOnAnalysis = (w: OpenWork) => {
+    setRestartNotice(null);
+    loadVideoFileIntoSlotNow(new File([w.file], w.name, { type: w.file.type }), 'A'); // the working copy itself: not shrunk again, so it is the same file
+    const t0 = performance.now();
+    const wait = () => {
+      const v = videoRef.current;
+      if (!(v && v.readyState >= 2 && v.videoWidth && v.currentSrc === lastBlobUrlARef.current)) { if (performance.now() - t0 < 20000) window.setTimeout(wait, 150); return; }
+      window.setTimeout(() => {
+        canvasRef.current?.importStrokes?.(w.page.strokes);
+        canvasRef.current?.importAngles?.(w.page.angles);
+        if (w.page.section) { setMetricsSectionStart(w.page.section.start); setMetricsSectionEnd(w.page.section.end); setMetricsTrimUserAdjusted(true); setMetricsSectionOpened(true); }
+        setAaOpen((n) => n + 1);
+        setAaCarryOn(w.settings);
+      }, 500);
+    };
+    wait();
+  };
+
   // AI Analytics (components/aiAnalytics/AiAnalyticsPanel): its own tool. It only hands the canvas a READ-ONLY
   // draw function (Canvas setAiAnalyticsOverlay) and seeks the main video; it never touches Metrics, AI Track's
   // bake or any pose display.
@@ -7483,6 +7514,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         }}
         cancelAiTrack={() => { precisionAbortRef.current = true; }}
         findPlayers={findPlayersForAnalytics}
+        getPage={getPageForAnalytics}
+        carryOn={aaCarryOn}
+        onCarriedOn={() => setAaCarryOn(null)}
         isRangeBaked={(start, end) => {
           const v = videoRef.current;
           const dur = v && Number.isFinite(v.duration) ? v.duration : 0;
@@ -7578,6 +7612,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     onSkeletonShowLeftLegChange:     setSkeletonShowLeftLeg,
     stroMotionPanel: stroMotionPanelEl,
     aiAnalyticsPanel: aiAnalyticsPanelEl,
+    openAiAnalytics: aaOpen,
     authContent: <AuthButton iconOnly={compactToolbarRail} />,
     // Back to the toolbar's home screen: Metrics was left, its green handles hide again
     // (they still show when snapshots exist or the skeleton is on, as before).
@@ -8176,6 +8211,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           </button>
         </div>
       )}
+      {phoneGate && !videoSrc && <React.Suspense fallback={null}><CarryOn closed={!!restartNotice} onCarryOn={carryOnAnalysis} /></React.Suspense>}
       {autoSwingOn && (
         <AutoSwingPathHost
           videoSrc={autoSwingOffered ? videoSrc : null}

@@ -30,26 +30,46 @@ export class HeatNet {
     }
   }
 
-  private run(name: string, x: TF.Tensor4D, relu = true): TF.Tensor4D {
+  /**
+   * One stage. Every in-between picture is freed as soon as the next one exists (`x` too, when `free`): kept to the end of the network,
+   * as a plain tidy does, they add up to more than 1 GB of graphics memory at 1280 x 720 (docs/IPHONE_MEMORY.md). The numbers are the same.
+   */
+  private run(name: string, x: TF.Tensor4D, free: boolean, relu = true): TF.Tensor4D {
     const tf = this.tf;
+    let owned = free;
     for (const { L, w, b } of this.layers[name]) {
       const pad = L.k === 3 ? 1 : 0;
       const y = L.dw ? tf.depthwiseConv2d(x, w, L.s, pad, 'NHWC', 1, 'floor') : tf.conv2d(x, w, L.s, pad, 'NHWC', 1, 'floor');
+      if (owned) x.dispose();
       const z = tf.add(y, b) as TF.Tensor4D;
+      y.dispose();
       x = relu ? tf.relu(z) : z;
+      if (relu) z.dispose();
+      owned = true;
     }
     return x;
   }
 
-  logits(x9: TF.Tensor4D): TF.Tensor4D {
+  /** `free`: the input is freed as soon as it has been read. */
+  logits(x9: TF.Tensor4D, free = false): TF.Tensor4D {
     const tf = this.tf;
-    return tf.tidy(() => {
-      const [old, mid, now] = tf.split(x9, 3, 3);
-      const x = tf.concat([x9, tf.sub(now, mid), tf.sub(mid, old)], 3) as TF.Tensor4D;
-      const up = (t: TF.Tensor4D, r: TF.Tensor4D) => tf.image.resizeNearestNeighbor(t, [r.shape[1], r.shape[2]]);
-      const a = this.run('a', x), b = this.run('b', a), c = this.run('c', b);
-      const d = this.run('d', tf.concat([up(c, b), b], 3) as TF.Tensor4D);
-      return this.run('o', this.run('e', tf.concat([up(d, a), a], 3) as TF.Tensor4D), false);
+    /** `small` enlarged to the size of `large`, in front of it; both are freed. */
+    const join = (small: TF.Tensor4D, large: TF.Tensor4D) => {
+      const up = tf.image.resizeNearestNeighbor(small, [large.shape[1], large.shape[2]]);
+      small.dispose();
+      const both = tf.concat([up, large], 3) as TF.Tensor4D;
+      up.dispose(); large.dispose();
+      return both;
+    };
+    return tf.tidy(() => { // the tidy only catches what an error leaves behind
+      const x = tf.tidy(() => {
+        const [old, mid, now] = tf.split(x9, 3, 3);
+        return tf.concat([x9, tf.sub(now, mid), tf.sub(mid, old)], 3) as TF.Tensor4D;
+      });
+      if (free) x9.dispose();
+      const a = this.run('a', x, true), b = this.run('b', a, false), c = this.run('c', b, false);
+      const d = this.run('d', join(c, b), true);
+      return this.run('o', this.run('e', join(d, a), true), true, false);
     });
   }
 
@@ -104,6 +124,29 @@ export function onlyMoving(tf: typeof TF, logits: TF.Tensor4D, x9: TF.Tensor4D, 
   return tf.tidy(() => tf.where(tf.greaterEqual(changeMap(tf, x9), min), logits, tf.fill(logits.shape, -30)) as TF.Tensor4D);
 }
 
+/**
+ * The scores of one step from its three pictures (oldest first), w x h, padded to W x H. What moved is worked out before the network
+ * runs, so the input pictures can be freed as soon as the network has taken them in (graphics memory, docs/IPHONE_MEMORY.md).
+ */
+export function heatScores(tf: typeof TF, net: HeatNet, pictures: Picture[], w: number, h: number, W: number, H: number, middle: boolean): TF.Tensor4D {
+  return tf.tidy(() => {
+    const x9 = tf.tidy(() => {
+      const x = tf.tidy(() => {
+        const all = tf.tidy(() => tf.concat(pictures.map((q) => tf.browser.fromPixels(q as HTMLCanvasElement)), 2));
+        const scaled = tf.div(all, 255) as TF.Tensor3D;
+        all.dispose();
+        return scaled;
+      });
+      const padded = tf.pad(x, [[0, H - h], [0, W - w], [0, 0]]);
+      x.dispose();
+      return tf.expandDims(padded, 0) as TF.Tensor4D;
+    });
+    const change = middle ? changeMap(tf, x9) : null;
+    const scores = net.logits(x9, true);
+    return change ? tf.where(tf.greaterEqual(change, HEAT_MOVE_MIN), scores, tf.fill(scores.shape, -30)) as TF.Tensor4D : scores;
+  });
+}
+
 /** The detector's places first; the older finders' only where it saw nothing near (`radius`), at `weight`. Pure. */
 export function withHeat(heat: readonly HeatPeak[], others: ReadonlyArray<{ x: number; y: number; score: number }>, radius = 8, weight = 0.7): Array<{ x: number; y: number; score: number }> {
   return [...heat.map((q) => ({ x: q.x, y: q.y, score: Math.min(1, 0.3 + q.p) })),
@@ -139,9 +182,29 @@ export function heatScale(w: number, h: number): number {
   return long < 960 ? Math.min(2, HEAT_LONG / long) : Math.min(1, HEAT_LONG / w);
 }
 
-export class HeatBallFinder {
-  private readonly prev: HTMLCanvasElement[] = [];
-  private readonly spare: HTMLCanvasElement[] = [];
+export interface BallFinder {
+  back(lag: number): number;
+  step(source: CanvasImageSource, lag: number): Promise<HeatPeak[]>;
+  warmUp(): Promise<number>;
+  /** In a worker it is done when the memory is given back: await it before the next model is loaded. */
+  dispose(): void | Promise<void>;
+  /** Cancelled while it is still busy: give the memory back now (only where it runs in a worker). */
+  stop?(): void;
+  /** Its worker is gone (the device ended it, or its graphics memory was taken away): no more answers will come. */
+  readonly dead?: boolean;
+}
+type Picture = HTMLCanvasElement | OffscreenCanvas;
+/** A canvas in the page, or in a worker (which has no document). */
+const newPicture = (w: number, h: number): Picture => {
+  if (typeof document === 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  return c;
+};
+const pen = (c: Picture) => c.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+
+export class HeatBallFinder implements BallFinder {
+  private readonly prev: Picture[] = [];
+  private readonly spare: Picture[] = [];
   private constructor(private readonly tf: typeof TF, private readonly net: HeatNet, private readonly model: Pick<HeatModel, 'threshold' | 'middle'>, private readonly w: number, private readonly h: number) {}
 
   /** Null when this device cannot run it (no WebGL): the caller keeps the older finders. */
@@ -154,23 +217,25 @@ export class HeatBallFinder {
     } catch { return null; }
   }
 
+  /** The graphics context it computes on (its worker hands that back at the end). */
+  graphics(): WebGLRenderingContext | null {
+    return (this.tf.backend() as unknown as { gpgpu?: { gl?: WebGLRenderingContext } }).gpgpu?.gl ?? null;
+  }
+
+  get middle(): boolean { return !!this.model.middle; }
+
   /** How many pictures ago the picture was that step(.., lag) answers for. */
   back(lag: number): number { return this.model.middle ? Math.max(1, lag) : 0; }
 
   /** The likely balls (pixels of the w x h picture) from this picture and the ones `lag` and 2 x `lag` pictures ago; for the picture back(lag) ago. */
   async step(source: CanvasImageSource, lag: number): Promise<HeatPeak[]> {
-    const { tf, w, h } = this, L = Math.max(1, lag), c = this.spare.pop() ?? document.createElement('canvas');
-    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-    c.getContext('2d')!.drawImage(source, 0, 0, w, h);
+    const { tf, w, h } = this, L = Math.max(1, lag), c = this.spare.pop() ?? newPicture(w, h);
+    pen(c)!.drawImage(source, 0, 0, w, h);
     this.prev.push(c);
     let out: HeatPeak[] = [];
     if (this.prev.length > 2 * L) {
       const n = this.prev.length, H = Math.ceil(h / 8) * 8, W = Math.ceil(w / 8) * 8;
-      const z = tf.tidy(() => {
-        const x = tf.div(tf.concat([this.prev[n - 1 - 2 * L], this.prev[n - 1 - L], c].map((q) => tf.browser.fromPixels(q)), 2), 255) as TF.Tensor3D;
-        const x9 = tf.expandDims(tf.pad(x, [[0, H - h], [0, W - w], [0, 0]]), 0) as TF.Tensor4D, scores = this.net.logits(x9);
-        return this.model.middle ? onlyMoving(tf, scores, x9) : scores;
-      });
+      const z = heatScores(tf, this.net, [this.prev[n - 1 - 2 * L], this.prev[n - 1 - L], c], w, h, W, H, !!this.model.middle);
       try { out = strongFirst(heatPeaks(await z.data(), W / 2, H / 2, this.model.threshold).filter((q) => q.x < w && q.y < h)); } finally { z.dispose(); }
     }
     while (this.prev.length > 2 * L + 1) this.spare.push(this.prev.shift()!);
@@ -180,7 +245,7 @@ export class HeatBallFinder {
 
   /** Run it on empty pictures: the graphics programs get built before the video plays. Returns its time per picture (ms) on this device. */
   async warmUp(): Promise<number> {
-    const c = document.createElement('canvas'), ms: number[] = []; c.width = this.w; c.height = this.h;
+    const c = newPicture(this.w, this.h), ms: number[] = [];
     for (let i = 0; i < 7; i++) { const t0 = performance.now(); await this.step(c, 1); const d = performance.now() - t0; if (i >= 4) ms.push(d); else if (i === 3 && d > 4 * HEAT_MAX_MS) return d; } // hopeless: do not wait for three more
     while (this.prev.length) this.spare.push(this.prev.shift()!);
     this.spare.length = Math.min(this.spare.length, 1);

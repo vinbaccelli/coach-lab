@@ -170,6 +170,8 @@ interface ToolPaletteProps {
   stroMotionPanel?: React.ReactNode;
   /** AI Analytics screen content (components/aiAnalytics/AiAnalyticsPanel). Absent = the tool is hidden. */
   aiAnalyticsPanel?: React.ReactNode;
+  /** Raised by the page to open the AI Analytics screen itself ("Carry on" after the phone closed the page). */
+  openAiAnalytics?: number;
   /** Called when the user navigates to a toolbar screen. */
   onNavigate?: (screen: 'home' | 'pan' | 'recording' | 'style' | 'draw' | 'drawContext' | 'angle' | 'skeleton' | 'tools' | 'stromotion' | 'aimetrics' | 'aianalytics' | 'webcam') => void;
   /** The toolbar went BACK (Back button, or reset to home): the screen now shown. `onNavigate` only reports screens opened. */
@@ -1245,6 +1247,7 @@ export default function ToolPalette(props: ToolPaletteProps) {
     onToggleToolbarLabels,
     stroMotionPanel,
     aiAnalyticsPanel,
+    openAiAnalytics = 0,
     onNavigate,
     onNavigateBack,
     stroMotionEnabled = false,
@@ -1313,6 +1316,7 @@ export default function ToolPalette(props: ToolPaletteProps) {
     setNavStack((s) => [...s, x]);
     onNavigate?.(x);
   }, [onNavigate]);
+  useEffect(() => { if (openAiAnalytics) push('aianalytics'); }, [openAiAnalytics]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const id = 'anglemotion-toolbar-keyframes';
     if (typeof document === 'undefined' || document.getElementById(id)) return;

@@ -26,7 +26,9 @@ import { BrightBallFinder } from '@/lib/analytics/ball/brightBlob';
 import { ColorBallFinder } from '@/lib/analytics/ball/colorBlob';
 import { verifyCandidates } from '@/lib/analytics/ball/ballVerifier';
 import { FarBallFinder } from '@/lib/analytics/ball/farBall';
-import { giveHeat, HEAT_MAX_MS, HeatBallFinder, heatRates, heatScale } from '@/lib/analytics/ball/heatBall';
+import { giveHeat, HEAT_MAX_MS, heatRates, heatScale, type BallFinder } from '@/lib/analytics/ball/heatBall';
+import { carryOn } from '@/lib/analytics/checkpoints';
+import { openBallFinder } from '@/lib/analytics/ball/remoteHeatBall';
 import { SMALL_MAX_W } from '@/lib/analytics/ball/smallBall';
 import { trackBall, type BallFrame, type BallTrackResult } from '@/lib/analytics/ball/track';
 import { ballTurnsOnly, sureBall } from '@/lib/analytics/ball/ballPieces';
@@ -44,7 +46,7 @@ import { joinSound } from '@/lib/analytics/sound/serves';
 export const DETECT_W = 640;
 /** Slowest is 0.1x: Chromium refuses rates below 0.0625 (measured: 0.05 threw NotSupportedError and stalled the analysis). */
 export const ANALYSIS_RATES = [0.25, 0.15, 0.1] as const;
-const POSE_MAX_HZ = 30;
+export const POSE_MAX_HZ = 30;
 /** The reading speeds for a chosen one (0.1 / 0.25 / 0.5): the chosen speed first, then only slower ones if the device lags. */
 export function analysisRates(chosen?: number): number[] {
   const out = [0.5, ...ANALYSIS_RATES].filter((r) => r <= (chosen ?? ANALYSIS_RATES[0]) + 1e-9);
@@ -72,12 +74,16 @@ export const HEAT_BALL_ON = true;
  */
 export const SOUND_HITS_ON: boolean = false;
 /** No frame for this long (and not inside a skeleton call) = playback has stalled: try to resume it. */
-const STALL_MS = 6000;
+export const STALL_MS = 6000;
 /** At the end of the section the last frame may never arrive: finish after this long without one. */
-const STALL_AT_END_MS = 1500;
-const STALLS_BEFORE_GIVING_UP = 3;
+export const STALL_AT_END_MS = 1500;
+export const STALLS_BEFORE_GIVING_UP = 3;
 /** The resume after holding the video still must settle within this, or the video is no longer held still. */
-const RESUME_TIMEOUT_MS = 2000;
+export const RESUME_TIMEOUT_MS = 2000;
+/** Carrying on after a cut-off reading: this much is read again before the new part, so the finders know the scene. */
+const REREAD_S = 1.2;
+/** The found balls go to the device this often. */
+const KEEP_EVERY_MS = 4000;
 
 export interface AnalyticsResult {
   /** The section that was analysed (media seconds). */
@@ -135,6 +141,14 @@ export async function runAnalysis(
      * AI Track's at every analysed frame. Not given: the old quick skeleton during the ball pass.
      */
     poseAt?: ((t: number) => Array<{ x: number; y: number; score: number; name: string }> | null) | null;
+    /** The finished skeleton, already smoothed (lib/analytics/playbackSkeleton.ts). Given: none is detected here. */
+    poses?: PoseSample[] | null;
+    /** The ball found so far in an analysis that was cut off: the reading carries on after it. `done`: it was read to the end. */
+    saved?: { frames: BallFrame[]; cuts: number[]; done: boolean };
+    /** Newly read pictures, every few seconds and at the end, to keep on the device. */
+    onRead?: (frames: BallFrame[], cuts: number[]) => void;
+    /** The video was read to the end of the section: the ball step need not run again. */
+    onReadAll?: () => void | Promise<unknown>;
     /** The skeleton model used when it is detected here (no poseAt). Default: fast. */
     skeletonQuality?: TrackQuality;
   } = {},
@@ -143,7 +157,7 @@ export async function runAnalysis(
   const report = (p: AnalysisProgress) => opts.onProgress?.(p);
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = src;
-  let heat: HeatBallFinder | null = null;
+  let heat: BallFinder | null = null;
   try {
     await new Promise<void>((res, rej) => { v.onloadedmetadata = () => res(); v.onerror = () => rej(new Error('This browser could not open the video.')); });
     if (typeof v.requestVideoFrameCallback !== 'function') throw new Error('This browser cannot read exact video frames (requestVideoFrameCallback).');
@@ -165,14 +179,16 @@ export async function runAnalysis(
     // The far ball is 1-4 px at full resolution and gone at 640 wide: our far-ball model reads the full picture (up to 1280).
     const fscale = Math.min(1, SMALL_MAX_W / vw), fw = Math.round(vw * fscale), fh = Math.round(vh * fscale);
     const hscale = heatScale(vw, vh);
-    heat = HEAT_BALL_ON ? await HeatBallFinder.create(Math.round(vw * hscale), Math.round(vh * hscale)) : null;
+    const whole = opts.saved?.done === true, before = opts.saved?.frames ?? [], beforeEnd = before.length ? before[before.length - 1].t : -Infinity;
+    heat = HEAT_BALL_ON && !whole ? await openBallFinder(Math.round(vw * hscale), Math.round(vh * hscale)) : null;
     let heatMs = Infinity;
     if (heat) {
+      opts.signal?.addEventListener('abort', () => heat?.stop?.(), { once: true });
       report({ frac: 0, rate: analysisRates(opts.rate)[0], stage: 'Loading the ball model…' });
       heatMs = await heat.warmUp().catch(() => Infinity);
-      if (heatMs > HEAT_MAX_MS) { heat.dispose(); heat = null; } // too slow here: it would read too few pictures to follow the ball
+      if (heatMs > HEAT_MAX_MS) { await heat.dispose(); heat = null; } // too slow here: it would read too few pictures to follow the ball
     }
-    const far = !heat && FAR_BALL_ON && fw > cw ? (() => {
+    const far = !heat && !whole && FAR_BALL_ON && fw > cw ? (() => {
       const fc = document.createElement('canvas'); fc.width = fw; fc.height = fh;
       const fctx = fc.getContext('2d', { willReadFrequently: true });
       return fctx ? { fctx, finder: new FarBallFinder(fw, fh) } : null;
@@ -182,10 +198,10 @@ export async function runAnalysis(
     const secEnd = Math.min(Number.isFinite(v.duration) ? v.duration : Infinity, section.end ?? Infinity);
     if (!(secEnd > secStart + 0.2)) throw new Error('The section is too short: set the end after the start.');
     const RATES = heat ? heatRates(analysisRates(opts.rate), heatMs) : analysisRates(opts.rate);
-    const external = opts.poseAt ?? null;
+    const external = opts.poses ? () => null : opts.poseAt ?? null;
     const poseParams = TRACK_QUALITY[opts.skeletonQuality ?? 'fast'];
     report({ frac: 0, rate: RATES[0], stage: external ? 'Loading the video…' : 'Loading the skeleton model…' });
-    await new Promise<void>((res) => { v.onseeked = () => res(); v.currentTime = secStart; setTimeout(res, 3000); });
+    await new Promise<void>((res) => { v.onseeked = () => res(); v.currentTime = Math.max(secStart, beforeEnd - REREAD_S); setTimeout(res, 3000); });
     if (!external) await detectLockedPose(v, poseParams, MAX_TRACK_POSES, () => -1).catch(() => null);
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 
@@ -212,7 +228,15 @@ export async function runAnalysis(
     let stoppedEarly = false;
     let over = false;
     let watchdog = 0;
-    try {
+    // What is new and settled goes to the device: an answer can still arrive for the last few pictures, so those wait.
+    let kept = 0, keptAt = performance.now();
+    const keep = (upTo: number) => {
+      if (!opts.onRead) return;
+      const list = frames.slice(kept, upTo).filter((f) => f.t > beforeEnd + 1e-4).map((f) => ({ t: f.t, candidates: f.candidates }));
+      kept = Math.max(kept, upTo); keptAt = performance.now();
+      if (list.length) opts.onRead(list, [...(opts.saved?.cuts ?? []).filter((c) => c <= beforeEnd), ...cutFinder.cuts.filter((c) => c > beforeEnd)]);
+    };
+    if (!whole) try {
     await new Promise<void>((resolve, reject) => {
       let working = false;
       let stalls = 0;
@@ -231,6 +255,8 @@ export async function runAnalysis(
       const cb = async (_now: number, meta: VideoFrameCallbackMetadata) => {
         if (opts.signal?.aborted) return;
         lastActivity = performance.now();
+        // Never go on without the ball model and call that a result: what was read is saved, the next Analyze goes on from there.
+        if (heat?.dead) { v.pause(); reject(new Error('This device stopped the ball step. What was found so far is saved: press Analyze to carry on.')); return; }
         if (meta.mediaTime >= secEnd) { v.pause(); resolve(); return; }
         if (!v.ended) v.requestVideoFrameCallback(cb);
         if (working || meta.mediaTime <= lastT + 1e-4) return;
@@ -281,6 +307,7 @@ export async function runAnalysis(
           frames.push({ t: meta.mediaTime, candidates: cands });
           // Every picture that reaches heat.step gets one place in `frames`, so counting back finds the picture the answer is for.
           if (places && heat) giveHeat(frames, places, heat.back(lag), hscale);
+          if (performance.now() - keptAt > KEEP_EVERY_MS) keep(frames.length - 2 * MAX_DETECTION_LAG);
           workMs = performance.now() - s0; // the ball step alone: the skeleton holds the video still, so it costs no frames
           if (external) {
             // AI Track's frame-exact skeleton: read, never detected here (no pause, no model).
@@ -341,6 +368,16 @@ export async function runAnalysis(
     });
     } finally { over = true; window.clearInterval(watchdog); }
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    keep(frames.length);
+    if (!whole && !stoppedEarly) await opts.onReadAll?.();
+    if (before.length) {
+      frames.splice(0, frames.length, ...carryOn(before, frames));
+      if (external) rawPoses.splice(0, rawPoses.length, ...frames.map((f) => { const kps = external(f.t); return { t: f.t, kps: kps ? kps.map((k) => ({ ...k })) : null }; }));
+    }
+    const cuts = [...(opts.saved?.cuts ?? []).filter((c) => c <= beforeEnd), ...cutFinder.cuts.filter((c) => c > beforeEnd)];
+    // Freed before the last steps: the ball model is done.
+    const heatTook = heat ? Math.round(heatMs) : null;
+    await heat?.dispose(); heat = null;
     if (frames.length < 10) throw new Error('Too few video frames were read.');
 
     // Pictures that are evenly spaced in truth (24 fps film at 60 Hz, repeats skipped above) get even times.
@@ -353,15 +390,12 @@ export async function runAnalysis(
     // AI Track's post-processing: split at gaps, then outlier repair + zero-lag smoothing per run.
     const seen: TrackSample[] = rawPoses.filter((p) => p.kps).map((p) => ({ t: p.t, kps: p.kps! }));
     // AI Track's poses are already repaired and smoothed (its own post-processing): used as they are.
-    const poses: PoseSample[] = external ? seen.map((p) => ({ t: p.t, kps: p.kps })) : splitAtGaps(seen, TRACK_GAP_SPLIT_SEC).flatMap((run) => smoothBakedTrack(run));
+    const poses: PoseSample[] = opts.poses ?? (external ? seen.map((p) => ({ t: p.t, kps: p.kps })) : splitAtGaps(seen, TRACK_GAP_SPLIT_SEC).flatMap((run) => smoothBakedTrack(run)));
     // Strokes are read from everything the tracker found; only what is surely the ball is shown (ballPieces.ts).
     let ball = sureBall(tracked, { fps, w: vw, h: vh, poses });
     let k = 0;
     let shots = detectShots(poses, tracked, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
     let heard: { contacts: Contact[]; rallies: Rally[] } | null = null, noSound: string | null = null;
-    // The ball net is done: freed before the last step.
-    const heatTook = heat ? Math.round(heatMs) : null;
-    heat?.dispose(); heat = null;
     if (SOUND_HITS_ON || tryFeature('sound') || tryFeature('players')) { // both players: the far player's hits are only in the sound
       report({ frac: 1, rate: RATES[rateIdx], stage: 'Listening for the hits…' });
       const sound = await listen(src, secStart, stoppedEarly ? lastT : secEnd, { signal: opts.signal });
@@ -384,7 +418,7 @@ export async function runAnalysis(
     return {
       start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
       frames, poses, fps, w: vw, h: vh, ball, shots,
-      cuts: [...cutFinder.cuts],
+      cuts,
       ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly, heatMs: heatTook,
       ...(heard ? { contacts: heard.contacts, rallies: heard.rallies } : {}),
       ...(noSound ? { noSound } : {}),

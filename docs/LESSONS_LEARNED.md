@@ -1008,3 +1008,7 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 ## 034 — "The clip works here" was not the clip the coach used
 
 **Symptom.** 0% skeleton on the phone, strokes found on pieces of the same film here. **Cause.** The whole-picture pose search finds nobody on this wide shot; it was never checked on the opening picture the pass starts from. **Fix.** Ask and show the skeleton before the long wait, and look closer when the whole picture shows nobody (KNOWN_ISSUES 150). **Class.** A long pass whose first step can fail silently: check that step first and show it.
+
+## 035 — Ending a worker did not give its graphics memory back
+
+**Symptom.** After the ball model's worker was ended, 810 MB of graphics memory stayed. **Cause.** The browser frees a dead worker's graphics context when it gets round to it. **Fix.** The worker drops its own context first, says so, and only then is ended; the next model waits for that. Now about 90 MB within 1.5 s. **Class.** "Closed" is not "freed": measure the process, not the object. The other way round too: 43 MB per run that "leaked" were copies kept by the test tool's network recorder, seen only by reading the memory itself and repeating in a plain browser.

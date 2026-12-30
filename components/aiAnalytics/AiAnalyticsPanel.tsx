@@ -40,13 +40,18 @@ import { checkAnalyzedTrack, type ColumnRow, type Rect } from '@/lib/exportOverl
 import { FrozenPictureWatch, trackIsStill, type PictureSample } from '@/lib/analytics/frozenPicture';
 import { bindAiAnalyticsVideo, getAiAnalytics, setAiAnalytics, subscribeAiAnalytics } from '@/lib/analytics/store';
 import { forgetAllWork, fingerprintBlob } from '@/lib/analytics/persist';
-import { clearSkeleton, loadLastAnalysis, loadSkeleton, saveLastAnalysis, savedPoseAt, saveSkeleton, type SavedAnalysis, type SavedPose } from '@/lib/analytics/lastResult';
+import { loadLastAnalysis, saveLastAnalysis, savedPoseBetween, type SavedAnalysis, type SavedPose } from '@/lib/analytics/lastResult';
+import { AnswerBook, forgetJob, jobKey, unfinishedJob, keepVideo, loadFinishedSkeleton, loadJob, noteJob, PlayedBook, saveFinishedSkeleton, type JobSpec, type SavedPage, type SavedSettings } from '@/lib/analytics/checkpoints';
+import { finishPlayedSkeleton, readPlaybackSkeleton } from '@/lib/analytics/playbackSkeleton';
+import type { BallFrame } from '@/lib/analytics/ball/track';
+import type { PoseSample } from '@/lib/analytics/shots';
+import { modelWorkersOn } from '@/lib/modelWorkers/client';
 import { usePlayerCheck, type FindPlayers } from '@/components/aiAnalytics/PlayerCheck';
 import type { LockTarget } from '@/lib/aiTrackLock';
 import { recordStage } from '@/lib/restartBreadcrumb';
 import { openLocal } from '@/lib/analytics/sound/readSound';
 import { localFile } from '@/lib/localFiles';
-import { releaseTrackModels } from '@/lib/mediapipePose';
+import { releaseTrackModels, setDetectBook } from '@/lib/mediapipePose';
 import { bodyCleanSegments } from '@/lib/analytics/bodyFilter';
 import { exportEditedVideo } from '@/lib/cropExport';
 import { exportQualityOptions } from '@/lib/exportEstimate';
@@ -113,6 +118,11 @@ export interface AiAnalyticsPanelProps {
   samplePicture?: () => PictureSample | null;
   /** Forget AI Track's result over a section (it was read from a frozen picture). */
   dropAiTrack?: (start: number, end: number | null) => void;
+  /** The coach's drawings and the section as they are now, kept with the video while an analysis runs (phones). */
+  getPage?: () => SavedPage;
+  /** An analysis the phone cut off, put back by "Carry on" (CarryOn.tsx): these choices are set and Analyze is pressed. */
+  carryOn?: SavedSettings | null;
+  onCarriedOn?: () => void;
   /** "Include the data column" switched: the page shows (or hides) the column on the picture, so it can be moved and sized first. */
   onIncludeColumn?: (on: boolean) => void;
   /** While the column is included: what it must keep clear of in the video (the map, the stats card), so the screen shows it where the video will. */
@@ -128,7 +138,7 @@ const ANALYZE_SPEEDS = [
 
 type Phase = 'idle' | 'analyzing' | 'rendering' | 'done' | 'error';
 
-export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, onIncludeColumn, onColumnInVideo, findPlayers, onExpandPanel }: AiAnalyticsPanelProps) {
+export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTime, onSeek, onPlay, onPause, getFrame, setOverlay, setPicker, section: tlSection, drawExportOverlay, getLiveColumn, showLabels = true, onCollapsePanel, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, onIncludeColumn, onColumnInVideo, findPlayers, onExpandPanel, getPage, carryOn, onCarriedOn }: AiAnalyticsPanelProps) {
   useEffect(() => { bindAiAnalyticsVideo(videoSrc); }, [videoSrc]);
   const st = useSyncExternalStore(subscribeAiAnalytics, getAiAnalytics, getAiAnalytics);
   // Every video starts clean: no clicks, marks or fixes come back from an earlier session (the user asked for this on 2026-12-16:
@@ -351,36 +361,50 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // The skeleton step, for Analyze and for switching Skeleton on: the player is checked first, then AI Track runs the section.
   // Already done (by an earlier run here, or by AI Track from the toolbar) = nothing to ask and nothing to run.
   const [resumed, setResumed] = useState(false);
+  const specRef = useRef<JobSpec | null>(null);
   const skeletonPass = useCallback(async (signal: AbortSignal) => {
     const s0 = section.start ?? 0, e0 = section.end, tapKey = JSON.stringify(playerTap);
     const b = bakedRef.current, baked = isRangeBaked?.(s0, e0);
     const mine = !!b && b.start === s0 && b.end === e0;
     const fresh = mine ? b.quality === aSpeed.quality && b.tap === tapKey && (baked ?? true) : !playerTap && baked === true;
-    // The page was closed during the last analysis of this file: its skeleton is on the device, so the models are not loaded.
     setResumed(false);
-    const fp = fresh ? null : await fingerprint().catch(() => null);
-    const span = e0 ?? (await getDuration());
-    const kept0 = fp && !playerTap ? await loadSkeleton(fp, s0, span, aSpeed.quality) : null;
-    if (kept0) {
-      setResumed(true);
-      const at = (t: number) => savedPoseAt(kept0.poses, t);
-      return { poseAt: at, frozen: false, player: null };
+    // Every step's results are kept on the device as they come; what an earlier, cut-off analysis of this file finished is not run again.
+    const fp = await fingerprint().catch(() => null), span = e0 ?? (await getDuration());
+    const spec: JobSpec | null = specRef.current = fp ? { fp, start: s0, end: span, quality: aSpeed.quality, tap: playerTap } : null;
+    const job = spec && await loadJob(jobKey(spec));
+    if (spec && getPage && modelWorkersOn()) {
+      const now = getAiAnalytics(), file = localFile(videoSrc ?? '');
+      setProgress({ label: 'Keeping the video on this device…', frac: 0 });
+      if (file) await keepVideo({ fp: spec.fp, name: (file as File).name ?? 'video', file, page: getPage(), settings: { speed: aSpeed.label, tap: playerTap, options: now.options, court: now.court, manual: now.manual } });
+    }
+    const chosenOf = (l: LockTarget | null | undefined) => (l?.box ? { x: (l.box.x0 + l.box.x1) / 2, y: (l.box.y0 + l.box.y1) / 2 } : null);
+    type PoseAt = (t: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
+    const answer = (poseAt: PoseAt | null, frozen: boolean, player: { x: number; y: number } | null, poses: PoseSample[] | null = null) => ({ poseAt, frozen, player, poses, spec, job });
+    if (!fresh && spec && job?.skeleton) {
+      const kept = await loadFinishedSkeleton(spec);
+      if (kept) { setResumed(true); return answer((t) => savedPoseBetween(kept, t), false, playerTap ?? chosenOf(job.lock)); }
     }
     // Asked first, so the coach answers at once and can leave the phone to work.
     let lock: LockTarget | null = null;
     if (runAiTrack && getBakedPoseAt && !fresh && getAiAnalytics().options.skeleton) {
-      setProgress({ label: 'Checking the player…', frac: 0 });
-      lock = await playerCheck.check(s0, e0, aSpeed.quality, playerTap, signal);
+      if (job && job.lock !== undefined) { lock = job.lock; setResumed(true); }
+      else {
+        setProgress({ label: 'Checking the player…', frac: 0 });
+        lock = await playerCheck.check(s0, e0, aSpeed.quality, playerTap, signal);
+        if (spec) await noteJob(spec, { lock });
+      }
     }
     // AI Track's frame-exact pass over the section at the chosen speed; the ball pass then reads its poses (KNOWN_ISSUES 108).
-    let poseAt: ((t: number) => Array<{ x: number; y: number; score: number; name: string }> | null) | null = null;
-    // KNOWN_ISSUES 116: on an iPhone AI Track can read one frozen picture for the whole clip. Then its skeleton is dropped and the
-    // ball pass detects the skeleton itself, from its own playing video.
-    let frozen = false;
+    let poseAt: PoseAt | null = null;
+    // KNOWN_ISSUES 116: on an iPhone AI Track can read one frozen picture for the whole clip. Then its skeleton is dropped and
+    // read again from a playing video, as a step of its own (never with the ball model: that filled the phone's memory).
+    let frozen = job?.frozen === true && !fresh;
     if (runAiTrack && getBakedPoseAt) {
-      if (!fresh) {
+      if (!fresh && !frozen) {
         const skeletonProgress = (frac: number) => setProgress({ label: `Skeleton (AI Track, ${aSpeed.label})…`, frac });
         skeletonProgress(0);
+        const book = spec ? await AnswerBook.open(jobKey(spec)) : null;
+        if (book?.before) setResumed(true);
         const onAbort = () => cancelAiTrack?.();
         signal.addEventListener('abort', onAbort);
         const watch = new FrozenPictureWatch();
@@ -389,49 +413,69 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
           if (s && watch.step(s)) { frozen = true; cancelAiTrack?.(); }
         }, 120);
         let kept = 0;
-        try { kept = await runAiTrack(s0, e0, aSpeed.quality, skeletonProgress, lock); } finally { window.clearInterval(look); signal.removeEventListener('abort', onAbort); }
+        setDetectBook(book);
+        try { kept = await runAiTrack(s0, e0, aSpeed.quality, skeletonProgress, lock); } finally { setDetectBook(null); window.clearInterval(look); signal.removeEventListener('abort', onAbort); await book?.flush(); }
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
         if (!frozen && kept >= 2) {
           const ts: number[] = []; for (let t = s0; t <= (e0 ?? s0 + kept); t += 0.2) if (getBakedPoseAt(t)) ts.push(t);
           if (ts.length > 1) frozen = trackIsStill(checkAnalyzedTrack(kept, ts[ts.length - 1] - ts[0], ts.map((t) => getBakedPoseAt(t))).motion, ts[ts.length - 1] - ts[0]);
         }
-        if (frozen) { dropAiTrack?.(s0, e0); bakedRef.current = null; }
+        if (frozen) { dropAiTrack?.(s0, e0); bakedRef.current = null; if (spec) await noteJob(spec, { frozen: true }); }
         else bakedRef.current = { start: s0, end: e0, quality: aSpeed.quality, tap: tapKey };
-        // The skeleton is stored now: its models make room for the ball (a phone closes the page when memory runs out).
-        if (kept >= 2 && !frozen) {
-          // Saved first: the phone has closed the page right as the skeleton finished.
-          if (fp) {
-            const poses: SavedPose[] = [];
-            for (let t = s0; t <= span + 1e-6; t += 1 / 60) { const k = getBakedPoseAt(t); if (k) poses.push({ t, kps: k.map((q) => ({ x: q.x, y: q.y, score: q.score, name: q.name ?? '' })) }); }
-            await saveSkeleton({ fp, start: s0, end: span, quality: aSpeed.quality, poses, savedAt: Date.now() });
-          }
-          await releaseTrackModels();
-        }
+      }
+      if (!frozen) {
+        // The finished skeleton is saved BEFORE its models are closed: the phone has closed the page right here.
+        const poses: SavedPose[] = [];
+        for (let t = s0; t <= span + 1e-6; t += 1 / 120) { const k = getBakedPoseAt(t); if (k) poses.push({ t, kps: k.map((q) => ({ x: q.x, y: q.y, score: q.score, name: q.name ?? '' })) }); }
+        if (spec && poses.length > 1 && !job?.skeleton) await saveFinishedSkeleton(spec, poses);
       }
       poseAt = frozen ? null : getBakedPoseAt;
     }
-    const chosen = lock?.box ? { x: (lock.box.x0 + lock.box.x1) / 2, y: (lock.box.y0 + lock.box.y1) / 2 } : null;
-    return { poseAt, frozen, player: playerTap ?? chosen };
-  }, [section, aSpeed, playerTap, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, playerCheck.check, fingerprint, getDuration]);
+    let poses: PoseSample[] | null = null;
+    if (frozen && videoSrc) {
+      const label = `Skeleton (while the video plays, ${aSpeed.label})…`;
+      setProgress({ label, frac: 0 });
+      const book = spec ? await PlayedBook.open<PoseSample>(jobKey(spec), 'playback') : null;
+      if (book?.saved.list.length) setResumed(true);
+      if (job?.playback && book?.saved.list.length) poses = finishPlayedSkeleton(book.saved.list);
+      else {
+        poses = await readPlaybackSkeleton(videoSrc, section, {
+          signal, quality: aSpeed.quality, rate: aSpeed.rate, player: playerTap ?? chosenOf(lock), saved: book?.saved.list,
+          onFrac: (frac) => setProgress({ label, frac }), onRead: (list) => { void book?.add(list, []); },
+        });
+        await book?.add([], []); // everything is written
+        if (spec) await noteJob(spec, { playback: true });
+      }
+    }
+    // The skeleton is stored now: its models make room for the ball (their worker ends, or they are closed in the page).
+    if (!fresh) { recordStage('AI Analytics: skeleton saved, freeing its memory'); await releaseTrackModels(); }
+    return answer(poseAt, frozen, playerTap ?? chosenOf(lock), poses);
+  }, [videoSrc, section, aSpeed, playerTap, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, playerCheck.check, fingerprint, getDuration, getPage]);
 
   const analyze = useCallback(async (signal: AbortSignal) => {
     if (!videoSrc) throw new Error('Load a video file first.');
-    const { poseAt, frozen, player } = await skeletonPass(signal);
+    const { poseAt, frozen, player, poses, spec, job } = await skeletonPass(signal);
     let cameraMoves = false;
     if (tryFeature('court') && !getAiAnalytics().court.marks.length) {
       setProgress({ label: 'Looking for the court…', frac: 0 });
-      const { marks, moves } = await courtOfClip(videoSrc, section, signal).catch(() => ({ marks: null, moves: false }));
+      const court = job?.court ?? await courtOfClip(videoSrc, section, signal).catch(() => ({ marks: null, moves: false })), { marks, moves } = court;
       cameraMoves = moves;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      if (spec && !job?.court) await noteJob(spec, { court });
       const now = getAiAnalytics();
       if (marks && !now.court.marks.length && calibrateCamera(marks)) {
         rememberPlaced(marks, videoSrc);
         setAiAnalytics({ court: { ...now.court, marks }, options: { ...now.options, placementMap: true } });
       }
     }
+    const ball = spec ? await PlayedBook.open<BallFrame>(jobKey(spec), 'ball') : null;
+    if (ball?.saved.list.length) setResumed(true);
     const r = await runAnalysis(videoSrc, section, {
-      signal, player, rate: aSpeed.rate, poseAt, skeletonQuality: aSpeed.quality,
-      onProgress: (p: AnalysisProgress) => setProgress({ label: `${p.stage === 'Analyzing' ? `Finding the ball${frozen ? ' and the skeleton' : ''} (${p.rate}× speed)` : p.stage}`, frac: p.frac }),
+      signal, player, rate: aSpeed.rate, poseAt, poses, skeletonQuality: aSpeed.quality,
+      saved: ball?.saved.list.length ? { frames: ball.saved.list, cuts: ball.saved.cuts, done: job?.ball === true } : undefined,
+      onRead: (list, cuts) => { void ball?.add(list, cuts); },
+      onReadAll: async () => { await ball?.add([], []); if (spec) await noteJob(spec, { ball: true }); },
+      onProgress: (p: AnalysisProgress) => setProgress({ label: `${p.stage === 'Analyzing' ? `Finding the ball (${p.rate}× speed)` : p.stage}`, frac: p.frac }),
     });
     const out: typeof r = frozen ? { ...r, skeletonFromPlayback: true } : r;
     if (cameraMoves && !getAiAnalytics().court.marks.length) {
@@ -445,10 +489,10 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     }
     setAiAnalytics({ result: out });
     recordStage('AI Analytics: analysis finished, saving it');
-    const fp = await fingerprint().catch(() => null), court = getAiAnalytics().court;
-    if (fp) await saveLastAnalysis({ fp, result: out, marks: court.marks, slowFactor: court.slowFactor, savedAt: Date.now() });
+    const court = getAiAnalytics().court;
+    if (spec) await saveLastAnalysis({ fp: spec.fp, result: out, marks: court.marks, slowFactor: court.slowFactor, savedAt: Date.now() });
     setSaved(null);
-    await clearSkeleton(); // finished: the next Analyze takes its own skeleton again
+    if (spec) await forgetJob(jobKey(spec)); // finished and saved whole: the pieces are not needed, the next Analyze starts afresh
     return out;
   }, [videoSrc, section, playerTap, aSpeed, runAiTrack, cancelAiTrack, isRangeBaked, getBakedPoseAt, samplePicture, dropAiTrack, skeletonPass, fingerprint]);
 
@@ -457,8 +501,38 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     const ac = new AbortController(); abortRef.current = ac;
     setError(null); setPhase('analyzing');
     try { await analyze(ac.signal); setPhase('idle'); }
-    catch (e) { if (ac.signal.aborted) { setPhase('idle'); return; } setError(e instanceof Error ? e.message : 'Analysis failed.'); setPhase('error'); }
+    catch (e) { if (ac.signal.aborted) { setPhase('idle'); await dropHalfSkeleton(); return; } setError(e instanceof Error ? e.message : 'Analysis failed.'); setPhase('error'); }
   };
+  /** Cancelled by the coach during the skeleton (the wrong player, say): the next Analyze asks again. Finished steps stay. */
+  const dropHalfSkeleton = async () => {
+    const spec = specRef.current, job = spec && await loadJob(jobKey(spec));
+    if (spec && job && !job.skeleton && !job.playback) await forgetJob(jobKey(spec));
+  };
+  /** "Start again instead": forget what was kept and take every step anew. */
+  const startAgain = async () => {
+    abortRef.current?.abort();
+    const spec = specRef.current;
+    if (spec) await forgetJob(jobKey(spec));
+    bakedRef.current = null;
+    if (spec) dropAiTrack?.(section.start ?? 0, section.end);
+    setResumed(false); setAgain(true);
+  };
+  const [again, setAgain] = useState(false);
+  useEffect(() => { if (again && !busy) { setAgain(false); void onAnalyze(); } }); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Carry on" after the phone closed the page: the coach's choices first, then Analyze (or the finished analysis, if it was done).
+  const carried = useRef<SavedSettings | null>(null);
+  useEffect(() => {
+    if (!carryOn || !videoSrc || busy || carried.current === carryOn) return;
+    carried.current = carryOn;
+    setASpeed(ANALYZE_SPEEDS.find((q) => q.label === carryOn.speed) ?? ANALYZE_SPEEDS[1]);
+    setPlayerTap(carryOn.tap);
+    setAiAnalytics({ options: carryOn.options, court: carryOn.court, manual: carryOn.manual });
+    onCarriedOn?.();
+    void (async () => {
+      const fp = await fingerprint().catch(() => null), done = fp ? await loadLastAnalysis(fp) : null, open = fp ? await unfinishedJob(fp) : null;
+      if (done && !open) { setAiAnalytics({ result: done.result, court: carryOn.court.marks.length ? carryOn.court : { marks: done.marks, slowFactor: done.slowFactor } }); setSaved(null); } else setAgain(true);
+    })();
+  }, [carryOn, videoSrc, busy, fingerprint, onCarriedOn]);
 
   /** I5: one button — analyse the section when needed, then render the video with the effects. */
   const onGenerate = async () => {
@@ -620,7 +694,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
         sub={pickingPlayer ? 'tap the player who is hitting, on the picture' : playerTap ? `the one you tapped${result ? ' · press Analyze again' : ''}` : 'nearest the camera · tap to choose'}
         disabled={busy} onPress={() => { if (pickingPlayer) { setPickingPlayer(false); return; } onPause(); setFixMode(null); setPickingPlayer(true); }} />
       {playerCheck.bar}
-      {resumed && showLabels && <p role="status" data-testid="aa-resumed" style={note}>Using the skeleton saved before the page restarted: straight to the ball.</p>}
+      {resumed && showLabels && <p role="status" data-testid="aa-resumed" style={note}>Carrying on from what was saved before.{' '}<button type="button" data-testid="aa-start-again" onClick={() => void startAgain()} style={{ border: 'none', background: 'none', padding: '6px 0', font: 'inherit', color: 'var(--cl-accent)', textDecoration: 'underline', cursor: 'pointer' }}>Start again instead</button></p>}
       {!busy && !result && saved && <AaRow sl={showLabels} testId="aa-restore" icon={<Download size={18} />} label="Bring back your last analysis" accent sub="of this same video, no waiting" onPress={restore} />}
       {busy && <AaRow sl={showLabels} testId="aa-cancel" icon={<X size={18} />} label="Cancel" onPress={cancel} />}
       {busy && (
