@@ -48,3 +48,26 @@ export function TrialCta({ heading = 'Try it on your own clip' }: { heading?: st
     </aside>
   );
 }
+
+/** Where an article's "hire a coach" links go: the video analysis packages on the founder's profile. */
+export const COACH_ANALYSIS_PATH = '/coach/vinbaccelli#video-analysis';
+
+/** One line part-way through an article, so a reader can act before reaching the end. */
+export function InlineCta() {
+  return (
+    <aside className="blog-inline-cta" aria-label="Try it or ask a coach">
+      Check this on your own video: <Link href={TRIAL_PATH}>try AngleMotion free for an hour</Link>, or{' '}
+      <Link href={COACH_ANALYSIS_PATH}>have a coach analyze your stroke</Link>.
+    </aside>
+  );
+}
+
+export function CoachCta() {
+  return (
+    <aside className="blog-cta" aria-label="Hire a coach">
+      <h2>Want a coach to look at it?</h2>
+      <p>Send a video of your stroke to Vin Baccelli, a PTR-certified coach, and get it analyzed frame by frame.</p>
+      <Link href={COACH_ANALYSIS_PATH} className="blog-btn">See video analysis options</Link>
+    </aside>
+  );
+}
