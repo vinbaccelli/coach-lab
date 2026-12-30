@@ -3,7 +3,7 @@ import { getLivePrices } from '@/lib/billing/livePrices';
 import { pageMetadata } from '@/lib/seo/site';
 
 export const metadata = pageMetadata({
-  title: 'Pricing – AngleMotion',
+  title: 'Plans and pricing – AngleMotion tennis video analysis',
   description: 'Three plans for players, coaches and academies. Every tool is free for one hour first: no card, no booking.',
   path: '/pricing',
 });

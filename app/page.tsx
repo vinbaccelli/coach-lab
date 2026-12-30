@@ -6,7 +6,8 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getLivePrices } from '@/lib/billing/livePrices';
 import JsonLd from '@/components/blog/JsonLd';
 import { absoluteUrl, ORGANIZATION_ID, personId, SITE_DESCRIPTION, SITE_NAME, SOFTWARE_ID, WEBSITE_ID } from '@/lib/seo/site';
-import { planFeatures } from '@/lib/seo/feeds';
+import { planFeatures, planOffers } from '@/lib/seo/feeds';
+import { TRUSTPILOT_PROFILE_URL } from '@/lib/trustpilot';
 import { getCuratedProfile } from '@/lib/coach/curated';
 import { getPublishedPosts } from '@/lib/blog/posts.server';
 
@@ -29,6 +30,7 @@ export default async function HomePage() {
 
   // Prices only for the logged-out landing (cached; lib/billing/livePrices.ts).
   if (!signedIn) {
+    const prices = await getLivePrices();
     return (
       <>
         <JsonLd
@@ -40,6 +42,7 @@ export default async function HomePage() {
               name: SITE_NAME,
               url: absoluteUrl('/'),
               logo: absoluteUrl('/logo-square-new.jpg'),
+              sameAs: [TRUSTPILOT_PROFILE_URL],
               founder: {
                 '@type': 'Person',
                 '@id': personId('vinbaccelli'),
@@ -61,11 +64,12 @@ export default async function HomePage() {
               operatingSystem: 'Web browser',
               featureList: [...planFeatures('light'), ...planFeatures('pro').map((f) => `${f} (Pro)`)],
               publisher: { '@id': ORGANIZATION_ID },
+              offers: planOffers(prices),
             },
           ]}
         />
         <LandingPage
-          prices={await getLivePrices()}
+          prices={prices}
           posts={getPublishedPosts().slice(0, 3).map(({ slug, title }) => ({ slug, title }))}
         />
       </>

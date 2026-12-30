@@ -42,6 +42,7 @@ import {
 } from '@/lib/plans';
 import { TRUSTPILOT_PROFILE_URL } from '@/lib/trustpilot';
 import TrustpilotReviewCollector from '@/components/TrustpilotReviewCollector';
+import JsonLd from '@/components/blog/JsonLd';
 
 /* ────────────────────────────────────────────────────────────────────────────
    Product screenshots.
@@ -440,6 +441,14 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
   return (
     <div className="am-root" ref={rootRef}>
       <style>{CSS}</style>
+      {/* The same questions and answers the page shows, marked up for search and AI assistants. */}
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: FAQS.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+        }}
+      />
 
       {/* ── NAV ─────────────────────────────────────────────────────────── */}
       <nav className="am-nav">
@@ -461,11 +470,11 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
       {/* ── HERO ────────────────────────────────────────────────────────── */}
       <header className="am-hero">
         <h1 className="am-display am-display-hero">
-          <span className="am-eyebrow">Tennis video analysis app</span>
+          <span className="am-eyebrow">Tennis video analysis app for coaches and players</span>
           Analyze every angle <span style={{ color: ACCENT }}>of your game.</span>
         </h1>
         <p className="am-lede">
-          Video in, report out. AngleMotion turns the footage you already have into a permanent
+          AngleMotion is a tennis video analysis app in your browser. It turns the footage you already have into a permanent
           record of a player’s development — measured, corrected by you, and kept for as
           long as they play.
         </p>

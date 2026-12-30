@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { scrubAnalyticsUrl } from '@/lib/analyticsUrl';
 import { isInstallPromptPath } from '@/lib/installPrompt';
 import { parseLead } from '@/lib/leads';
+import { planOffers } from '@/lib/seo/feeds';
+import { NO_PRICES } from '@/lib/plans';
 
 test('analytics never receives private-token addresses or stray query strings', () => {
   for (const p of ['/share/abc', '/affiliate/abc', '/agreement/abc', '/r/abc', '/players/123']) {
@@ -31,4 +33,10 @@ test('a sign-up needs a real email, consent and an empty trap field', () => {
   assert.equal(parseLead({ ...ok, website: 'spam' }), null);
   assert.equal(parseLead({ ...ok, email: 'nope' }), null);
   assert.equal(parseLead(null), null);
+});
+
+test('search offers carry the live prices and skip any that could not be read', () => {
+  assert.deepEqual(planOffers(NO_PRICES), []);
+  const offers = planOffers({ ...NO_PRICES, pro: { monthly: 34.9, yearly: null } });
+  assert.deepEqual(offers.map((o) => [o.price, o.priceCurrency]), [[34.9, 'EUR']]);
 });

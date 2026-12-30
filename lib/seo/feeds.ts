@@ -1,5 +1,5 @@
 /** RSS and llms.txt, built from the same published list as the pages, so neither can show a draft. */
-import { DEMO, PLANS } from '@/lib/plans';
+import { DEMO, PLANS, planPrice, type PlanPrices } from '@/lib/plans';
 import { absoluteUrl, SITE_NAME } from './site';
 
 export interface FeedPost {
@@ -24,6 +24,18 @@ export function rssFeed(posts: FeedPost[]): string {
 /** The features a plan adds, from the same list the pricing page shows. */
 export function planFeatures(id: 'light' | 'pro'): string[] {
   return PLANS.find((p) => p.id === id)!.features.filter((f) => !/^Everything in|AngleMotion Academy/.test(f));
+}
+
+/** schema.org offers from the live prices; a price that could not be read is left out. */
+export function planOffers(prices: PlanPrices) {
+  return PLANS.flatMap((p) =>
+    (['monthly', 'yearly'] as const).flatMap((cycle) => {
+      const price = planPrice(prices, p.id, cycle);
+      return price === null
+        ? []
+        : [{ '@type': 'Offer', name: `${p.name}, ${cycle}`, price, priceCurrency: 'EUR', url: absoluteUrl('/pricing') }];
+    }),
+  );
 }
 
 export function llmsText(posts: FeedPost[]): string {

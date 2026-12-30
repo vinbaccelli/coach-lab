@@ -3,7 +3,7 @@ import { pageMetadata } from '@/lib/seo/site';
 
 export const metadata = pageMetadata({
   title: 'Privacy Policy — AngleMotion',
-  description: 'How AngleMotion collects, uses, and protects your data.',
+  description: 'How AngleMotion, the tennis video analysis app, collects, uses and protects your data.',
   path: '/privacy',
 });
 
