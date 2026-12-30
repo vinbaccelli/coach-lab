@@ -10,13 +10,13 @@ export default function PostCard({ post, minutes }: { post: PostMeta; minutes: n
   return (
     <article className="blog-card">
       <p className="blog-meta">
-        <Link href={`/blog/category/${post.category}`}>{CATEGORIES[post.category].label}</Link>
+        <Link href={`/academy/category/${post.category}`}>{CATEGORIES[post.category].label}</Link>
         <span aria-hidden="true"> · </span>
         <time dateTime={post.date}>{formatDate(post.date)}</time>
         <span aria-hidden="true"> · </span>
         {minutes} min read
       </p>
-      <h2><Link href={`/blog/${post.slug}`}>{post.title}</Link></h2>
+      <h2><Link href={`/academy/${post.slug}`}>{post.title}</Link></h2>
       <p>{post.description}</p>
     </article>
   );

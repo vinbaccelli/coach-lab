@@ -145,6 +145,13 @@ export default function WorkspaceChrome({ children, pageLabel }: Props) {
 
         <span style={{ flex: 1, minWidth: 8 }} />
 
+        <Link
+          href="/academy"
+          style={{ fontSize: 12, fontWeight: 600, color: 'var(--cl-accent)', textDecoration: 'none', padding: '0 4px' }}
+        >
+          Academy
+        </Link>
+
         {supabase ? (
           email ? (
             <>

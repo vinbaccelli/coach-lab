@@ -28,6 +28,10 @@ const nextConfig = {
   // JSON.parse('') throws an uncaughtException, and every API route grouped
   // into that lambda returns an empty 500. Externalized, jsdom loads from
   // node_modules and spawns its worker as a real child process only if used.
+  // Title, description and canonical go in <head> for every visitor. By default Next streams them into <body> on
+  // pages rendered per request (the home page) for anything it does not list as a limited crawler, and AI crawlers
+  // such as GPTBot, ClaudeBot and PerplexityBot are not on that list.
+  htmlLimitedBots: /.*/,
   serverExternalPackages: ['jsdom', '@ybd-project/ytdl-core', 'fabric'],
   // Keep onnxruntime-node's NATIVE BINARIES out of the serverless function.
   //
@@ -51,6 +55,32 @@ const nextConfig = {
   outputFileTracingExcludes: {
     '**': ['./node_modules/onnxruntime-node/bin/**'],
   },
+  // The apex domain sends everything to `www`, the canonical host (lib/seo/site.ts). `permanent` is a 308,
+  // which keeps the method and body. The query string is carried over.
+  async redirects() {
+    // The Academy moved from /blog to /academy. On the apex these go straight to the final URL (one hop), so
+    // they must come before the catch-all apex rule.
+    const moved = [
+      ['/blog', '/academy'],
+      ['/blog/category/:category', '/academy/category/:category'],
+      ['/blog/:slug', '/academy/:slug'],
+    ];
+    const apex = [{ type: 'host', value: 'anglemotion.com' }];
+    return [
+      ...moved.map(([source, to]) => ({ source, has: apex, destination: `https://www.anglemotion.com${to}`, permanent: true })),
+      ...moved.map(([source, destination]) => ({ source, destination, permanent: true })),
+      {
+        source: '/:path*',
+        has: [{ type: 'host', value: 'anglemotion.com' }],
+        destination: 'https://www.anglemotion.com/:path*',
+        permanent: true,
+      },
+    ];
+  },
+  // Blog pages are regenerated on the server (ISR), so the Markdown files must ship with the functions.
+  outputFileTracingIncludes: {
+    '**': ['./content/blog/**/*'],
+  },
   async headers() {
     return [
       {
@@ -70,6 +100,8 @@ const nextConfig = {
         headers: [
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
           { key: 'Cross-Origin-Embedder-Policy', value: 'credentialless' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
         ],
       },
     ];

@@ -1012,3 +1012,9 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 ## 035 — Ending a worker did not give its graphics memory back
 
 **Symptom.** After the ball model's worker was ended, 810 MB of graphics memory stayed. **Cause.** The browser frees a dead worker's graphics context when it gets round to it. **Fix.** The worker drops its own context first, says so, and only then is ended; the next model waits for that. Now about 90 MB within 1.5 s. **Class.** "Closed" is not "freed": measure the process, not the object. The other way round too: 43 MB per run that "leaked" were copies kept by the test tool's network recorder, seen only by reading the memory itself and repeating in a plain browser.
+
+## A public page inside an app that locks `<body>`
+**Symptom.** Published Academy articles could not be scrolled.
+**Verified root cause.** The app-wide `body { overflow: hidden }` reaches every route; the new public layout had no scrolling box of its own, and the tests only checked that pages load (KNOWN_ISSUES 154).
+**Fix.** The layout releases the lock; a browser test scrolls to the footer.
+**Class of mistake.** "The page loads and the HTML is complete" is not "a reader can read it". Every new public page needs a scroll check at phone size.

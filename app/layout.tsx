@@ -8,25 +8,26 @@ import FloatingRecordingIndicator from '../components/FloatingRecordingIndicator
 import ReportProblemButton from '../components/ReportProblemButton';
 import ReviewPrompt from '../components/ReviewPrompt';
 import UploadTray from '../components/UploadTray';
+import SiteAnalytics from '../components/SiteAnalytics';
 import { DEFAULT_OG_IMAGE, DEFAULT_OG_IMAGE_SIZE, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from '../lib/seo/site';
 
 // Site-wide defaults. Pages override title and description; `canonical: './'`
 // makes every page point at its own URL on the canonical host (lib/seo/site.ts).
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: 'AngleMotion – Video analysis for tennis coaches',
+  title: 'Tennis video analysis app for coaches and players | AngleMotion',
   description: SITE_DESCRIPTION,
   alternates: { canonical: './' },
   openGraph: {
     type: 'website',
     siteName: SITE_NAME,
-    title: 'AngleMotion – Video analysis for tennis coaches',
+    title: 'Tennis video analysis app for coaches and players | AngleMotion',
     description: SITE_DESCRIPTION,
     images: [{ url: DEFAULT_OG_IMAGE, ...DEFAULT_OG_IMAGE_SIZE }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'AngleMotion – Video analysis for tennis coaches',
+    title: 'Tennis video analysis app for coaches and players | AngleMotion',
     description: SITE_DESCRIPTION,
     images: [DEFAULT_OG_IMAGE],
   },
@@ -97,6 +98,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ReportProblemButton />
         <ReviewPrompt />
         <UploadTray />
+        <SiteAnalytics />
       </body>
     </html>
   );

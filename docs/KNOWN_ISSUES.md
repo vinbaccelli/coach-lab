@@ -2726,6 +2726,8 @@ So RTMPose adds about 160–190 MB resident here. It is never released while AI 
 
 **Severity.** Medium (SEO), mitigated by canonicals.
 
+**Update 2026-12-26.** (The Academy move adds host-matched `/blog` rules ahead of the catch-all so the apex redirects in one hop.) Fixed in code, not yet checked in production: a host-matched 308 in `next.config.js` `redirects()` sends every apex path to `www` (the statement above that code cannot do this was wrong). Vercel → Domains must not redirect `www` to the apex.
+
 ## 087 — The coach profile offers a €10 credit for 5-star reviews
 
 **Found:** 2026-11-18, SEO audit (the offer is in `lib/coach/curated/vinbaccelli.ts`, block `review-bonus`, and in the profile menu).
@@ -3292,3 +3294,15 @@ AI Track asks, Analyze did not. It now does when the skeleton is on and the sele
 ## 153 — AI Analytics on a phone: the included data column was in the video but not to be seen on the picture (FIXED)
 
 **Symptom.** iPhone: "Include the data column" switched on, nothing to drag on the picture; the generated video had it. **Cause.** The column was drawn at the left of the picture, under the open menu (menu 195 px wide, column at 65 to 145 px). Also, its × hid it on the picture but not in the video. **Fix.** Switching it on folds the menu on a phone and says what to do; the × also switches it off in AI Analytics; a column that goes into the video is always shown. Checked in a phone-size test browser.
+
+---
+
+## 154 — Academy pages could not be scrolled (every phone and computer) — FIXED
+
+**Symptom.** A published article on www.anglemotion.com could not be scrolled on an iPhone.
+
+**Root cause (measured).** `app/globals.css` locks the page for the app (`body { overflow: hidden; height: 100dvh }`). `/privacy`, `/terms`, `/coaches` and the affiliate pages bring their own scrolling box; the Academy layout did not, so `/academy`, its categories and every article showed one screen only, at 390×664 and 1280×720 alike.
+
+**Fix.** `app/academy/blog.css` releases the lock while an Academy page is shown (`body:has(.blog-shell)`), so the document scrolls. Covered by two tests in `smoke/smoke.spec.ts` that failed before the fix. Checked in Chromium at iPhone size only, not in Safari on a device.
+
+**Also fixed in the same change.** On the home page, title, description and canonical were streamed into `<body>` for crawlers such as GPTBot, ClaudeBot and PerplexityBot (`htmlLimitedBots` in `next.config.js`).

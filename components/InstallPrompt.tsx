@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { isInstallPromptPath } from '@/lib/installPrompt';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -15,6 +17,7 @@ export default function InstallPrompt() {
   const [showAndroid, setShowAndroid] = useState(false);
   const [showIOS, setShowIOS]         = useState(false);
   const bannerRef = useRef<HTMLDivElement | null>(null);
+  const allowed = isInstallPromptPath(usePathname() ?? '/');
 
   useEffect(() => {
     const isIOS =
@@ -38,7 +41,7 @@ export default function InstallPrompt() {
 
   useEffect(() => {
     const el = bannerRef.current;
-    if (!el || (!showAndroid && !showIOS)) {
+    if (!el || !allowed || (!showAndroid && !showIOS)) {
       document.documentElement.style.removeProperty('--anglemotion-install-banner-height');
       return;
     }
@@ -61,7 +64,7 @@ export default function InstallPrompt() {
       window.removeEventListener('resize', apply);
       document.documentElement.style.removeProperty('--anglemotion-install-banner-height');
     };
-  }, [showAndroid, showIOS]);
+  }, [showAndroid, showIOS, allowed]);
 
   const handleAndroidInstall = async () => {
     if (!deferredPrompt) return;
@@ -82,12 +85,13 @@ export default function InstallPrompt() {
     setShowIOS(false);
   };
 
-  if (!showAndroid && !showIOS) return null;
+  if (!allowed || (!showAndroid && !showIOS)) return null;
 
   return (
     <div
       ref={bannerRef}
       role="dialog"
+      aria-label="Install AngleMotion"
       aria-live="polite"
       style={{
         position: 'fixed',
@@ -100,9 +104,8 @@ export default function InstallPrompt() {
       }}
     >
       <div className="bg-white/90 backdrop-blur-xl rounded-2xl shadow-xl border border-gray-200 p-4 flex items-start gap-3">
-        <div className="shrink-0 w-10 h-10 rounded-xl bg-[var(--cl-accent)] flex items-center justify-center text-white text-lg font-bold">
-          CL
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/icons/apple-touch-icon.png" alt="" width={40} height={40} className="shrink-0 w-10 h-10 rounded-xl" />
 
         <div className="flex-1 min-w-0">
           {showAndroid ? (

@@ -4,6 +4,7 @@ description: Load a clip, switch on the skeleton, measure joint angles and mark 
 date: 2026-11-19
 category: tutorials
 author: Vin Baccelli
+related: stop-hitting-down-the-line-all-the-time
 draft: false
 ---
 

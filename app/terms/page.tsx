@@ -3,7 +3,7 @@ import { pageMetadata } from '@/lib/seo/site';
 
 export const metadata = pageMetadata({
   title: 'Terms of Service — AngleMotion',
-  description: 'Terms of service for the AngleMotion coaching platform.',
+  description: 'Terms of service for AngleMotion, the tennis video analysis app for coaches and players.',
   path: '/terms',
 });
 

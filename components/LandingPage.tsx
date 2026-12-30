@@ -42,6 +42,7 @@ import {
 } from '@/lib/plans';
 import { TRUSTPILOT_PROFILE_URL } from '@/lib/trustpilot';
 import TrustpilotReviewCollector from '@/components/TrustpilotReviewCollector';
+import JsonLd from '@/components/blog/JsonLd';
 
 /* ────────────────────────────────────────────────────────────────────────────
    Product screenshots.
@@ -61,9 +62,9 @@ const SHOT_DIR = '/marketing/landing/web';
 type Shot = { src: string; width: number; height: number; alt: string; caption?: string };
 
 /**
- * A looping GIF with a still twin. Visitors who asked for reduced motion get the
- * still (a <picture> source on the media query — no script, so it holds before
- * hydration too), the same rule the Motion Layer clip follows.
+ * A looping screen capture with a still twin used as its poster. Visitors who
+ * asked for reduced motion see the still behind controls, the same rule the
+ * Motion Layer clip follows.
  */
 type AnimatedShot = { src: string; still: string; width: number; height: number; alt: string };
 
@@ -152,7 +153,7 @@ const ENTRIES: Entry[] = [
     // through a whole forehand, then snapshot frames with shoulder and hip
     // angle arrows. Native capture width is 390px, so it is not upscaled.
     animated: {
-      src: `${SHOT_DIR}/skeleton-track.gif`,
+      src: `${SHOT_DIR}/skeleton-track.mp4`,
       still: `${SHOT_DIR}/skeleton-track-still.webp`,
       width: 390,
       height: 296,
@@ -329,6 +330,38 @@ function buildFaqs(prices: PlanPrices) {
    Page
    ──────────────────────────────────────────────────────────────────────────── */
 
+/** Plays a muted looping clip, unless the visitor asked for reduced motion (then it waits behind controls). */
+function useAutoPlayUnlessReduced(ref: React.RefObject<HTMLVideoElement | null>) {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setReduced(prefersReduced);
+    if (!prefersReduced) ref.current?.play().catch(() => { /* autoplay refused: the clip shows its first frame */ });
+  }, [ref]);
+  return reduced;
+}
+
+/** A looping screen capture: a small video, with its still as the poster. */
+function ScreenCaptureClip({ clip }: { clip: AnimatedShot }) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  const reduced = useAutoPlayUnlessReduced(ref);
+  return (
+    <video
+      ref={ref}
+      src={clip.src}
+      poster={clip.still}
+      width={clip.width}
+      height={clip.height}
+      muted
+      loop
+      playsInline
+      preload="none"
+      controls={reduced}
+      aria-label={clip.alt}
+    />
+  );
+}
+
 /**
  * The Motion Layer clip. It plays on its own, muted and looping, like the
  * still it replaces — unless the visitor asked for reduced motion, in which
@@ -336,12 +369,7 @@ function buildFaqs(prices: PlanPrices) {
  */
 function MotionLayerClip() {
   const ref = useRef<HTMLVideoElement | null>(null);
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    setReduced(prefersReduced);
-    if (!prefersReduced) ref.current?.play().catch(() => { /* autoplay refused: controls stay off, clip shows its first frame */ });
-  }, []);
+  const reduced = useAutoPlayUnlessReduced(ref);
   return (
     <video
       ref={ref}
@@ -359,7 +387,7 @@ function MotionLayerClip() {
   );
 }
 
-export default function LandingPage({ prices }: { prices: PlanPrices }) {
+export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices; posts?: { slug: string; title: string }[] }) {
   const FAQS = buildFaqs(prices);
   const maxSaving = maxYearlySavingsPct(prices);
   const [annual, setAnnual] = useState(true);
@@ -413,6 +441,14 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
   return (
     <div className="am-root" ref={rootRef}>
       <style>{CSS}</style>
+      {/* The same questions and answers the page shows, marked up for search and AI assistants. */}
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: FAQS.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+        }}
+      />
 
       {/* ── NAV ─────────────────────────────────────────────────────────── */}
       <nav className="am-nav">
@@ -424,20 +460,21 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
         </div>
         <div className="am-nav-links">
           <a href="#season" className="am-navlink">How it works</a>
-          <a href="#academy" className="am-navlink">Academy</a>
-          <a href="#pricing" className="am-navlink">Pricing</a>
+          <a href="/academy" className="am-navlink am-navlink-keep">Academy</a>
+          <a href="#pricing" className="am-navlink am-navlink-pricing">Pricing</a>
           <Link href="/login" className="am-navlink am-navlink-strong">Sign in</Link>
-          <Link href="/login" className="am-btn am-btn-sm">Start free</Link>
+          <Link href="/login" className="am-btn am-btn-sm am-nav-cta">Start free</Link>
         </div>
       </nav>
 
       {/* ── HERO ────────────────────────────────────────────────────────── */}
       <header className="am-hero">
         <h1 className="am-display am-display-hero">
+          <span className="am-eyebrow">Tennis video analysis app for coaches and players</span>
           Analyze every angle <span style={{ color: ACCENT }}>of your game.</span>
         </h1>
         <p className="am-lede">
-          Video in, report out. AngleMotion turns the footage you already have into a permanent
+          AngleMotion is a tennis video analysis app in your browser. It turns the footage you already have into a permanent
           record of a player’s development — measured, corrected by you, and kept for as
           long as they play.
         </p>
@@ -494,18 +531,7 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
                 {clip && <MotionLayerClip />}
                 {animated && (
                   <figure className="am-shot">
-                    <picture>
-                      <source media="(prefers-reduced-motion: reduce)" srcSet={animated.still} />
-                      {/* eslint-disable-next-line @next/next/no-img-element -- an animated GIF gains nothing from the optimizer */}
-                      <img
-                        src={animated.src}
-                        width={animated.width}
-                        height={animated.height}
-                        alt={animated.alt}
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    </picture>
+                    <ScreenCaptureClip clip={animated} />
                   </figure>
                 )}
                 {shots?.map((shot) => (
@@ -566,7 +592,15 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
           </p>
           {/* Every paid tier: the Academy is a Light feature (lib/plans.ts,
               lib/entitlements.ts). */}
-          <p className="am-note">Included with every plan.</p>
+          <p className="am-note">Articles are free to read. The resource library and Q&amp;A come with every plan.</p>
+          <p className="am-p"><a href="/academy">Read the free articles</a></p>
+          {posts.length > 0 && (
+            <ul className="am-p">
+              {posts.map((p) => (
+                <li key={p.slug}><a href={`/academy/${p.slug}`}>{p.title}</a></li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 
@@ -663,7 +697,8 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
                   <span>{f.q}</span>
                   <ChevronDown size={18} className={`am-chev ${open ? 'is-open' : ''}`} aria-hidden="true" />
                 </button>
-                {open && <p className="am-faq-a">{f.a}</p>}
+                {/* Always in the HTML so search engines can read every answer. */}
+                <p className="am-faq-a" hidden={!open}>{f.a}</p>
               </div>
             );
           })}
@@ -698,7 +733,7 @@ export default function LandingPage({ prices }: { prices: PlanPrices }) {
         </Link>
         <nav className="am-footer-links">
           <a href="#season">How it works</a>
-          <a href="#academy">Academy</a>
+          <a href="/academy">Academy</a>
           <a href="#founder">The founder</a>
           <a href="#pricing">Pricing</a>
           <Link href="/coaches">Coaches</Link>
@@ -770,8 +805,17 @@ const CSS = `
 .am-navlink:hover { color: var(--cl-text-primary); }
 .am-navlink-strong { font-weight: 600; color: var(--cl-text-primary); }
 @media (max-width: 860px) {
-  .am-nav-links .am-navlink:not(.am-navlink-strong) { display: none; }
+  .am-nav-links .am-navlink:not(.am-navlink-strong):not(.am-navlink-keep):not(.am-navlink-pricing) { display: none; }
 }
+@media (max-width: 480px) {
+  .am-nav { gap: 8px; }
+  .am-nav-links { gap: 12px; }
+  .am-nav-links .am-navlink { white-space: nowrap; }
+  /* No room for it beside Academy; the hero's trial button is on the first screen. */
+  .am-nav-links .am-nav-cta { display: none; }
+}
+/* Very narrow phones have no room for a third link beside the logo. */
+@media (max-width: 359px) { .am-nav-links .am-navlink-pricing { display: none; } }
 
 /* BUTTONS */
 .am-btn {
@@ -838,6 +882,7 @@ const CSS = `
 .am-center-row { justify-content: center; }
 
 /* HERO */
+.am-eyebrow { display: block; margin-bottom: 18px; font-size: 17px; line-height: 1.3; letter-spacing: -0.01em; font-weight: 700; color: var(--cl-text-secondary); }
 .am-hero { padding: clamp(48px, 7vw, 92px) var(--am-gutter) clamp(44px, 7vw, 84px); max-width: var(--am-max); margin: 0 auto; }
 .am-cta-row { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .am-facts {
@@ -859,7 +904,7 @@ const CSS = `
   margin: 0; border: 1px solid var(--cl-border); border-radius: 12px; overflow: hidden;
   background: #fff;
 }
-.am-shot img { display: block; width: 100%; height: auto; }
+.am-shot img, .am-shot video { display: block; width: 100%; height: auto; }
 .am-shot-caption {
   padding: 10px 14px; border-top: 1px solid var(--cl-border-subtle);
   font-size: 13px; line-height: 1.45; color: var(--cl-text-secondary);
@@ -921,14 +966,16 @@ const CSS = `
 }
 @media (max-width: 900px) {
   .am-step { grid-template-columns: 44px minmax(0, 1fr); }
-  .am-step-shot { grid-column: 2 / -1; }
+  /* The season above already shows these screens: on a phone the six steps stay a short list. */
+  .am-step-shot { display: none; }
+  .am-step { padding: 16px 0; }
 }
 .am-step:first-child { border-top: none; }
 .am-step-n { font-size: 13px; font-weight: 700; color: var(--cl-accent); letter-spacing: 0.08em; padding-top: 4px; }
 .am-step-t { margin: 0 0 8px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }
 
 /* ACADEMY */
-.am-academy { }
+.am-academy a { color: #007AFF; text-decoration: underline; text-underline-offset: 3px; }
 
 /* FOUNDER REVIEWS
    Ruled cells rather than floating cards: the spine's own language, and it
@@ -957,6 +1004,17 @@ const CSS = `
 }
 .am-review-cta { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .am-review-cta .am-note { margin-top: 12px; }
+
+/* Phone: the reviews are swiped sideways and the season's pictures are smaller, so prices come sooner. */
+@media (max-width: 700px) {
+  .am-reviews { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 16px; margin-bottom: 24px; }
+  .am-review { flex: 0 0 84%; scroll-snap-align: start; }
+  .am-entry { padding-top: 28px; padding-bottom: 28px; }
+  .am-entry-figure:not(.am-entry-figure-clip) { flex-direction: row; overflow-x: auto; scroll-snap-type: x mandatory; }
+  .am-entry-figure:not(.am-entry-figure-clip) .am-shot { flex: 0 0 100%; align-self: flex-start; scroll-snap-align: start; }
+  .am-entry-figure:not(.am-entry-figure-clip) .am-shot:not(:only-child) { flex-basis: 88%; }
+  .am-clip { max-width: 200px; }
+}
 
 /* PRICING */
 .am-toggle {
