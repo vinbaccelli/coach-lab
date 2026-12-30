@@ -9,7 +9,7 @@ stays below it with the full models: same models, same input size, same number o
 3. **Skeleton**, in its own worker. Every raw answer of the model is written to a journal every few seconds. At the end the finished skeleton is saved,
    THEN the worker gives back its graphics memory and ends, and the next step waits for that.
    - If the phone shows a frozen picture (KNOWN_ISSUES 116), the skeleton is read while the video plays, as a step of its own.
-4. **Court** (`?try=court`): saved when found.
+4. **Court**: saved when found.
 5. **Ball**, in its own worker. Readings are saved every 4 s; at the end the worker ends the same way.
 6. **Result** saved whole (the last five videos). The pieces are deleted.
 7. **Generate** draws the video from saved results only: skeleton, player circle, ball trail, contacts, stats, data column, drawings. No model is loaded.

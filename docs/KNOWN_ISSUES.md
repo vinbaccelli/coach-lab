@@ -2986,12 +2986,12 @@ without them the follow takes the biggest person again (lib/analytics/followPlay
 
 **Severity:** medium — wrong player followed on clips filmed from the stands.
 
-## 128 — AI Analytics: marking the court by hand takes up to 18 taps (proposal behind a switch that is OFF)
+## 128 — AI Analytics: marking the court by hand takes up to 18 taps (FIXED: the app finds the court, on since 2026-12-30)
 
 **What.** The placement map and the net clearance need the court and net marked by hand, point by point.
-**Fix.** `lib/analytics/calibration/findCourt.ts` proposes the marks, the coach checks them (docs/COURT_FINDER_2026-12-24.md). To try it: `/analysis?try=court`.
+**Fix.** `lib/analytics/calibration/findCourt.ts` proposes the marks, the coach checks them (docs/COURT_FINDER_2026-12-24.md). On for everyone (`ENABLE_COURT_FINDER`); tried by the owner on an iPhone 14 Pro.
 **Measured.** 84 of 84 single pictures of the four clips it was made on, 0 wrong; the clip kept aside 0 of 21 sure on the blind try (right, but "not sure"), 18 of 21 after a rule for cropped clips.
-**Not checked** on a phone. Hand-held clips are followed since the second version, without net clearance.
+Hand-held clips are followed since the second version, without net clearance.
 
 ## 129 — Court marking: on an upright phone a wide clip is shown stretched (FIXED, not checked on a real phone)
 

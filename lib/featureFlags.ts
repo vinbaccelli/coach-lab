@@ -115,3 +115,10 @@ export const ENABLE_RULER_PRECISION = true;
 export const ENABLE_AUTO_SWING_PATH: boolean = false;
 export const AUTO_SWING_PATH_DEMO: boolean =
   process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_AUTO_SWING_PATH === 'demo';
+
+/**
+ * ENABLE_COURT_FINDER — AI Analytics looks for the court and the net by itself (Analyze with nothing marked, and the marking dialog);
+ * the coach checks and corrects the marks (lib/analytics/calibration/findCourt.ts, docs/COURT_FINDER_2026-12-24.md).
+ * On for everyone since 2026-12-30, owner's decision. To disable: set to false (then only /analysis?try=court has it).
+ */
+export const ENABLE_COURT_FINDER: boolean = true;

@@ -30,6 +30,7 @@ import { nextStyle, placementMapRect, placementMapWidth, statsCardRect, RING_STY
 import { rallyInsights } from '@/lib/analytics/rally';
 import { netRefFromMarks } from '@/lib/analytics/netApprox';
 import type { CanvasHandle } from '@/components/Canvas';
+import { ENABLE_COURT_FINDER } from '@/lib/featureFlags';
 import CourtMarkDialog, { type MarkFrame } from '@/components/aiAnalytics/CourtMarkDialog';
 import FixBallControls, { type FixMode } from '@/components/aiAnalytics/FixBallControls';
 import { drawFixOverlay } from '@/lib/analytics/drawFix';
@@ -69,7 +70,8 @@ const EFFECT_ICONS: Record<AiEffectKey, React.ReactNode> = {
 };
 
 /** The short line the marking opens with, per effect that needs marks. */
-const MARK_INTRO: Record<'net' | 'court', string> = {
+const MARK_INTRO: Record<'net' | 'court' | 'found', string> = {
+  found: 'The app found the court and the net. Check that the green lines and the dots lie on them, drag a dot that is off, then Save: net clearance switches on.',
   net: 'Net clearance: tap the TOP of the net at the centre, then where the net meets the floor right below it, then Save. That is enough for an approximate clearance. Anything more you can mark (post tops, court corners) makes it exact; none of it is required.',
   court: 'Ball placement map: mark at least 4 points on the court lines (corners and line ends you can see). More points, nearer the camera, make the map more accurate.',
 };
@@ -219,7 +221,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // Undo history of Fix the ball / Contact and bounce: here, not in FixBallControls, which unmounts when both are off.
   const [fixPast, setFixPast] = useState<ManualBall[]>([]);
   useEffect(() => { setFixPast([]); }, [videoSrc]);
-  const [markFor, setMarkFor] = useState<{ focus?: 'net' | 'court'; then?: AiEffectKey } | null>(null);
+  const [markFor, setMarkFor] = useState<{ focus?: 'net' | 'court'; then?: AiEffectKey; found?: boolean } | null>(null);
   const slow = court.slowFactor;
   const netOnly = useMemo(() => netRefFromMarks(court.marks), [court.marks]);
   // The analysis plus the ball positions the user placed where the tracker lost it.
@@ -459,7 +461,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if (!videoSrc) throw new Error('Load a video file first.');
     const { poseAt, frozen, player, poses, spec, job } = await skeletonPass(signal);
     let cameraMoves = false;
-    if (tryFeature('court') && !getAiAnalytics().court.marks.length) {
+    if ((ENABLE_COURT_FINDER || tryFeature('court')) && !getAiAnalytics().court.marks.length) {
       setProgress({ label: 'Looking for the court…', frac: 0 });
       const court = job?.court ?? await courtOfClip(videoSrc, section, signal).catch(() => ({ marks: null, moves: false })), { marks, moves } = court;
       cameraMoves = moves;
@@ -634,6 +636,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if (!on && !hasNeeds(e)) { setMarkFor({ focus: e.needs === 'net' ? 'net' : 'court', then: e.key }); return; }
     // Net taps already set: open them to check, Save switches the effect on.
     if (!on && e.needs === 'net' && !cal?.P && netOnly) { setMarkFor({ focus: 'net', then: e.key }); return; }
+    // Marks the app found and nobody has touched: the same, so that a wrong court is seen and corrected here.
+    if (!on && e.key === 'netClearance' && isPlaced(court.marks)) { setMarkFor({ focus: 'net', then: e.key, found: true }); return; }
     setOpt(e.key, !on);
     // Switching the skeleton on runs AI Track on the selection, so it is there before Analyze (which then reuses it).
     if (!on && e.key === 'skeleton' && !result) void onSkeleton();
@@ -671,6 +675,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     if (e.key === 'maxHeight' && st.options.maxHeight && stats && !cal?.P && stats.crossings.length < stats.shots.length) return 'mark the court: a height on every crossing';
     // The net taps are already set, so this row only switches: say where to change them (it opened nothing before).
     if (e.key === 'netClearance' && !st.options.netClearance && !cal?.P && netOnly) return 'net taps set · tap to check them';
+    if (e.key === 'netClearance' && !st.options.netClearance && isPlaced(court.marks)) return 'court found by the app · tap to check it';
     return e.hint ?? null;
   };
 
@@ -847,7 +852,7 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
 
 
       {markFor && (
-        <CourtMarkDialog getFrame={getFrame} videoSrc={videoSrc} marks={court.marks} focus={markFor.focus} intro={markFor.focus ? MARK_INTRO[markFor.focus] : undefined}
+        <CourtMarkDialog getFrame={getFrame} videoSrc={videoSrc} marks={court.marks} focus={markFor.focus} intro={markFor.found ? MARK_INTRO.found : markFor.focus ? MARK_INTRO[markFor.focus] : undefined}
           onSave={(marks) => {
             setAiAnalytics({ court: { ...court, marks } });
             const then = markFor.then;

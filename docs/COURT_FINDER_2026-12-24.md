@@ -1,6 +1,8 @@
 # The court finds itself (?try=court)
 
-Switch: `tryFeature('court')` in `components/aiAnalytics/CourtMarkDialog.tsx`. **OFF.** To try it on one device: `/analysis?try=court`, then AI Analytics → Mark court and net. While off, the dialog is as before.
+Switch: `ENABLE_COURT_FINDER` in `lib/featureFlags.ts`. **ON for everyone since 2026-12-30** (owner's decision after the iPhone test). Set to false, only `/analysis?try=court` has it and the dialog is as before.
+
+**To correct a wrong court:** switch Net clearance on. While the marks are the app's own, that opens them first; Save switches the effect on. "Court marked" opens them at any time.
 
 **What it does.** When the dialog opens with nothing marked (or on "Find the court"), the app proposes the marks of the court and the net. The coach checks the green lines, drags a dot that is off, saves. It says "Not sure" or "not found" rather than propose a wrong court.
 
