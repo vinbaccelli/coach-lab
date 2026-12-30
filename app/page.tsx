@@ -43,6 +43,7 @@ export default async function HomePage() {
               url: absoluteUrl('/'),
               logo: absoluteUrl('/logo-square-new.jpg'),
               sameAs: [TRUSTPILOT_PROFILE_URL],
+              description: SITE_DESCRIPTION,
               founder: {
                 '@type': 'Person',
                 '@id': personId('vinbaccelli'),

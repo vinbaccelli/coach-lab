@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { scrubAnalyticsUrl } from '@/lib/analyticsUrl';
 import { isInstallPromptPath } from '@/lib/installPrompt';
 import { parseLead } from '@/lib/leads';
-import { planOffers } from '@/lib/seo/feeds';
+import { llmsText, planOffers } from '@/lib/seo/feeds';
 import { NO_PRICES } from '@/lib/plans';
 
 test('analytics never receives private-token addresses or stray query strings', () => {
@@ -39,4 +39,12 @@ test('search offers carry the live prices and skip any that could not be read', 
   assert.deepEqual(planOffers(NO_PRICES), []);
   const offers = planOffers({ ...NO_PRICES, pro: { monthly: 34.9, yearly: null } });
   assert.deepEqual(offers.map((o) => [o.price, o.priceCurrency]), [[34.9, 'EUR']]);
+});
+
+test('the AI fact sheet states live prices, and no price section without them', () => {
+  assert.ok(!llmsText([]).includes('## Plans and prices'));
+  const text = llmsText([], { ...NO_PRICES, pro: { monthly: 34.9, yearly: 299 } });
+  assert.ok(text.includes('## Plans and prices'));
+  assert.ok(/- Pro: .*34\.9.*299/.test(text));
+  assert.ok(!text.includes('- Light:'));
 });

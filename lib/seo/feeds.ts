@@ -1,5 +1,6 @@
 /** RSS and llms.txt, built from the same published list as the pages, so neither can show a draft. */
-import { DEMO, PLANS, planPrice, type PlanPrices } from '@/lib/plans';
+import { DEMO, NO_PRICES, PLANS, PRICE_TAX_NOTE, formatMaybePrice, planPrice, type PlanPrices } from '@/lib/plans';
+import { getAuthor } from '@/lib/blog/authors';
 import { absoluteUrl, SITE_NAME } from './site';
 
 export interface FeedPost {
@@ -38,7 +39,20 @@ export function planOffers(prices: PlanPrices) {
   );
 }
 
-export function llmsText(posts: FeedPost[]): string {
+/** One line per plan from the live prices; a plan with no readable price is left out. */
+function priceLines(prices: PlanPrices): string[] {
+  const lines = PLANS.flatMap((p) => {
+    const monthly = planPrice(prices, p.id, 'monthly');
+    const yearly = planPrice(prices, p.id, 'yearly');
+    if (monthly === null || yearly === null) return [];
+    return [`- ${p.name}: ${formatMaybePrice(monthly)} per month, or ${formatMaybePrice(yearly)} per year. ${p.tagline}`];
+  });
+  return lines.length ? ['## Plans and prices', ...lines, PRICE_TAX_NOTE, ''] : [];
+}
+
+/** The plain-text fact sheet AI assistants read (/llms.txt). Only facts the site already states. */
+export function llmsText(posts: FeedPost[], prices: PlanPrices = NO_PRICES): string {
+  const founder = getAuthor('Vin Baccelli');
   const link = (label: string, path: string, note: string) => `- [${label}](${absoluteUrl(path)}): ${note}`;
   return [
     `# ${SITE_NAME}`,
@@ -47,6 +61,20 @@ export function llmsText(posts: FeedPost[]): string {
     '',
     `Audience: players, parents, coaches and academies. ${DEMO.note}`,
     '',
+    '## How it works',
+    '1. Upload a video from your camera roll or Google Drive. Nothing to install.',
+    '2. Step frame by frame to the moment that matters.',
+    '3. Detect the skeleton and joint angles, and correct any point by hand.',
+    '4. Measure distances with a ruler calibrated on something of known size, such as a racket.',
+    '5. Save screenshots and notes to the player’s profile. Recording, Motion Layer composites and YouTube upload are on Pro and Academy.',
+    '',
+    '## Questions people ask',
+    '- Does the AI replace the coach? No. Every point and angle the AI detects can be edited.',
+    '- Do I need special hardware or an iPhone? No. It runs in a web browser.',
+    '- Does it work with SwingVision? The Match Decoder reads SwingVision screenshots (Pro and Academy).',
+    '',
+    ...(founder ? ['## Who makes it', founder.bio, ''] : []),
+    ...priceLines(prices),
     '## Features',
     ...planFeatures('light').map((f) => `- ${f}`),
     ...planFeatures('pro').map((f) => `- ${f} (Pro)`),
