@@ -186,7 +186,7 @@ export const PLANS: Plan[] = [
  */
 export const DEMO = {
   label: 'Test it free for an hour',
-  note: 'Sign in with Google and use every tool free for one hour — no card, no booking.',
+  note: 'Sign in with Google and use every tool free for 60 minutes, counted from when you first open the analysis screen. No card, no booking.',
   /** Routes to Google sign-in, then straight into the app for the trial hour. */
   url: '/login?redirect=/analysis',
 };

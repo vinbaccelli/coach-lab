@@ -3,7 +3,7 @@ import { pageMetadata } from '@/lib/seo/site';
 
 export const metadata = pageMetadata({
   title: 'Privacy Policy — AngleMotion',
-  description: 'How AngleMotion collects, uses, and protects your data.',
+  description: 'How AngleMotion, the tennis video analysis app, collects, uses and protects your data.',
   path: '/privacy',
 });
 
@@ -46,7 +46,7 @@ export default function PrivacyPage() {
 
       <main style={{ maxWidth: 760, margin: '0 auto', padding: '48px 20px 80px', lineHeight: 1.65 }}>
         <h1 style={{ fontSize: 32, fontWeight: 900, letterSpacing: -0.5, margin: '0 0 6px' }}>Privacy Policy</h1>
-        <p style={{ color: 'rgba(255,255,255,0.55)', fontSize: 13, margin: '0 0 36px' }}>Last updated: November 30, 2026</p>
+        <p style={{ color: 'rgba(255,255,255,0.55)', fontSize: 13, margin: '0 0 36px' }}>Last updated: December 29, 2026</p>
 
         <Section title="Who we are">
           AngleMotion (&ldquo;we&rdquo;, &ldquo;us&rdquo;) is a video-analysis platform for tennis coaches, available at{' '}
@@ -66,6 +66,8 @@ export default function PrivacyPage() {
             <li><strong>Content you create:</strong> player profiles, notes, measurements, and analysis screenshots you choose to save are stored in our database (hosted by Supabase) so you can access them across devices.</li>
             <li><strong>Payment information:</strong> subscriptions are processed by Stripe. We never see or store your card details — we only store your subscription status.</li>
             <li><strong>Technical basics:</strong> authentication cookies to keep you signed in. We do not run third-party advertising.</li>
+            <li><strong>Visitor statistics:</strong> our host, Vercel, counts page views (page address, referring site, country, device and browser type) without cookies. Private links are not counted.</li>
+            <li><strong>Email updates:</strong> if you type your email in the sign-up box on an Academy article and tick the box, we keep it, with your name if given, the article and the date, in our contact list to send you tennis tips and AngleMotion news. Ask us to remove you at any time.</li>
           </ul>
         </Section>
 
