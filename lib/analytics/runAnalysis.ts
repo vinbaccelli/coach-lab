@@ -359,6 +359,9 @@ export async function runAnalysis(
     let k = 0;
     let shots = detectShots(poses, tracked, { videoW: vw }).map((sh) => ({ ...sh, n: sh.ballConfirmed ? ++k : 0 }));
     let heard: { contacts: Contact[]; rallies: Rally[] } | null = null, noSound: string | null = null;
+    // The ball net is done: freed before the last step.
+    const heatTook = heat ? Math.round(heatMs) : null;
+    heat?.dispose(); heat = null;
     if (SOUND_HITS_ON || tryFeature('sound') || tryFeature('players')) { // both players: the far player's hits are only in the sound
       report({ frac: 1, rate: RATES[rateIdx], stage: 'Listening for the hits…' });
       const sound = await listen(src, secStart, stoppedEarly ? lastT : secEnd, { signal: opts.signal });
@@ -382,7 +385,7 @@ export async function runAnalysis(
       start: secStart, end: stoppedEarly ? (frames[frames.length - 1]?.t ?? secStart) : Number.isFinite(secEnd) ? secEnd : (frames[frames.length - 1]?.t ?? secStart),
       frames, poses, fps, w: vw, h: vh, ball, shots,
       cuts: [...cutFinder.cuts],
-      ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly, heatMs: heat ? Math.round(heatMs) : null,
+      ms: performance.now() - t0, rate: RATES[rateIdx], cameraMoves, poseMs: poseN ? poseMsSum / poseN : 0, stoppedEarly, heatMs: heatTook,
       ...(heard ? { contacts: heard.contacts, rallies: heard.rallies } : {}),
       ...(noSound ? { noSound } : {}),
     };

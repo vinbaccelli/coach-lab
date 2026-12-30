@@ -18,7 +18,7 @@ import { angleDifferenceDeg } from '@/lib/drawingTools';
 import { runAiUndo } from '@/lib/analytics/store';
 import {
   AI_TRACK_USE_LOCK, MAX_TRACK_POSES, TRACK_GAP_SPLIT_SEC, followStep, inSection, lockForPass, matchAtLock,
-  passPlan, poseBox, startFollow, type FollowState,
+  passPlan, poseBox, startFollow, type FollowState, type LockTarget,
 } from '@/lib/aiTrackLock';
 import { seekWaitOver, SEEK_PAINT_MS, SEEK_POLL_MS } from '@/lib/trackSeek';
 import { ERASER_SIZE_DEFAULT } from '@/lib/eraser';
@@ -1444,6 +1444,31 @@ function Home() {
   // AI Analytics panel hooks (stable identities so the panel's effects do not re-run every render).
   const getMainVideoTime = useCallback(() => videoRef.current?.currentTime ?? 0, []);
   const seekMainVideoPaused = useCallback((t: number) => { videoRef.current?.pause(); void seekVideoTo(t); }, [seekVideoTo]);
+  /** The people on the picture at `t` (on a crop around `around` first): AI Analytics asks which one is the player. */
+  const findPlayersForAnalytics = useCallback(async (t: number, quality: TrackQuality, around?: { x: number; y: number }) => {
+    const v = videoRef.current;
+    const none = { t, people: [], available: true, w: v?.videoWidth || 1, h: v?.videoHeight || 1 };
+    if (!v) return none;
+    v.pause();
+    await seekVideoTo(t);
+    await new Promise((r) => setTimeout(r, 200)); // the picture of that time is painted
+    const mp = await import('@/lib/mediapipePose');
+    let people: Array<Array<{ x: number; y: number; score: number; name: string }>> = [];
+    const keep = (c: typeof people) => { people = c; return -1; };
+    // Around the tap, else the whole picture; a player small in a wide shot is missed there, so parts of the court are
+    // then looked at closer, nearest first (measured on a stadium clip: nobody on the whole picture).
+    const W = v.videoWidth, H = v.videoHeight;
+    const boxes = around ? [{ cx: around.x, cy: around.y, side: 0.45 * H }]
+      : [null, ...[[0.5, 0.7], [0.28, 0.7], [0.72, 0.7], [0.5, 0.45]].map(([x, y]) => ({ cx: x * W, cy: y * H, side: 0.55 * H }))];
+    let available = true;
+    for (const box of boxes) {
+      people = [];
+      available = (await mp.detectLockedPoseInCrop(v, mp.TRACK_QUALITY[quality], MAX_TRACK_POSES, keep, box).catch(() => ({ available: false }))).available;
+      if (people.length || !available) break;
+    }
+    return { ...none, t: v.currentTime, people, available };
+  }, [seekVideoTo]);
+
   /** A still of the main video's current frame (at most 1600 px wide) for marking the court (AI Analytics). */
   const getMainVideoFrame = useCallback(() => {
     const v = videoRef.current;
@@ -1754,7 +1779,7 @@ function Home() {
    * samples baked (0 = failed or cancelled — already-baked sections are left
    * untouched either way). Caller owns the precisionTrackState UI.
    */
-  const runPrecisionPass = useCallback(async (start: number, end: number, quality: TrackQuality = 'balanced', engineByAvailability = false, onFrac?: (frac: number) => void): Promise<number> => {
+  const runPrecisionPass = useCallback(async (start: number, end: number, quality: TrackQuality = 'balanced', engineByAvailability = false, onFrac?: (frac: number) => void, chosen: LockTarget | null = null): Promise<number> => {
     const v = videoRef.current;
     if (!v) return 0;
     const originalRate = v.playbackRate || 1;
@@ -1827,7 +1852,7 @@ function Home() {
       if (tryFeature('skeleton')) {
         const { ownSkeletonPass } = await import('@/lib/ownSkeleton/pass');
         setProcessingStatus('AI Track: starting our own skeleton…');
-        const lock = lockForPass(AI_TRACK_USE_LOCK, skeletonLockedRef.current, canvasRef.current?.getLockTarget?.() ?? null), t0 = performance.now();
+        const lock = chosen ?? lockForPass(AI_TRACK_USE_LOCK, skeletonLockedRef.current, canvasRef.current?.getLockTarget?.() ?? null), t0 = performance.now();
         const own = await ownSkeletonPass({
           video: v, start, end, fps: 60, lock, // the joining over time was made at 60 pictures a second; at 30 it loses fast arms
           seek: async (t) => tagFor(await seekTo(t), t), stopped: () => precisionAbortRef.current,
@@ -1865,7 +1890,7 @@ function Home() {
       // `lock` is null and everything below runs exactly as before.
       passFinalRef.current = null;
       lockNoteRef.current = null;
-      const lockWanted = lockForPass(AI_TRACK_USE_LOCK, skeletonLockedRef.current, canvasRef.current?.getLockTarget?.() ?? null);
+      const lockWanted = chosen ?? lockForPass(AI_TRACK_USE_LOCK, skeletonLockedRef.current, canvasRef.current?.getLockTarget?.() ?? null);
       const lock = useMediaPipe ? lockWanted : null;
       if (lockWanted && !useMediaPipe) {
         // MoveNet fallback does not follow the lock (decision P7): say so, keep today's behaviour.
@@ -1901,6 +1926,8 @@ function Home() {
           seedOthers = c.filter((_, j) => j !== i).map((k) => poseBox(k)).filter((b): b is NonNullable<typeof b> => !!b);
           return i;
         });
+        // AI Analytics' player check found the player closer than the whole picture shows them: start from that skeleton.
+        if (!first.pose && chosen?.kps && first.available) first.pose = chosen.kps as NonNullable<typeof first.pose>;
         const seedBox = poseBox(first.pose);
         if (!first.pose || !seedBox) {
           canvasRef.current?.discardBakeCapture?.();
@@ -2036,11 +2063,11 @@ function Home() {
    * Metrics export's skeleton analysis both go through here (KNOWN_ISSUES 061).
    * Resolves to the poses kept (0 when cancelled or none were found).
    */
-  const runAiTrackRange = useCallback(async (start: number, end: number, quality: TrackQuality, engineByAvailability = false, onFrac?: (frac: number) => void): Promise<number> => {
+  const runAiTrackRange = useCallback(async (start: number, end: number, quality: TrackQuality, engineByAvailability = false, onFrac?: (frac: number) => void, chosen: LockTarget | null = null): Promise<number> => {
     precisionAbortRef.current = false;
     setPrecisionTrackState('running');
     try {
-      const kept = await runPrecisionPass(start, end, quality, engineByAvailability, onFrac);
+      const kept = await runPrecisionPass(start, end, quality, engineByAvailability, onFrac, chosen);
       // Foot Lines are part of the standard AI Track output: on when this baked track really carries foot
       // points (MediaPipe passes do; the MoveNet fallback bake does not). Draw-only flag, see aiTrackFootLines.
       if (!precisionAbortRef.current && kept >= 2
@@ -7436,6 +7463,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         setPicker={setAiAnalyticsPicker}
         showLabels={panelShowLabels}
         onCollapsePanel={() => setToolbarLabelsExpanded(false)}
+        onExpandPanel={() => setToolbarLabelsExpanded(true)}
         section={selectedSection(metricsSectionStart, metricsSectionEnd, stroVideoDuration)}
         drawExportOverlay={(ctx, t, w, h, o) => canvasRef.current?.drawExportOverlay?.(ctx, t, w, h, o)
           ?? { box: { dx: 0, dy: 0, dw: 0, dh: 0 }, videoW: 0, videoH: 0, drawingCount: 0, strokes: [], angles: [] }}
@@ -7446,14 +7474,15 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
           title: 'Data Column',
         })}
         // AI Analytics' skeleton is AI Track's frame-exact pass (KNOWN_ISSUES 108): run through the same handler as the toolbar's.
-        runAiTrack={async (start, end, quality, onFrac) => {
+        runAiTrack={async (start, end, quality, onFrac, chosen) => {
           const v = videoRef.current;
           const dur = v && Number.isFinite(v.duration) ? v.duration : 0;
           const e = Math.min(dur, end ?? dur), s0 = Math.max(0, start);
           if (e - s0 < 0.2) return 0;
-          return runAiTrackRange(s0, e, quality, true, onFrac);
+          return runAiTrackRange(s0, e, quality, true, onFrac, chosen ?? null);
         }}
         cancelAiTrack={() => { precisionAbortRef.current = true; }}
+        findPlayers={findPlayersForAnalytics}
         isRangeBaked={(start, end) => {
           const v = videoRef.current;
           const dur = v && Number.isFinite(v.duration) ? v.duration : 0;

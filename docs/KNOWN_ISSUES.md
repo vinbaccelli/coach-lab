@@ -3252,3 +3252,29 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 
 **Work-around.** Pause at another moment and press "Find the court" again, or set the marks by hand.
 
+
+---
+
+## 150 — AI Analytics on a phone: skeleton on 0% of frames on a wide stadium shot (FIXED in a test browser, not yet on a phone)
+
+**Symptom.** A 30 s practice clip filmed from behind: court and ball were found, "skeleton on 0% of frames", 0 shots.
+
+**Cause.** Measured on the same film: the pose model finds nobody when it is given the whole picture (the player is about 220 px of 720). Analyze had no player lock, so the skeleton pass never got a place to zoom into.
+
+**Fix.** Analyze now asks "Is the skeleton over the player?" first. When the whole picture shows nobody, parts of the court are looked at closer, and that skeleton is where the pass starts.
+
+---
+
+## 151 — AI Analytics: the phone closed the page near the end of Analyze or Generate (MITIGATED, step not known, needs the phone)
+
+**Symptom.** iPhone, 0.1× and 0.5×: after the long wait the page restarted ("killed by the phone").
+
+**Cause.** Not established. AI Analytics recorded no step, so the restart message could not say where.
+
+**Changes.** The step is now recorded; the skeleton models are closed after the skeleton pass and the ball model before the sound step; Generate no longer copies the whole video into memory; the finished analysis is kept on the device and offered back ("Bring back your last analysis"). One analysis only, offered, never restored by itself.
+
+---
+
+## 152 — AI Analytics: Analyze did not ask who the player is (FIXED)
+
+AI Track asks, Analyze did not. It now does when the skeleton is on and the selection has no skeleton yet. A skeleton already made by AI Track on that selection is reused, at whatever speed it was made. Switching Skeleton on inside AI Analytics runs AI Track on the selection.

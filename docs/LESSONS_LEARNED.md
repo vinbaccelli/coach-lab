@@ -1004,3 +1004,7 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Fix.** Measured again with hits read from the ball alone; the rule was dropped.
 **Class of mistake.** The thing to be judged was already in the selection. The same for the court finder's second try: +100% on drawn courts made for it, nothing on 22 stretches of real film. Judge on real film, chosen without the rule.
 
+
+## 034 — "The clip works here" was not the clip the coach used
+
+**Symptom.** 0% skeleton on the phone, strokes found on pieces of the same film here. **Cause.** The whole-picture pose search finds nobody on this wide shot; it was never checked on the opening picture the pass starts from. **Fix.** Ask and show the skeleton before the long wait, and look closer when the whole picture shows nobody (KNOWN_ISSUES 150). **Class.** A long pass whose first step can fail silently: check that step first and show it.

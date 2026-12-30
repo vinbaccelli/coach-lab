@@ -115,6 +115,18 @@ async function getLandmarker(model: PoseModel = 'full'): Promise<PoseLandmarkerT
   return landmarkerPromises[model]!;
 }
 
+/**
+ * Close the AI Track models and free their memory; the next use loads them again. For AI Analytics after its skeleton pass
+ * (phones). Detection calls run without an await between taking a model and using it, so none can be cut in half.
+ */
+export async function releaseTrackModels(): Promise<void> {
+  const held: Array<Promise<PoseLandmarkerT | null>> = [];
+  for (const cache of [landmarkerPromises, multiLandmarkerPromises]) {
+    for (const m of Object.keys(cache) as PoseModel[]) { const p = cache[m]; if (p) held.push(p); delete cache[m]; }
+  }
+  for (const p of held) { try { (await p)?.close(); } catch { /* already gone */ } }
+}
+
 /** COCO-17 left/right slot pairs, for un-mirroring a flipped-frame detection. */
 const LR_PAIRS: Array<[number, number]> = [
   [1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16],
