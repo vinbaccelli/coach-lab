@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { netRefFromMarks } from '@/lib/analytics/netApprox';
 import { markToGrab } from '@/lib/analytics/calibration/markGrab';
+import { ENABLE_COURT_FINDER } from '@/lib/featureFlags';
 import { findCourtInClip } from '@/lib/analytics/calibration/clipCourt';
 import { tryFeature } from '@/lib/tryFeature';
 import { calibrateCamera, courtLines, MARK_LABELS, MARK_ORDER, markWorld, type Mark, type MarkName } from '@/lib/analytics/calibration/camera';
@@ -82,8 +83,8 @@ export default function CourtMarkDialog({ getFrame, marks: initial, onSave, onCl
   const netPair = useMemo(() => !!netRefFromMarks(marks), [marks]);
   const canSave = !!cal || netPair;
 
-  // "Find the court" (?try=court, off by default): the app proposes the marks, the coach checks and drags them.
-  const [canFind] = useState(() => tryFeature('court'));
+  // "Find the court" (ENABLE_COURT_FINDER): the app proposes the marks, the coach checks and drags them.
+  const [canFind] = useState(() => ENABLE_COURT_FINDER || tryFeature('court'));
   const [finding, setFinding] = useState<'no' | 'busy' | 'sure' | 'unsure' | 'none'>('no');
   const findRun = useRef<AbortController | null>(null);
   const find = useCallback(async () => {
