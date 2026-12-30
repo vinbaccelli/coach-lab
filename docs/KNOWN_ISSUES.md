@@ -3271,6 +3271,10 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 
 **Cause.** Not established. AI Analytics recorded no step, so the restart message could not say where.
 
+**Seen on the iPhone, 2026-12-30** (build 733b27f, full clip and a 6 s section): closed at "Skeleton (AI Track, 0.25×)… 100%" and at "Finding the ball and the skeleton (0.1× speed) 90%".
+
+**Measured** (desktop test browser, software graphics, 4 s clip; not an iPhone): page + graphics memory 283 MB with the video loaded, 2527 MB in the skeleton step at 0.25× (heavy model), 2143 MB at 0.5× (full model), about 2200 MB in the ball step. Closing the skeleton models returned about 330 MB of page memory and none of the graphics memory, so that change is not enough.
+
 **Changes.** The step is now recorded; the skeleton models are closed after the skeleton pass and the ball model before the sound step; Generate no longer copies the whole video into memory; the finished analysis is kept on the device and offered back ("Bring back your last analysis"). One analysis only, offered, never restored by itself.
 
 ---
