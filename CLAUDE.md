@@ -122,3 +122,6 @@ fabricate deploy/version steps.
 - Known-issues: any defect found while working on something else gets recorded
   (symptom, root cause, fault assessment, proposed fix, severity) — even if
   pre-existing. Undocumented ≠ doesn't exist.
+
+## 11. Model goals
+`docs/ML_GOALS.md` holds the owner's list of model goals. Read it before any training or model work and keep it current.
