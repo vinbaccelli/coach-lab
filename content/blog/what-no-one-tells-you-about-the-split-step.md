@@ -4,7 +4,7 @@ description: "The split step is not a hop as your opponent strikes. Jump before 
 date: 2026-12-31
 category: articles
 author: Vin Baccelli
-draft: true
+draft: false
 ---
 
 Most players are late before the rally even starts. Not because they are slow, but because they are still recovering when they should already be moving. The split step fixes that, and it is not what most players think it is. It is not a hop as your opponent strikes the ball. By then, you are already late.
