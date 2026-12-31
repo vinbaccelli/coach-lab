@@ -112,7 +112,7 @@ export default function WorkspaceChrome({ children, pageLabel }: Props) {
           style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/mark-color.svg" alt="" width={34} height={34} style={{ display: 'block' }} />
+          <img src="/brand/mark-black.svg" alt="" width={34} height={34} style={{ display: 'block' }} />
           <span style={{ marginLeft: 8, fontSize: 18, fontWeight: 800, letterSpacing: '-0.03em', color: '#101114' }}>
             AngleMotion
           </span>

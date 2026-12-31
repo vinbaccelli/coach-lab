@@ -454,7 +454,7 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
       <nav className="am-nav">
         <div className="am-brand">
           <Link href="/" className="am-wordmark" aria-label="AngleMotion home">
-            <img src="/brand/mark-color.svg" alt="" width={30} height={30} />
+            <img src="/brand/mark-black.svg" alt="" width={30} height={30} />
             <span>AngleMotion</span>
           </Link>
         </div>
@@ -469,7 +469,6 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
 
       {/* ── HERO ────────────────────────────────────────────────────────── */}
       <header className="am-hero">
-        <span className="am-swing" aria-hidden="true" />
         <div className="am-hero-in">
         <h1 className="am-display am-display-hero">
           <span className="am-eyebrow">Tennis video analysis app for coaches and players</span>
@@ -711,7 +710,7 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
       {/* ── CLOSE ───────────────────────────────────────────────────────── */}
       <section className="am-close">
         <div className="am-close-panel">
-        <img src="/brand/mark-on-dark.svg" alt="" width={72} height={72} />
+        <img src="/brand/mark-white.svg" alt="" width={72} height={72} />
         <p className="am-slogan">Your game, from every angle.</p>
         <h2 className="am-display am-display-sm">Start your first file today.</h2>
         <p className="am-lede am-center">
@@ -735,7 +734,7 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
 
       <footer className="am-footer">
         <Link href="/" className="am-wordmark" aria-label="AngleMotion home">
-          <img src="/brand/mark-on-dark.svg" alt="" width={34} height={34} />
+          <img src="/brand/mark-white.svg" alt="" width={34} height={34} />
           <span>AngleMotion</span>
         </Link>
         <nav className="am-footer-links">
@@ -896,7 +895,7 @@ const CSS = `
 .am-center { text-align: center; margin-left: auto; margin-right: auto; }
 .am-center-row { justify-content: center; }
 
-/* HERO — the dark court: the mark's blue swing line crosses it once. */
+/* HERO — the dark court. */
 .am-eyebrow { display: block; margin-bottom: 16px; font-size: 17px; line-height: 1.3; letter-spacing: -0.005em; font-weight: 600; color: var(--am-soft-on-ink); }
 .am-hero { position: relative; overflow: hidden; background: var(--am-ink); color: #fff; }
 .am-hero-in { position: relative; max-width: var(--am-max); margin: 0 auto; padding: clamp(40px, 4.4vw, 64px) var(--am-gutter) clamp(36px, 5vw, 60px); }
@@ -904,15 +903,6 @@ const CSS = `
 .am-hero .am-note { color: var(--am-soft-on-ink); }
 .am-hero .am-ghost { color: #fff; }
 .am-hi { color: var(--am-blue-on-ink); }
-.am-swing {
-  position: absolute; top: -8%; right: 13%; width: clamp(10px, 1.4vw, 20px); height: 46%;
-  background: var(--cl-accent); transform: rotate(-41deg); transform-origin: center;
-  clip-path: polygon(0 0, 35% 0, 100% 100%, 0 96%);
-  animation: am-swing 1.1s cubic-bezier(.16,1,.3,1) .15s both;
-}
-@keyframes am-swing { from { clip-path: polygon(0 0, 35% 0, 35% 0, 0 0); } to { clip-path: polygon(0 0, 35% 0, 100% 100%, 0 96%); } }
-@media (prefers-reduced-motion: reduce) { .am-swing { animation: none; } }
-@media (max-width: 900px) { .am-swing { opacity: .35; right: -4%; height: 46%; } }
 .am-cta-row { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .am-facts {
   display: flex; flex-wrap: wrap; gap: 10px 32px;
@@ -948,7 +938,7 @@ const CSS = `
 .am-rail-band {
   position: absolute; left: -1px; top: 0; width: 3px;
   height: calc(var(--am-progress, 0) * 100%);
-  background: var(--cl-accent); border-radius: 999px;
+  background: var(--am-ink); border-radius: 999px;
 }
 .am-entries { list-style: none; margin: 0; padding: 0; max-width: var(--am-max); margin-inline: auto; }
 .am-entry {
