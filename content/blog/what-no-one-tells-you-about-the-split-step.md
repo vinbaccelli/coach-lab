@@ -1,5 +1,5 @@
 ---
-title: "What no one tells you about the split step: jump before contact, land after the read"
+title: "What no one tells you about the split step"
 description: "The split step is not a hop as your opponent strikes. Jump before contact, be mid-air at contact, land after you see the direction. Film 10 returns and count."
 date: 2026-12-31
 category: articles
