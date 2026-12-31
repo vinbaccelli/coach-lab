@@ -19,8 +19,8 @@ export const TRIAL_PATH = '/login?redirect=/analysis';
  * recommend but works everywhere; a dedicated branded image can replace it by
  * changing this one constant.
  */
-export const DEFAULT_OG_IMAGE = '/logo-rect-new.jpg';
-export const DEFAULT_OG_IMAGE_SIZE = { width: 980, height: 551 } as const;
+export const DEFAULT_OG_IMAGE = '/brand/link-preview.png';
+export const DEFAULT_OG_IMAGE_SIZE = { width: 1200, height: 630 } as const;
 
 /** Default social preview for the blog: a 1200x630 crop of the product screenshot on the landing page. */
 export const BLOG_OG_IMAGE = '/og/academy-default.jpg';

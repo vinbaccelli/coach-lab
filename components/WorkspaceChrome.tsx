@@ -111,11 +111,10 @@ export default function WorkspaceChrome({ children, pageLabel }: Props) {
           aria-label="AngleMotion home"
           style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}
         >
-          {/* The mark as an app icon, the name set in type: sharp at any size. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo-square-new.jpg" alt="" width={32} height={32} style={{ display: 'block', borderRadius: 8 }} />
-          <span style={{ marginLeft: 10, fontSize: 17, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--cl-text-primary)' }}>
-            Angle<span style={{ color: 'var(--cl-accent)' }}>Motion</span>
+          <img src="/brand/mark-color.svg" alt="" width={34} height={34} style={{ display: 'block' }} />
+          <span style={{ marginLeft: 8, fontSize: 18, fontWeight: 800, letterSpacing: '-0.03em', color: '#101114' }}>
+            AngleMotion
           </span>
         </Link>
 
