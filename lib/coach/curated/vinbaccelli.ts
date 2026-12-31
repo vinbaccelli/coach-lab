@@ -1,4 +1,5 @@
 import type { CuratedCoachProfile } from './types';
+import { TRUSTPILOT_PROFILE_URL } from '@/lib/trustpilot';
 
 /**
  * Vin Baccelli's public coach profile — real content, supplied by Vin.
@@ -13,21 +14,17 @@ import type { CuratedCoachProfile } from './types';
  *    disclaimer of the kind the landing page carries — but they may still never
  *    be presented as reviews of the AngleMotion product.
  *  - Trustpilot is ONE profile for both the app and Vin's coaching analysis
- *    (Vin's decision, 2026-10-03; the landing page links
- *    www.trustpilot.com/review/anglemotion.com). This page's review display —
- *    the link below, the badge and the star note — is deliberately left as it
- *    was on Vin's instruction, so it still points at the older coaching URL
- *    (it.trustpilot.com/review/vinbaccelli.com), checked in a browser on
- *    2026-09-04.
+ *    (Vin's decision, 2026-10-03). Since 2026-12-30 this page links that same
+ *    profile too (www.trustpilot.com/review/anglemotion.com), at Vin's request;
+ *    the older coaching URL (it.trustpilot.com/review/vinbaccelli.com) is gone.
  *  - Section order is Vin's and is deliberate: he sells before he explains, and
  *    proof lands last. Do not reorder without asking him.
  */
 
 const WHATSAPP = 'https://api.whatsapp.com/message/CIFH5W444GPEO1?autoload=1&app_absent=0';
 
-/** Older coaching-profile URL, kept for this page's review display (see the
- *  Trustpilot rule above); the single profile is the anglemotion.com one. */
-const TRUSTPILOT_COACH_URL = 'https://it.trustpilot.com/review/vinbaccelli.com';
+/** Trustpilot's "write a review" page for the single profile. The reviewer still has to sign in there. */
+const TRUSTPILOT_WRITE_URL = 'https://www.trustpilot.com/evaluate/anglemotion.com';
 
 /**
  * Google reviews link, supplied by Vin for this purpose. It is a Google
@@ -254,7 +251,7 @@ export const vinbaccelli: CuratedCoachProfile = {
         'Send it. That is all, thank you!',
       ],
       actions: [
-        { id: 'trustpilot', label: 'Review on Trustpilot', url: TRUSTPILOT_COACH_URL, icon: 'trustpilot' },
+        { id: 'trustpilot', label: 'Review on Trustpilot', url: TRUSTPILOT_WRITE_URL, icon: 'trustpilot' },
         { id: 'google', label: 'Review on Google', url: GOOGLE_REVIEWS_URL, icon: 'google' },
       ],
     },
@@ -321,7 +318,7 @@ export const vinbaccelli: CuratedCoachProfile = {
         {
           id: 'trustpilot',
           source: 'Trustpilot',
-          profileUrl: TRUSTPILOT_COACH_URL,
+          profileUrl: TRUSTPILOT_PROFILE_URL,
           starNote: 'All 6 reviews are 5 stars',
           allFiveStar: true,
           reviews: [
