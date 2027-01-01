@@ -36,4 +36,18 @@ Serves: on the clay serves clip all 6 serves of three stretches are recognised (
 **Fault the picture exam cannot show:** followed through whole clips, it sometimes takes a net post or a bright curtain for the player (clay match 1 and 2), because it was
 only ever shown pictures with a player. The exam starts on the player, so always follow whole clips as well (`track.mts`, then `cmp.py` and `who.py`).
 
-**Round 8 (running):** goes on from round 7 with one picture in five without a player (`neg.py`, `train8.py`): there every place must be equally likely, which the app reads as "not sure".
+**Round 8 (1 Jan 2027, 1,400 steps). Offered to the owner, not in the app.** Goes on from round 7 with one picture in five without a player (`neg.py`, `train8.py`): there every place must be
+equally likely, which the app reads as "not sure".
+
+| | round 6 | round 8 |
+|---|---|---|
+| all 336 exam joints, single pictures, within 10% / swapped | 75% / 21% | 80% / 20% |
+| post, curtain or lamp followed (13 stretches) | 1 (a lamp, 2.7 s) | none |
+| clay serves 90-100 s (not trained on) | follows the man standing by | follows the server |
+| serves recognised, clay serves / CLAY_back / clay match 1 | 0 of 6 / 1 of 1 / 1 of 1 | 6 of 6 / 1 of 1 / 0 of 1 |
+| side view (6490) | sometimes half the body | whole body |
+
+With the sound: 4 of 4 serves in the joined stretch get their exact moment; one false confirmed shot stays (26.03 s).
+
+**Why left and right are swapped (found 1 Jan 2027).** `joined.py` checks the exam as the app shows it (joined over time): almost every swap is in the six pictures where the player faces the camera
+(6490: 110, 180, 190; clay match 2: 62, 209, 225); from behind there is hardly one. The training has 1,499 pictures from behind and 476 facing. Round 9: as many facing as from behind.
