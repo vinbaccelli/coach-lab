@@ -57,4 +57,4 @@ All three clips were never in training. Found within the tolerance, handle / thr
 | Grass feeding clip, other strokes | 30 | 89.7 / 83.3 / 90.0 / 80.0 (10 / 13 / 7 / 17) | 89.7 / 83.3 / 100 / 86.7 (10 / 17 / 0 / 13) |
 
 Same size (641,052 bytes). In a trial copy of the app the racket tests passed (25 of 25) with the new file and its own comparison file (`tests/fixtures/racketParity.json`, which has to be made again with the weights).
-Not in the app: waits for the owner's yes. Running since: the same recipe from zero without IMG_6664, only as a comparison.
+Approved by the owner on 1 January 2027; the app file is now `racket-v2.bin` (model files are kept by the browser for a year, so new weights need a new name). Still behind `?try=racket`. Running since: the same recipe from zero without IMG_6664, only as a comparison.
