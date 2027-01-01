@@ -66,7 +66,11 @@ import MetricsExportPanel from '@/components/metrics/MetricsExportPanel';
 import VideoDebugBox from '@/components/VideoDebugBox';
 import { ensureFirstFrame, firstFrameLog, firstFrameState, ignoreLoadError, tapHintVisible, videoDetailText, videoStateText } from '@/lib/firstFrame';
 import FirstFrameTapHint from '@/components/FirstFrameTapHint';
-import { rememberLocalFile } from '@/lib/localFiles';
+import { localFile, rememberLocalFile } from '@/lib/localFiles';
+import { keptCopyOf, noteSource, ownKeptWork, ownedWork, updateKeptPage } from '@/lib/analytics/checkpoints';
+import { loadLastAnalysis } from '@/lib/analytics/lastResult';
+import { fingerprintBlob } from '@/lib/analytics/persist';
+import { getAiAnalytics } from '@/lib/analytics/store';
 import { recoveryPlan, reloadSameSource, shouldRestartFromStart, watchStuckPlayback } from '@/lib/seekWait';
 import { watchPassFrames } from '@/lib/analysisFrameLog';
 import { displayedSection, metricsSectionShown, motionSectionShown, selectedSection, type TrackScope } from '@/lib/aiTrackScope';
@@ -5016,6 +5020,7 @@ function Home() {
     const url = URL.createObjectURL(file);
     rememberLocalFile(url, file);
     if (target === 'A') {
+      ownKeptWork(null); // another video on screen: the kept drawings are not this page's to overwrite
       lastBlobUrlARef.current = url;
       videoFileARef.current = file;
       setVideoLoadErrorA(null);
@@ -5080,13 +5085,17 @@ function Home() {
         const info = await probeVideo(file);
         if (info) originalSize = { w: info.w, h: info.h };
         const t = info ? shrinkTarget({ isPhone, stored, forced, nativeW: info.w, nativeH: info.h, durationSec: info.sec }) : null;
-        if (t) {
+        const picked = target === 'A' ? await fingerprintBlob(file).catch(() => null) : null;
+        const kept = picked ? await keptCopyOf(picked, async (fp) => !!(await loadLastAnalysis(fp))).catch(() => null) : null;
+        if (kept) toLoad = kept;
+        else if (t) {
           const label = tierLabel(t.tier);
           setShrinkState({ pct: 0, label });
           shrinkHandleRef.current = { cancel: () => {} };
           const small = await shrinkVideoFile(file, t, (f) => setShrinkState({ pct: Math.round(f * 100), label }), shrinkHandleRef.current);
           if (small) toLoad = small;
         }
+        if (picked && toLoad !== file) noteSource(toLoad, picked);
       } catch { /* open the original */ } finally {
         setShrinkState(null);
       }
@@ -7462,7 +7471,9 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
   }), [metricsSectionStart, metricsSectionEnd]);
   const carryOnAnalysis = (w: OpenWork) => {
     setRestartNotice(null);
-    loadVideoFileIntoSlotNow(new File([w.file], w.name, { type: w.file.type }), 'A'); // the working copy itself: not shrunk again, so it is the same file
+    const copy = new File([w.file], w.name, { type: w.file.type });
+    if (w.source) noteSource(copy, w.source);
+    loadVideoFileIntoSlotNow(copy, 'A'); // the working copy itself: not shrunk again, so it is the same file
     const t0 = performance.now();
     const wait = () => {
       const v = videoRef.current;
@@ -7471,12 +7482,35 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         canvasRef.current?.importStrokes?.(w.page.strokes);
         canvasRef.current?.importAngles?.(w.page.angles);
         if (w.page.section) { setMetricsSectionStart(w.page.section.start); setMetricsSectionEnd(w.page.section.end); setMetricsTrimUserAdjusted(true); setMetricsSectionOpened(true); }
+        ownKeptWork(w.fp); // the drawings are back on screen: changes from here are kept again
         setAaOpen((n) => n + 1);
         setAaCarryOn(w.settings);
       }, 500);
     };
     wait();
   };
+
+  // After an analysis the phone keeps the video; drawings and ball fixes made since are written next to it (docs/IPHONE_MEMORY.md).
+  // On the end of a tap and when the page is hidden, never on a timer.
+  const getPageRef = useRef(getPageForAnalytics);
+  getPageRef.current = getPageForAnalytics;
+  useEffect(() => {
+    if (!phoneGate || !videoSrc) return;
+    let timer = 0, fp: string | null = null;
+    const save = async () => {
+      window.clearTimeout(timer);
+      const file = localFile(videoSrc);
+      if (!file || !ownedWork()) return;
+      fp ??= await fingerprintBlob(file).catch(() => null);
+      const { options, court, manual } = getAiAnalytics();
+      if (fp) await updateKeptPage(fp, getPageRef.current(), { options, court, manual });
+    };
+    const soon = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void save(), 800); };
+    const hidden = () => { if (document.visibilityState === 'hidden') void save(); };
+    window.addEventListener('pointerup', soon, true);
+    document.addEventListener('visibilitychange', hidden);
+    return () => { window.clearTimeout(timer); window.removeEventListener('pointerup', soon, true); document.removeEventListener('visibilitychange', hidden); };
+  }, [phoneGate, videoSrc]);
 
   // AI Analytics (components/aiAnalytics/AiAnalyticsPanel): its own tool. It only hands the canvas a READ-ONLY
   // draw function (Canvas setAiAnalyticsOverlay) and seeks the main video; it never touches Metrics, AI Track's

@@ -3306,3 +3306,15 @@ AI Track asks, Analyze did not. It now does when the skeleton is on and the sele
 **Fix.** `app/academy/blog.css` releases the lock while an Academy page is shown (`body:has(.blog-shell)`), so the document scrolls. Covered by two tests in `smoke/smoke.spec.ts` that failed before the fix. Checked in Chromium at iPhone size only, not in Safari on a device.
 
 **Also fixed in the same change.** On the home page, title, description and canonical were streamed into `<body>` for crawlers such as GPTBot, ClaudeBot and PerplexityBot (`htmlLimitedBots` in `next.config.js`).
+
+## 155 — Phone: a finished analysis was lost when the page closed after saving the video (FIXED in a test browser, not yet on the iPhone)
+
+**Symptom.** iPhone: generated and saved the video, the app crashed; the analysis was gone, so nothing could be drawn on it.
+**Cause (from the code; the crash itself was not reproduced).** (a) "Carry on" appeared after a finished analysis only when the page had recorded in
+the same tab that the phone killed it. (b) Drawings were saved only when the analysis started. (c) A video picked again was shrunk to a new copy the
+app did not recognise.
+**Fix.** Offer the kept work whenever it exists; save the page again after taps, when hidden and before Generate; reuse the kept copy when the same
+original is picked. Checked in Chromium at phone size: reopen offers Carry on, the line drawn after Analyze comes back, re-picking shows "Bring back
+your last analysis", Discard ends the offer.
+**Still open.** Why saving the video closed the page is not known.
+

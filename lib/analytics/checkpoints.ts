@@ -194,7 +194,34 @@ export type PlaybackBook = PlayedBook<PoseSample>;
 export interface SavedPage { strokes: string; angles: string; section: { start: number; end: number } | null }
 /** AI Analytics' own choices and the coach's marks and clicks. */
 export interface SavedSettings { speed: string; tap: { x: number; y: number } | null; options: AiOverlayOptions; court: { marks: Mark[]; slowFactor: number }; manual: ManualBall }
-export interface OpenWork { fp: string; name: string; file: Blob; page: SavedPage; settings: SavedSettings; savedAt: number }
+export interface OpenWork { fp: string; name: string; file: Blob; page: SavedPage; settings: SavedSettings; savedAt: number; /** The file the coach picked, when this is a smaller copy of it. */ source?: string }
+/** Pure: is there something to offer when the page opens with no video? A finished analysis counts, however the page ended. */
+export const worthOffering = (unfinished: boolean, finished: boolean, closedByPhone: boolean): boolean => unfinished || finished || closedByPhone;
+/** Pure: the kept record with the page as it is now. The speed and the tapped player stay those of the analysis. */
+export function withPage<R extends { settings: SavedSettings; page: SavedPage }>(rec: R, page: SavedPage, now: Pick<SavedSettings, 'options' | 'court' | 'manual'>): R {
+  return { ...rec, page, settings: { ...rec.settings, ...now } };
+}
+// A phone opens a smaller copy of a large video; this remembers which picked file each copy came from.
+const sources = new WeakMap<Blob, string>();
+export const noteSource = (copy: Blob, source: string): void => { sources.set(copy, source); };
+/** The kept video whose drawings this page may overwrite: only after it was analysed or carried on here, never one just opened. */
+let owned: string | null = null;
+export const ownedWork = (): string | null => owned;
+export const ownKeptWork = (fp: string | null): void => { owned = fp; };
+/** The page changed (a drawing, a ball click): keep it with the video. The video itself is not touched. */
+export async function updateKeptPage(fp: string, page: SavedPage, now: Pick<SavedSettings, 'options' | 'court' | 'manual'>): Promise<void> {
+  if (fp !== owned) return;
+  await run(['files'], 'readwrite', (tx) => {
+    const s = tx.objectStore('files'), q = s.get('open');
+    q.onsuccess = () => { const rec = q.result as Omit<OpenWork, 'file'> | undefined; if (rec?.fp === fp) s.put({ ...withPage(rec, page, now), savedAt: Date.now() }, 'open'); };
+  });
+}
+/** The coach picked the same original again: its kept copy, when there is work for it (a new smaller copy would not be recognised). */
+export async function keptCopyOf(source: string, hasFinished: (fp: string) => Promise<boolean>): Promise<File | null> {
+  const w = await loadVideo();
+  if (!w || w.source !== source || (!(await unfinishedJob(w.fp)) && !(await hasFinished(w.fp)))) return null;
+  return new File([w.file], w.name, { type: w.file.type });
+}
 /** Larger videos are not copied to the device's storage (the coach picks them again). */
 export const KEEP_FILE_MAX = 700 * 1024 * 1024;
 /** One video at a time. Resolves false when it could not be kept (too large, storage full). */
@@ -205,13 +232,15 @@ export async function keepVideo(w: Omit<OpenWork, 'savedAt'>): Promise<boolean> 
   await run(['files'], 'readwrite', (tx) => {
     const s = tx.objectStore('files');
     if (old?.fp !== w.fp) s.put(w.file, 'video');
-    s.put({ fp: w.fp, name: w.name, page: w.page, settings: w.settings, savedAt: Date.now() }, 'open');
+    s.put({ fp: w.fp, name: w.name, page: w.page, settings: w.settings, source: sources.get(w.file) ?? (old?.fp === w.fp ? old.source : undefined), savedAt: Date.now() }, 'open');
   });
-  return (await loadVideo())?.fp === w.fp;
+  const kept = (await loadVideo())?.fp === w.fp;
+  if (kept) owned = w.fp;
+  return kept;
 }
 export async function loadVideo(): Promise<OpenWork | null> {
   const w = await run<Omit<OpenWork, 'file'>>(['files'], 'readonly', (tx) => tx.objectStore('files').get('open') as IDBRequest<Omit<OpenWork, 'file'>>);
   const file = w && await run<Blob>(['files'], 'readonly', (tx) => tx.objectStore('files').get('video') as IDBRequest<Blob>);
   return w && file ? { ...w, file } : null;
 }
-export const forgetVideo = (): Promise<unknown> => run(['files'], 'readwrite', (tx) => { tx.objectStore('files').clear(); });
+export const forgetVideo = (): Promise<unknown> => { owned = null; return run(['files'], 'readwrite', (tx) => { tx.objectStore('files').clear(); }); };

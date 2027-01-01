@@ -18,6 +18,10 @@ After a crash the page offers **Carry on** or **Discard**. Carry on opens the ke
 not finished. The skeleton pass replays its journal, so it gives exactly what an unbroken pass gives. The ball is read again from 1.2 s before the cut.
 Saved work belongs to one file, section, speed and tapped player (`jobKey`); anything else starts fresh.
 
+**A finished analysis** is offered too, however the page ended (KNOWN_ISSUES 155). Drawings, ball fixes and court marks made after it are written next
+to the kept video at the end of each tap and when the page is hidden, and again before Generate. Picking the same original video again opens the kept
+smaller copy, so "Bring back your last analysis" still recognises it. Not covered: the Metrics tool's own Generate (nothing of it is kept).
+
 Code: `lib/modelWorkers/`, `lib/analytics/checkpoints.ts`, `lib/analytics/playbackSkeleton.ts`, `components/aiAnalytics/CarryOn.tsx`.
 
 ## Fallback

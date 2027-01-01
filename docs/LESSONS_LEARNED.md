@@ -1018,3 +1018,9 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** The app-wide `body { overflow: hidden }` reaches every route; the new public layout had no scrolling box of its own, and the tests only checked that pages load (KNOWN_ISSUES 154).
 **Fix.** The layout releases the lock; a browser test scrolls to the footer.
 **Class of mistake.** "The page loads and the HTML is complete" is not "a reader can read it". Every new public page needs a scroll check at phone size.
+
+## Saved, but never offered
+**Symptom.** A finished analysis was on the phone and the coach lost it anyway (KNOWN_ISSUES 155).
+**Verified root cause.** The offer depended on how the page had ended, and the tests of that work killed the page the one way that was detected.
+**Fix.** Offer whatever is saved, and test with a new page that knows nothing about a crash.
+**Class of mistake.** Recovery that depends on diagnosing the failure only recovers from the failures that were imagined.
