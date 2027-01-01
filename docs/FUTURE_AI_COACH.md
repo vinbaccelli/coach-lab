@@ -1,5 +1,12 @@
 # The AI coach: four future features (owner's request and first research, 1 January 2027; nothing started)
 
+**Owner's decisions (1 January 2027, same day):**
+- Blueprint: a small drawn character that shows the chosen position of each step. Not the real player, and no 3D modelling yet.
+- Whole match without a server: **one point at a time**.
+- Score: SwingVision's automatic points worked well for the owner. They credit its strict set-up before recording: the camera high up, lined up with the net, so the court is known
+  (that also helps the speeds). So we build a guided camera set-up first and aim for automatic points on top of it, corrected with one tap.
+- A grey screen while recording is enough.
+
 Order on the list: after the training plan in `ML_GOALS.md`. "Checked" = read in our code or a linked source. "Estimate" = our own sum, to be measured.
 
 ## 1. Record a match in the app, cut the pauses, keep the score
@@ -8,8 +15,9 @@ Order on the list: after the training plan in `ML_GOALS.md`. "Checked" = read in
 | Part | Today (checked) | Can it be done? |
 |---|---|---|
 | Cut the pauses | `/match?try=match` finds points from the racket sound (`lib/match/findPoints.ts`). Made-up matches: 93% of points found, 1 false per 100; with a neighbouring court 8 dB softer 78% and 23 false (`MATCH_PAGE.md`). A 90 min file is read in about 30 s on a computer | Yes. Never tried on a real uncut match: none here. Missing: saving the cut video (`mediabunny` is already in the app and can copy the pieces) |
-| Score | Full tennis scoring with undo (`lib/match/score.ts`); one tap says who won each point | Yes with one tap per point. Fully automatic: no. Who won could be judged in 1 of 9 clips. SwingVision users complain about its automatic score too |
+| Score | Full tennis scoring with undo (`lib/match/score.ts`); one tap says who won each point | Yes with one tap per point. Fully automatic: no. Who won could be judged in 1 of 9 clips, but those were cut before the end of the rally and filmed without a set-up, so that says little about a well set-up match. Aim: the app proposes the winner from the last bounce (in, out, net, second bounce), one tap corrects |
 | Upload | The match page opens a file from the device, nothing is sent | Yes, as it is |
+| Camera set-up | The court is found after filming, from the lines (`?try=court`) | New: lines to match on the live picture (net and court), green when it fits, a warning when the camera moved. The court is then known for the score, the landings and the speeds |
 | Record | No match recorder. Our screen recorders keep the recording in memory (`MATCH_KEEP.md`) | In Safari: to be tested. In an iPhone app of our own: yes |
 
 **Dark screen.** iOS lets no app use the camera in the background or with the phone locked ([Apple forum](https://developer.apple.com/forums/thread/61406)), SwingVision included:
@@ -44,7 +52,10 @@ What one phone can judge of the groundstroke list:
 
 The app must say "not seen" where it cannot tell. Before it is shown to users: compare with a coach's own marks on the same shots.
 
-## 4. The 3D blueprint
+## 4. The blueprint character
+**First version (owner's decision): a small drawn character per step in the chosen style; no 3D model.** Drawn from joint angles in our own code, so a slider can turn a joint and the same
+angles can later be compared with a video. The notes below are for a later 3D version.
+
 **Owner's wish:** a 3D player that shows each step in the chosen style, with angles the coach can set; then ten forehands are compared with it and the app says what to change in each.
 
 - The 3D player: yes, in the browser (three.js, MIT licence, not in the app yet). Figure: our own or a public-domain one ([Quaternius, CC0](https://quaternius.com/packs/universalbasecharacters.html)).
@@ -55,9 +66,10 @@ The app must say "not seen" where it cannot tell. Before it is shown to users: c
 - Ten shots help: what repeats in eight of ten is a habit, a single one may be a reading error.
 
 ## Proposed order
-1. Upload, cut the pauses, score, save the cut video (most of it exists). Needs one real, uncut match.
-2. The two-hour recording test on the iPhone (small, and it decides website or app).
-3. Shot analysis, once racket and skeleton are good enough.
-4. Point-by-point analysis of a match.
-5. The 3D blueprint (the figure can be built any time), then the comparison of ten shots on top of 3.
-6. A server only if the phone proves too slow for users.
+1. Upload, cut the pauses, score with one tap, save the cut video (most of it exists). Needs one real, uncut match.
+2. The two-hour recording test on the iPhone (small, and it decides website or app), with the grey screen.
+3. The guided camera set-up, then the automatic points on top of it.
+4. Blueprint character (independent of the trainings, can be built any time).
+5. Shot analysis, once racket and skeleton are good enough; then the comparison of ten shots with the blueprint.
+6. Point-by-point analysis of a match.
+7. A server only if the phone proves too slow for users.

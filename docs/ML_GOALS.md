@@ -21,7 +21,7 @@ The book's list has groundstrokes, serve and volley; whether it has a smash must
 
 ## Future: the AI coach (owner's list, 1 January 2027; not started, researched in `FUTURE_AI_COACH.md`)
 
-1. **Match recording**: record in the app with a dark screen, or upload; pauses cut out; score kept.
+1. **Match recording**: record in the app with a dark screen, or upload; pauses cut out; guided camera set-up (lined up with the net, from high up), then automatic points corrected with one tap.
 2. **AI Analytics on a whole match** without crashing the phone: point by point with the memory cleaned in between; a server only if needed.
 3. **Shot analysis**: each shot of a short series split into its steps and checked against the fundamentals (the "Analyze swing" idea above is its first form).
-4. **3D blueprint**: a 3D player per step and style with adjustable angles; then ten shots compared with the blueprint, with advice for each.
+4. **Blueprint character**: a small drawn character per step and style with adjustable angles (no 3D model yet); then ten shots compared with the blueprint, with advice for each.
