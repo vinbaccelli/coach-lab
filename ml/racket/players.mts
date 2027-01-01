@@ -36,8 +36,8 @@ async function follow(tapped: { x: number; y: number } | null) {
 async function stretch([a]: [number, number]) {
   const near = marks.filter((d) => d.p && d.frame >= a && d.frame < a + pics.length); let q = await follow(null), far = handOff(q.track, near, a), again = 0;
   // Two players in the picture and the other one was followed: look again beside the marked racket hand.
-  for (const dx of [0.25, -0.25]) if (far > 0.8 && near.length) { again++; const m = near[0], z = await follow({ x: m.p![0][0] + dx * m.h, y: m.p![0][1] }), d = handOff(z.track, near, a); if (d < far) { q = z; far = d; } }
-  const ok = !!q.track && far <= 0.8;
+  for (const dx of [0.25, -0.25]) if (far > 1 && near.length) { again++; const m = near[0], z = await follow({ x: m.p![0][0] + dx * m.h, y: m.p![0][1] }), d = handOff(z.track, near, a); if (d < far) { q = z; far = d; } }
+  const ok = !!q.track && far <= 1; // a serve reaches 0.8; somebody else was above 2
   console.log(`${clip} from ${a}: ${pics.length} pictures, player seen in ${q.seen}, height ${q.track?.h.toFixed(0)} (marks say ${near[0]?.h}), hand at most ${far.toFixed(2)} heights from the middle${again ? `, looked again ${again}x` : ''}${ok ? '' : ' -> LEFT OUT'}, ${((Date.now() - t0) / ++n / 1000).toFixed(1)} s per stretch`);
   if (ok) { heights.push([a, a + pics.length - 1, +q.track!.h.toFixed(1)]); pics.forEach((_, i) => { const c = q.track!.at(i); at[a + i] = [Math.round(c.x), Math.round(c.y)]; }); }
 }
