@@ -454,8 +454,8 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
       <nav className="am-nav">
         <div className="am-brand">
           <Link href="/" className="am-wordmark" aria-label="AngleMotion home">
-            <img src="/logo-square-new.jpg" alt="" width={26} height={26} />
-            <span>Angle<span style={{ color: ACCENT }}>Motion</span></span>
+            <img src="/brand/mark-black.svg" alt="" width={30} height={30} />
+            <span>AngleMotion</span>
           </Link>
         </div>
         <div className="am-nav-links">
@@ -469,9 +469,10 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
 
       {/* ── HERO ────────────────────────────────────────────────────────── */}
       <header className="am-hero">
+        <div className="am-hero-in">
         <h1 className="am-display am-display-hero">
           <span className="am-eyebrow">Tennis video analysis app for coaches and players</span>
-          Analyze every angle <span style={{ color: ACCENT }}>of your game.</span>
+          Analyze every angle <span className="am-hi">of your game.</span>
         </h1>
         <p className="am-lede">
           AngleMotion is a tennis video analysis app in your browser. It turns the footage you already have into a permanent
@@ -500,6 +501,7 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
           <li>Your videos stay local — no cloud lock-in</li>
           <li>Works with Google Drive, YouTube and SwingVision</li>
         </ul>
+        </div>
       </header>
 
       {/* ── THE SEASON (the spine) ──────────────────────────────────────── */}
@@ -707,6 +709,9 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
 
       {/* ── CLOSE ───────────────────────────────────────────────────────── */}
       <section className="am-close">
+        <div className="am-close-panel">
+        <img src="/brand/mark-white.svg" alt="" width={72} height={72} />
+        <p className="am-slogan">Your game, from every angle.</p>
         <h2 className="am-display am-display-sm">Start your first file today.</h2>
         <p className="am-lede am-center">
           One hour of every tool, free. Bring a video you already have (or use our demo video) and
@@ -714,6 +719,7 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
         </p>
         <div className="am-cta-row am-center-row">
           <Link href={DEMO.url} className="am-btn am-btn-lg">{DEMO.label} <ArrowRight size={18} /></Link>
+        </div>
         </div>
 
         {/* An invitation to review, beside the app CTAs: Trustpilot's Review
@@ -728,8 +734,8 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
 
       <footer className="am-footer">
         <Link href="/" className="am-wordmark" aria-label="AngleMotion home">
-          <img src="/logo-square-new.jpg" alt="" width={22} height={22} />
-          <span>Angle<span style={{ color: ACCENT }}>Motion</span></span>
+          <img src="/brand/mark-white.svg" alt="" width={34} height={34} />
+          <span>AngleMotion</span>
         </Link>
         <nav className="am-footer-links">
           <a href="#season">How it works</a>
@@ -757,16 +763,24 @@ export default function LandingPage({ prices, posts = [] }: { prices: PlanPrices
    ──────────────────────────────────────────────────────────────────────────── */
 
 const CSS = `
+@font-face { font-family: 'AM Inter'; src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193; }
+@font-face { font-family: 'AM Inter'; src: url('/fonts/inter-latin-ext-wght-normal.woff2') format('woff2'); font-weight: 100 900; font-display: swap; unicode-range: U+0100-024F, U+1E00-1EFF; }
+@font-face { font-family: 'AM Fraunces'; src: url('/fonts/fraunces-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
 .am-root {
+  --am-ink: #101114;
+  --am-mist: #f3f4f6;
+  --am-blue-on-ink: #3b9bff;
+  --am-soft-on-ink: #b9bec7;
+  --am-line-on-ink: rgba(255,255,255,0.14);
   --am-gutter: clamp(20px, 5vw, 72px);
-  --am-max: 1180px;
+  --am-max: 1240px;
   --am-rail-x: clamp(20px, 5vw, 72px);
   height: 100dvh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   background: var(--cl-bg-panel);
-  color: var(--cl-text-primary);
-  font-family: var(--cl-font);
+  color: var(--am-ink);
+  font-family: 'AM Inter', var(--cl-font);
   -webkit-font-smoothing: antialiased;
   scroll-behavior: smooth;
 }
@@ -787,7 +801,7 @@ const CSS = `
   position: sticky; top: 0; z-index: 50;
   display: flex; align-items: center; justify-content: space-between;
   gap: 16px; padding: calc(14px + env(safe-area-inset-top, 0px)) var(--am-gutter) 14px;
-  background: rgba(255,255,255,0.88);
+  background: rgba(255,255,255,0.94);
   backdrop-filter: saturate(1.6) blur(14px);
   border-bottom: 1px solid var(--cl-border-subtle);
 }
@@ -795,7 +809,7 @@ const CSS = `
   display: inline-flex; align-items: center; gap: 9px;
   font-size: 17px; font-weight: 800; letter-spacing: -0.03em; text-decoration: none;
 }
-.am-wordmark img { border-radius: var(--cl-radius-sm); display: block; }
+.am-wordmark img { display: block; }
 .am-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .am-nav-links { display: flex; align-items: center; gap: 22px; }
 .am-navlink {
@@ -845,20 +859,20 @@ const CSS = `
 .am-display {
   margin: 0 0 22px;
   font-size: clamp(46px, 10.5vw, 116px);
-  line-height: 0.94;
-  letter-spacing: -0.045em;
+  line-height: 0.98;
+  letter-spacing: -0.038em;
   font-weight: 800;
   text-wrap: balance;
 }
 .am-display-sm { font-size: clamp(34px, 6.4vw, 68px); }
 /* The hero headline stops short of the full display size so it sets in two
    lines on a desktop and the product shot below it breaks the fold. */
-.am-display-hero { font-size: clamp(44px, 8.2vw, 94px); }
+.am-display-hero { font-size: clamp(42px, 6.8vw, 88px); max-width: 17ch; line-height: 0.98; letter-spacing: -0.038em; text-wrap: balance; }
 .am-h2 {
   margin: 0 0 14px;
-  font-size: clamp(28px, 4.4vw, 52px);
-  line-height: 1.04; letter-spacing: -0.035em; font-weight: 700;
-  text-wrap: balance; max-width: 20ch;
+  font-size: clamp(32px, 4.8vw, 60px);
+  line-height: 1.04; letter-spacing: -0.033em; font-weight: 750;
+  text-wrap: balance; max-width: 18ch;
 }
 .am-h3 {
   margin: 0 0 12px;
@@ -881,21 +895,25 @@ const CSS = `
 .am-center { text-align: center; margin-left: auto; margin-right: auto; }
 .am-center-row { justify-content: center; }
 
-/* HERO */
-.am-eyebrow { display: block; margin-bottom: 18px; font-size: 17px; line-height: 1.3; letter-spacing: -0.01em; font-weight: 700; color: var(--cl-text-secondary); }
-.am-hero { padding: clamp(48px, 7vw, 92px) var(--am-gutter) clamp(44px, 7vw, 84px); max-width: var(--am-max); margin: 0 auto; }
+/* HERO — the dark court. */
+.am-eyebrow { display: block; margin-bottom: 16px; font-size: 17px; line-height: 1.3; letter-spacing: -0.005em; font-weight: 600; color: var(--am-soft-on-ink); }
+.am-hero { position: relative; overflow: hidden; background: var(--am-ink); color: #fff; }
+.am-hero-in { position: relative; max-width: var(--am-max); margin: 0 auto; padding: clamp(40px, 4.4vw, 64px) var(--am-gutter) clamp(36px, 5vw, 60px); }
+.am-hero .am-lede { color: var(--am-soft-on-ink); }
+.am-hero .am-note { color: var(--am-soft-on-ink); }
+.am-hero .am-ghost { color: #fff; }
+.am-hi { color: var(--am-blue-on-ink); }
 .am-cta-row { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .am-facts {
-  display: flex; flex-wrap: wrap; gap: 10px 28px;
-  margin: 44px 0 0; padding: 26px 0 0; list-style: none;
-  border-top: 1px solid var(--cl-border-subtle);
-  font-size: 15px; color: var(--cl-text-secondary);
+  display: flex; flex-wrap: wrap; gap: 10px 32px;
+  margin: 36px 0 0; padding: 0; list-style: none;
+  font-size: 15px; color: var(--am-soft-on-ink);
 }
-/* The product at work, at full measure under the promise it makes. */
 .am-hero-shot {
-  margin: clamp(36px, 6vw, 64px) 0 0;
-  border: 1px solid var(--cl-border); border-radius: 18px; overflow: hidden;
-  box-shadow: 0 30px 60px -36px rgba(0, 0, 0, 0.35);
+  position: relative;
+  margin: clamp(32px, 3.4vw, 48px) 0 0;
+  border: 1px solid var(--am-line-on-ink); border-radius: 16px; overflow: hidden;
+  background: #fff;
 }
 .am-hero-shot img { display: block; width: 100%; height: auto; }
 
@@ -911,7 +929,7 @@ const CSS = `
 }
 
 /* THE SPINE */
-.am-season { position: relative; padding: clamp(48px, 8vw, 96px) 0 clamp(56px, 9vw, 110px); }
+.am-season { position: relative; background: var(--am-mist); padding: clamp(64px, 9vw, 120px) 0 clamp(56px, 9vw, 110px); }
 .am-season-head { max-width: var(--am-max); margin: 0 auto clamp(40px, 6vw, 76px); padding: 0 var(--am-gutter); }
 .am-rail {
   position: absolute; top: 0; bottom: 0; left: var(--am-rail-x); width: 1px;
@@ -920,18 +938,19 @@ const CSS = `
 .am-rail-band {
   position: absolute; left: -1px; top: 0; width: 3px;
   height: calc(var(--am-progress, 0) * 100%);
-  background: var(--cl-accent); border-radius: 999px;
+  background: var(--am-ink); border-radius: 999px;
 }
 .am-entries { list-style: none; margin: 0; padding: 0; max-width: var(--am-max); margin-inline: auto; }
 .am-entry {
   position: relative;
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-columns: 88px minmax(0, 0.85fr) minmax(0, 1.3fr);
   gap: clamp(20px, 4vw, 56px);
   align-items: start;
   padding: clamp(34px, 5vw, 62px) var(--am-gutter);
 }
-.am-entry + .am-entry { border-top: 1px solid var(--cl-border-subtle); }
+.am-entry + .am-entry { border-top: 1px solid #e2e4e8; }
+.am-entry-figure .am-shot { border-color: transparent; box-shadow: 0 24px 48px -28px rgba(16,17,20,.35); }
 .am-entry-date {
   font-size: 13px; font-weight: 700; letter-spacing: 0.11em;
   color: var(--cl-text-secondary); padding-top: 6px; white-space: nowrap;
@@ -956,7 +975,8 @@ const CSS = `
 .am-root [id] { scroll-margin-top: 76px; }
 
 /* SECTIONS */
-.am-section { max-width: var(--am-max); margin: 0 auto; padding: clamp(56px, 9vw, 112px) var(--am-gutter); border-top: 1px solid var(--cl-border-subtle); }
+.am-section { max-width: var(--am-max); margin: 0 auto; padding: clamp(64px, 9vw, 128px) var(--am-gutter); }
+.am-section + .am-section { border-top: 1px solid var(--cl-border-subtle); }
 
 /* TUTORIAL */
 .am-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
@@ -971,28 +991,30 @@ const CSS = `
   .am-step { padding: 16px 0; }
 }
 .am-step:first-child { border-top: none; }
-.am-step-n { font-size: 13px; font-weight: 700; color: var(--cl-accent); letter-spacing: 0.08em; padding-top: 4px; }
+.am-step-n { font-family: 'AM Fraunces', Georgia, serif; font-size: 32px; font-weight: 500; line-height: 1; color: var(--cl-accent); }
 .am-step-t { margin: 0 0 8px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }
 
 /* ACADEMY */
-.am-academy a { color: #007AFF; text-decoration: underline; text-underline-offset: 3px; }
+.am-academy { max-width: none; background: var(--am-mist); }
+.am-section.am-academy + .am-section { border-top: none; }
+.am-academy > div { max-width: calc(var(--am-max) - 2 * var(--am-gutter)); margin: 0 auto; }
+.am-academy a { color: #0062cc; text-decoration: underline; text-underline-offset: 3px; }
+.am-academy ul { list-style: none; margin: 28px 0 0; padding: 0; }
+.am-academy li { border-top: 1px solid #dcdfe4; }
+.am-academy li a { display: block; padding: 16px 0; font-weight: 600; color: var(--am-ink); text-decoration: none; }
+.am-academy li a:hover { color: #0062cc; }
 
 /* FOUNDER REVIEWS
    Ruled cells rather than floating cards: the spine's own language, and it
    keeps a long quote and a two-word quote sitting on the same baseline grid. */
-.am-reviews {
-  list-style: none; margin: 0 0 40px; padding: 0;
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(288px, 1fr));
-  gap: 0 clamp(24px, 4vw, 52px);
-  border-top: 1px solid var(--cl-border-subtle);
-}
+.am-reviews { list-style: none; margin: 0 0 40px; padding: 0; columns: 3 290px; column-gap: clamp(24px, 4vw, 52px); }
 .am-review {
-  display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
-  padding: 26px 0; border-bottom: 1px solid var(--cl-border-subtle);
+  break-inside: avoid; display: flex; flex-direction: column; gap: 16px;
+  padding: 26px 0; border-top: 1px solid var(--cl-border);
 }
 .am-quote {
-  margin: 0; font-size: 17px; line-height: 1.55;
-  letter-spacing: -0.015em; color: var(--cl-text-primary); text-wrap: pretty;
+  margin: 0; font-family: 'AM Fraunces', Georgia, serif; font-size: 21px; line-height: 1.45;
+  letter-spacing: -0.005em; color: var(--am-ink); text-wrap: pretty;
 }
 .am-quote::before { content: '“'; }
 .am-quote::after { content: '”'; }
@@ -1007,7 +1029,7 @@ const CSS = `
 
 /* Phone: the reviews are swiped sideways and the season's pictures are smaller, so prices come sooner. */
 @media (max-width: 700px) {
-  .am-reviews { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 16px; margin-bottom: 24px; }
+  .am-reviews { columns: auto; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 16px; margin-bottom: 24px; }
   .am-review { flex: 0 0 84%; scroll-snap-align: start; }
   .am-entry { padding-top: 28px; padding-bottom: 28px; }
   .am-entry-figure:not(.am-entry-figure-clip) { flex-direction: row; overflow-x: auto; scroll-snap-type: x mandatory; }
@@ -1031,10 +1053,13 @@ const CSS = `
 .am-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(258px, 1fr)); gap: 18px; }
 .am-plan {
   display: flex; flex-direction: column; gap: 6px;
-  padding: 28px 24px; border-radius: var(--cl-radius-lg);
+  padding: 34px 28px; border-radius: 16px;
   border: 1px solid var(--cl-border);
 }
-.am-plan.is-featured { border-color: var(--cl-accent); }
+.am-plan.is-featured { background: var(--am-ink); border-color: var(--am-ink); color: #fff; }
+.am-plan.is-featured :is(.am-plan-tag, .am-plan-per, .am-plan-billed, .am-plan-features li) { color: var(--am-soft-on-ink); }
+.am-plan.is-featured .am-plan-features svg { color: var(--am-blue-on-ink); }
+.am-plan.is-featured .am-plan-bonus { background: rgba(255,255,255,.1); color: #fff; }
 .am-plan-name { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }
 .am-plan-tag { margin: 0 0 12px; font-size: 15px; color: var(--cl-text-secondary); }
 .am-plan-price { margin: 0; font-size: 42px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
@@ -1066,24 +1091,27 @@ const CSS = `
 .am-app-review .trustpilot-widget { margin-top: 10px; }
 .am-app-review .trustpilot-widget > a { color: var(--cl-accent); font-weight: 600; }
 
-.am-close {
-  max-width: var(--am-max); margin: 0 auto; text-align: center;
-  padding: clamp(72px, 11vw, 140px) var(--am-gutter);
-  border-top: 1px solid var(--cl-border-subtle);
-}
+.am-close { max-width: var(--am-max); margin: 0 auto; text-align: center; padding: clamp(24px, 4vw, 48px) var(--am-gutter) clamp(56px, 8vw, 96px); }
+.am-close-panel { background: var(--am-ink); color: #fff; border-radius: 16px; padding: clamp(56px, 9vw, 112px) 24px; margin-bottom: 36px; }
+.am-close-panel img { display: block; margin: 0 auto 18px; }
+.am-slogan { margin: 0 0 30px; font-family: 'AM Fraunces', Georgia, serif; font-size: 21px; color: var(--am-blue-on-ink); }
+.am-close-panel .am-h2, .am-close-panel .am-display { margin-left: auto; margin-right: auto; }
+.am-close-panel .am-lede { color: var(--am-soft-on-ink); }
 .am-footer {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px;
-  max-width: var(--am-max); margin: 0 auto;
-  padding: 32px var(--am-gutter) 56px;
-  border-top: 1px solid var(--cl-border-subtle);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 18px 28px;
+  padding: 48px max(var(--am-gutter), calc((100% - var(--am-max)) / 2 + var(--am-gutter))) 56px;
+  background: var(--am-ink); color: #fff;
 }
+.am-footer .am-wordmark { color: #fff; }
 .am-footer-links { display: flex; flex-wrap: wrap; gap: 8px 22px; flex: 1; }
 .am-footer-links a {
   display: inline-flex; align-items: center; gap: 3px;
   font-size: 15px; color: var(--cl-text-secondary); text-decoration: none;
 }
-.am-footer-links a:hover { color: var(--cl-text-primary); }
+.am-footer-links a:hover { color: #fff; }
 .am-footer-note { width: 100%; margin: 0; font-size: 13px; color: var(--cl-text-secondary); }
 .am-footer-yt a { color: inherit; text-decoration: underline; }
-.am-footer-yt a:hover { color: var(--cl-text-primary); }
+.am-footer-yt a:hover { color: #fff; }
+.am-footer .am-footer-links a, .am-footer .am-footer-note { color: var(--am-soft-on-ink); }
+.am-footer .am-footer-links a:hover { color: #fff; }
 `;

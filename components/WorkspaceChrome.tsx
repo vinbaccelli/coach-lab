@@ -111,22 +111,11 @@ export default function WorkspaceChrome({ children, pageLabel }: Props) {
           aria-label="AngleMotion home"
           style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}
         >
-          {/* Same asset as the Control Panel header; cropped to the artwork
-              (the JPEG carries wide padding) so the wordmark stays legible at bar height. */}
-          <img
-            src="/logo-rect-new.jpg"
-            alt="AngleMotion"
-            width={114}
-            height={32}
-            style={{
-              display: 'block',
-              width: 114,
-              height: 32,
-              objectFit: 'cover',
-              objectPosition: '50% 45%',
-              borderRadius: 8,
-            }}
-          />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/mark-black.svg" alt="" width={34} height={34} style={{ display: 'block' }} />
+          <span style={{ marginLeft: 8, fontSize: 18, fontWeight: 800, letterSpacing: '-0.03em', color: '#101114' }}>
+            AngleMotion
+          </span>
         </Link>
 
         {pageLabel ? (
@@ -156,18 +145,14 @@ export default function WorkspaceChrome({ children, pageLabel }: Props) {
           email ? (
             <>
               <span
-                style={{
-                  fontSize: 12,
-                  color: 'var(--cl-text-secondary)',
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                  maxWidth: 'min(100%, 220px)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
                 title={email}
+                aria-label={`Signed in as ${email}`}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32, borderRadius: '50%',
+                  background: 'var(--cl-text-primary)', color: 'var(--cl-text-on-fill)', fontSize: 13, fontWeight: 700, order: 2,
+                }}
               >
-                {email}
+                {email.charAt(0).toUpperCase()}
               </span>
               <Link
                 href="/pricing"
@@ -178,9 +163,11 @@ export default function WorkspaceChrome({ children, pageLabel }: Props) {
               <button
                 type="button"
                 onClick={signOut}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 36, padding: '0 12px', borderRadius: 10, border: '1px solid var(--cl-border)', background: 'var(--cl-bg-panel)', color: 'var(--cl-text-primary)', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}
+                aria-label="Sign out"
+                title="Sign out"
+                style={{ order: 1, display: 'inline-flex', alignItems: 'center', gap: 6, height: 36, padding: '0 12px', borderRadius: 10, border: '1px solid var(--cl-border)', background: 'var(--cl-bg-panel)', color: 'var(--cl-text-primary)', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}
               >
-                <LogOut size={15} /> Sign out
+                <LogOut size={15} />
               </button>
             </>
           ) : (

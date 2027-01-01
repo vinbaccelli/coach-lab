@@ -1,7 +1,9 @@
 import type { CSSProperties, ReactNode } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
-  Video,
+  ArrowRight,
+  ChevronRight,
   Users,
   ClipboardList,
   Sparkles,
@@ -36,37 +38,8 @@ const shell: CSSProperties = {
   width: '100%',
   maxWidth: 1120,
   margin: '0 auto',
-  padding: '28px 16px calc(100px + env(safe-area-inset-bottom, 0px))',
-  background: 'var(--cl-bg-primary)',
+  padding: '20px 16px calc(100px + env(safe-area-inset-bottom, 0px))',
   color: 'var(--cl-text-primary)',
-};
-
-const card: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 8,
-  padding: 18,
-  borderRadius: 16,
-  background: 'var(--cl-bg-panel)',
-  border: '1px solid var(--cl-border)',
-  color: 'var(--cl-text-primary)',
-  textDecoration: 'none',
-};
-
-const groupLabel: CSSProperties = {
-  margin: '0 0 10px',
-  fontSize: 13,
-  fontWeight: 600,
-  color: 'var(--cl-text-secondary)',
-  letterSpacing: '0.06em',
-  textTransform: 'uppercase',
-};
-
-const grid: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))',
-  gap: 12,
-  marginBottom: 30,
 };
 
 type Tool = {
@@ -83,8 +56,7 @@ const PLAYER_TOOLS: Tool[] = [
     href: '/players',
     name: 'Player database',
     Icon: Users,
-    what:
-      'Every player you coach, each carrying two documents that grow all season — technical analysis and match analysis.',
+    what: 'Every player’s file: technique and match reports, all season.',
     steps: [
       'Add a player and open their profile.',
       'Send analysis output — frames, composites, readings — into their technical document.',
@@ -96,8 +68,7 @@ const PLAYER_TOOLS: Tool[] = [
     href: '/library',
     name: 'Academy library',
     Icon: GraduationCap,
-    what:
-      'A library of eBooks, guides and drill breakdowns on how to film, what to look for, and how to turn a reading into coaching.',
+    what: 'eBooks, guides and drills: what to film and what to look for.',
     steps: [
       'Open the library and pick a category — eBooks, guides, or drills and exercises.',
       'Read or download the PDF.',
@@ -111,8 +82,7 @@ const MATCH_TOOLS: Tool[] = [
     href: '/match-report',
     name: 'Manual match report',
     Icon: ClipboardList,
-    what:
-      'Follow a player through a live match and log it point by point, on your phone, courtside.',
+    what: 'Log a live match point by point, courtside, on your phone.',
     steps: [
       'Start a match and set who serves.',
       'Log each point: first or second serve, stroke, rally length, and the cause of any error.',
@@ -124,8 +94,7 @@ const MATCH_TOOLS: Tool[] = [
     href: '/decoder',
     name: 'AI match decoder',
     Icon: Sparkles,
-    what:
-      'Reads your SwingVision match screenshots and derives the statistics SwingVision itself does not surface.',
+    what: 'Turn SwingVision screenshots into stats SwingVision doesn’t show.',
     steps: [
       'Export or screenshot the match summary from SwingVision.',
       'Upload the images here.',
@@ -140,37 +109,40 @@ const BUSINESS_TOOLS: Tool[] = [
     href: '/profile',
     name: 'Coach profile',
     Icon: UserCircle,
-    what: 'Your services, rates and payment links — the public-facing coaching identity behind your player work.',
+    what: 'Your services, rates and payment links.',
   },
   {
     href: '/catalog',
     name: 'Public catalog',
     Icon: Globe,
-    what: 'Optional listing in the AngleMotion coaches directory, with your socials, website and review links.',
+    what: 'Get listed in the AngleMotion coaches directory.',
   },
   {
     href: '/pricing',
     name: 'Plans',
     Icon: CreditCard,
-    what: 'Light, Pro and Academy. Yearly costs less than twelve monthly payments.',
+    what: 'Light, Pro and Academy.',
   },
   {
     href: '/billing',
     name: 'Account & billing',
     Icon: Settings,
-    what: 'Your subscription, invoices and payment method, handled through Stripe.',
+    what: 'Subscription, invoices and payment method.',
   },
 ];
 
 function ToolCard({ tool }: { tool: Tool }) {
   const { href, name, Icon, what, steps } = tool;
   return (
-    <div style={card} data-tour-id={`cp-${href.slice(1)}`}>
-      <Link href={href} className="cp-tool-link" style={{ display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none', color: 'inherit' }}>
-        <Icon size={18} strokeWidth={2} aria-hidden="true" style={{ flex: 'none', color: 'var(--cl-text-primary)' }} />
-        <span style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.01em' }}>{name}</span>
+    <div className="cp-card" data-tour-id={`cp-${href.slice(1)}`}>
+      <Link href={href} className="cp-tool-link">
+        <span className="cp-icon" aria-hidden="true"><Icon size={20} strokeWidth={2} /></span>
+        <span className="cp-tool-text">
+          <span className="cp-tool-name">{name}</span>
+          <span className="cp-tool-what">{what}</span>
+        </span>
+        <ChevronRight size={18} className="cp-chev" aria-hidden="true" />
       </Link>
-      <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--cl-text-secondary)' }}>{what}</p>
       {steps ? <Walkthrough steps={steps} /> : null}
     </div>
   );
@@ -193,8 +165,8 @@ function Walkthrough({ steps }: { steps: string[] }) {
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section>
-      <h2 style={groupLabel}>{label}</h2>
-      <div style={grid}>{children}</div>
+      <h2 className="cp-group">{label}</h2>
+      <div className="cp-grid">{children}</div>
     </section>
   );
 }
@@ -204,59 +176,38 @@ export default function ControlPanelHome() {
     <div style={shell}>
       <style>{CSS}</style>
 
-      <header style={{ marginBottom: 26 }}>
-        <img
-          src="/logo-rect-new.jpg"
-          alt=""
-          style={{ height: 40, width: 'auto', marginBottom: 10, borderRadius: 8 }}
-        />
-        <h1 style={{ margin: 0, fontSize: 'clamp(24px, 4vw, 34px)', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.15 }}>
-          Control Panel
-        </h1>
-        <p style={{ margin: '10px 0 0', fontSize: 13, lineHeight: 1.55, color: 'var(--cl-text-secondary)', maxWidth: 640 }}>
-          Your coaching workspace. Analyse video, keep every player’s file, log matches, and publish
-          the result — each tool below explains itself if you have not used it yet.
-        </p>
-      </header>
-
       {/* ── Primary entry: the analysis lab ─────────────────────────────── */}
-      <Link href="/analysis" className="cp-primary" data-tour-id="cp-analysis" style={{ ...card, gap: 10, padding: 22, marginBottom: 30, border: '1px solid var(--cl-accent)' }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span
-            aria-hidden="true"
-            style={{
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              width: 44, height: 44, borderRadius: 10, flex: 'none',
-              background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill)',
-            }}
-          >
-            <Video size={22} strokeWidth={2.25} />
-          </span>
-          <span>
-            <span style={{ display: 'block', fontSize: 18, fontWeight: 700, letterSpacing: '-0.02em' }}>Video analysis</span>
-            <span style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--cl-accent)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-              Start here
-            </span>
-          </span>
-        </span>
-        <span style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--cl-text-secondary)' }}>
-          Draw, measure joint angles, run the AI skeleton and correct it by hand, compare
-          side-by-side, step frame by frame, build Motion Layer composites, and record your screen
-          with webcam and mic.
-        </span>
-      </Link>
-
-      <details className="cp-details cp-details-primary">
-        <summary className="cp-summary">How a full analysis works, start to finish</summary>
-        <ol className="cp-steps">
-          <li>Bring a video in — upload a file, or pull it from Google Drive.</li>
-          <li>Step frame by frame to the moment that matters and snapshot it as a phase.</li>
-          <li>Run the AI skeleton and Detect Angles, then drag any point the AI got wrong. Your correction wins.</li>
-          <li>Build a Motion Layer composite from the frames you choose, as a still or a video.</li>
-          <li>Record the explanation with your screen, webcam and mic while you talk it through.</li>
-          <li>Publish to YouTube as unlisted and drop everything into the player’s document.</li>
-        </ol>
-      </details>
+      <header className="cp-hero">
+        <div className="cp-hero-copy">
+          <p className="cp-slogan">Your game, from every angle.</p>
+          <h1>Video analysis</h1>
+          <p className="cp-hero-text">Skeleton and joint angles, drawing and ruler tools, Motion Layer composites and recording.</p>
+          <Link href="/analysis" className="cp-primary" data-tour-id="cp-analysis">
+            Open the lab <ArrowRight size={18} aria-hidden="true" />
+          </Link>
+          <details className="cp-details cp-details-hero">
+            <summary className="cp-summary">How it works</summary>
+            <ol className="cp-steps">
+              <li>Bring a video in — upload a file, or pull it from Google Drive.</li>
+              <li>Step frame by frame to the moment that matters and snapshot it as a phase.</li>
+              <li>Run the AI skeleton and Detect Angles, then drag any point the AI got wrong. Your correction wins.</li>
+              <li>Build a Motion Layer composite from the frames you choose, as a still or a video.</li>
+              <li>Record the explanation with your screen, webcam and mic while you talk it through.</li>
+              <li>Publish to YouTube as unlisted and drop everything into the player’s document.</li>
+            </ol>
+          </details>
+        </div>
+        <div className="cp-hero-shot">
+          <Image
+            src="/marketing/landing/web/hero-skeleton-overlay.webp"
+            alt=""
+            width={1920}
+            height={1274}
+            priority
+            sizes="(max-width: 860px) 100vw, 620px"
+          />
+        </div>
+      </header>
 
       <Group label="Players &amp; learning">
         {PLAYER_TOOLS.map((t) => <ToolCard key={t.href} tool={t} />)}
@@ -274,19 +225,52 @@ export default function ControlPanelHome() {
 }
 
 const CSS = `
-.cp-primary,
-.cp-tool-link { transition: color .18s cubic-bezier(.16,1,.3,1); }
-.cp-primary { box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,122,255,.10); }
-.cp-primary:hover { box-shadow: 0 2px 4px rgba(0,0,0,.05), 0 12px 30px rgba(0,122,255,.16); }
-.cp-tool-link:hover span { color: var(--cl-accent); }
+.cp-hero {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: stretch;
+  margin-bottom: 34px; border-radius: 22px; overflow: hidden;
+  background: #101114; color: #fff; box-shadow: 0 24px 50px -28px rgba(0,0,0,.55);
+}
+.cp-hero-copy { padding: clamp(22px, 3.4vw, 40px); align-self: center; }
+.cp-slogan { margin: 0 0 14px; font-size: 13px; font-weight: 600; color: #7DB8FF; }
+.cp-hero h1 { margin: 0 0 10px; font-size: clamp(30px, 4vw, 44px); font-weight: 800; letter-spacing: -0.035em; line-height: 1.05; }
+.cp-hero-text { margin: 0 0 22px; max-width: 40ch; font-size: 15px; line-height: 1.55; color: rgba(255,255,255,.72); }
+.cp-primary {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 24px; border-radius: 999px;
+  background: #0071EB; color: #fff; font-size: 15px; font-weight: 700; text-decoration: none;
+  transition: background .18s cubic-bezier(.16,1,.3,1);
+}
+.cp-primary:hover { background: #0A84FF; }
+.cp-primary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.cp-hero-shot { position: relative; min-height: 260px; }
+.cp-hero-shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 45% 40%; }
+@media (max-width: 860px) {
+  .cp-hero { grid-template-columns: 1fr; }
+  .cp-hero-shot { order: -1; min-height: 0; aspect-ratio: 16 / 9; }
+}
 
-.cp-details { margin-top: 4px; }
-.cp-details-primary { margin: -18px 0 30px; }
+.cp-group { margin: 0 0 12px; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+.cp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; margin-bottom: 30px; align-items: start; }
+.cp-card {
+  border-radius: 18px; background: var(--cl-bg-panel); padding: 6px 16px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 8px 24px -16px rgba(0,0,0,.18);
+  transition: box-shadow .2s cubic-bezier(.16,1,.3,1), transform .2s cubic-bezier(.16,1,.3,1);
+}
+.cp-card:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(0,0,0,.05), 0 18px 34px -18px rgba(0,0,0,.28); }
+.cp-tool-link { display: flex; align-items: center; gap: 14px; min-height: 76px; color: inherit; text-decoration: none; }
+.cp-tool-link:focus-visible { outline: 2px solid var(--cl-accent); outline-offset: 2px; border-radius: 10px; }
+.cp-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; border-radius: 12px; background: #101114; color: #fff; }
+.cp-tool-text { display: block; flex: 1; min-width: 0; }
+.cp-tool-name { display: block; font-size: 16px; font-weight: 700; letter-spacing: -0.015em; }
+.cp-tool-what { display: block; margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--cl-text-secondary); }
+.cp-chev { flex: none; color: var(--cl-text-muted); }
+
 .cp-summary {
   display: inline-flex; align-items: center; gap: 6px;
   min-height: 44px; cursor: pointer; list-style: none;
-  font-size: 13px; font-weight: 600; color: var(--cl-accent);
+  font-size: 13px; font-weight: 600; color: var(--cl-text-secondary);
 }
+.cp-details-hero .cp-summary, .cp-details-hero .cp-steps { color: rgba(255,255,255,.72); }
+.cp-details-hero { display: block; margin-top: 6px; }
 .cp-summary::-webkit-details-marker { display: none; }
 .cp-summary::after {
   content: ''; width: 6px; height: 6px; flex: none;
@@ -296,15 +280,10 @@ const CSS = `
 }
 .cp-details[open] .cp-summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
 .cp-summary:focus-visible { outline: 2px solid var(--cl-accent); outline-offset: 3px; border-radius: 8px; }
-
-.cp-steps {
-  margin: 2px 0 8px; padding: 0 0 0 20px;
-  display: grid; gap: 7px;
-  font-size: 13px; line-height: 1.5; color: var(--cl-text-secondary);
-}
-.cp-steps li::marker { color: var(--cl-text-muted); font-variant-numeric: tabular-nums; }
+.cp-steps { margin: 2px 0 10px; padding: 0 0 0 20px; display: grid; gap: 7px; font-size: 13px; line-height: 1.5; color: var(--cl-text-secondary); }
 
 @media (prefers-reduced-motion: reduce) {
-  .cp-primary, .cp-tool-link, .cp-summary::after { transition: none; }
+  .cp-card, .cp-primary, .cp-summary::after { transition: none; }
+  .cp-card:hover { transform: none; }
 }
 `;
