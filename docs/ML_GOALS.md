@@ -19,3 +19,9 @@ A small panel: upload a video, choose the stroke (forehand, backhand, serve, vol
 (`lib/players/blueprint.ts`) and gives feedback per step. It builds on tools that run one after the other with the memory cleaned in between (`IPHONE_MEMORY.md`, `lib/analytics/checkpoints.ts`).
 The book's list has groundstrokes, serve and volley; whether it has a smash must be checked. First finish the training plan, then think through how to make it work.
 
+## Future: the AI coach (owner's list, 1 January 2027; not started, researched in `FUTURE_AI_COACH.md`)
+
+1. **Match recording**: record in the app with a dark screen, or upload; pauses cut out; score kept.
+2. **AI Analytics on a whole match** without crashing the phone: point by point with the memory cleaned in between; a server only if needed.
+3. **Shot analysis**: each shot of a short series split into its steps and checked against the fundamentals (the "Analyze swing" idea above is its first form).
+4. **3D blueprint**: a 3D player per step and style with adjustable angles; then ten shots compared with the blueprint, with advice for each.
