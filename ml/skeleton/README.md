@@ -51,3 +51,10 @@ With the sound: 4 of 4 serves in the joined stretch get their exact moment; one 
 
 **Why left and right are swapped (found 1 Jan 2027).** `joined.py` checks the exam as the app shows it (joined over time): almost every swap is in the six pictures where the player faces the camera
 (6490: 110, 180, 190; clay match 2: 62, 209, 225); from behind there is hardly one. The training has 1,499 pictures from behind and 476 facing. Round 9: as many facing as from behind.
+
+## Round 9 (1 January 2027): front views shown more often. No gain, round 8 stays
+
+`train9.py`: 35% of the training pictures show the player facing the camera, and four new stretches were added (418 pictures). Exam: within 5% 69.0 (round 8 68.8), within 10% 80.4 (79.8),
+swapped 20.2 (19.9). Serves found 7 of 8, as round 8; the same one missed. After following the clips, the swaps are in the same six pictures as before.
+The skeleton does not jump between sides there: when the player turns to face the camera it reads him as turning back again, so smoothing over time cannot repair it.
+266 pictures from 17 stretches of the two clay sessions were looked through (one every 1.1 to 1.25 s): almost none shows the player from the front. New film is needed, not more training on this.
