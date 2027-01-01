@@ -3318,3 +3318,23 @@ original is picked. Checked in Chromium at phone size: reopen offers Carry on, t
 your last analysis", Discard ends the offer.
 **Still open.** Why saving the video closed the page is not known.
 
+## 156 — Ball speed: serves filmed from behind read up to twice too fast when the landing was not seen (OPEN, diagnosed 2027-01-01, fix proposed, waits for approval)
+
+**Symptom.** The owner saw speeds far too high.
+
+**Two causes.**
+1. Until 25 December the speed came from a flight fitted to the picture alone (0.4 to 20 times SwingVision's, see 140). Replaced; the app cannot reach it any more (without a believable camera `calibrateCamera` gives no height map).
+2. Still there: a serve whose landing was not seen (`flightFromHit`). From behind, flights landing 14 to 18 m away fit the ball's places about equally well (1 to 1.5 px), so the picture does not say how far the ball went. The fit then chose flights landing 21 to 25 m down the court, past the service line (18.3 m), and `flightBelievable` allows that.
+
+**Measured (our live ball model offline at every picture, the app's court, tracker and speed code; feet and hit moments placed by hand, no skeleton; km/h).**
+- Clay serves, SwingVision / app: 90/195, 99/183, 116/198, 115/197; three more got no number.
+- The same seven made to land 16 m from the near baseline, in the service box: SwingVision 129, 90, 150, 99, 119, 116, 115, ours 145, 120, 157, 123, 112, 97, 126 (average ratio 1.08).
+- The video of the first one: the ball lands 0.50 to 0.72 s after the hit, about 125 to 140 km/h off the racket. So SwingVision's 90 looks low too.
+- Grass practice, 8 forehands without a seen landing: 101 on average against 95, single shots 0.77 to 1.37 times.
+- Made-up shots: a hit moment 0.05 s early reads serves 1.20 times too fast, rally shots 1.07.
+- Not the cause: the lens curve, the camera place, the contact height (2.3 to 2.9 m changes a few km/h).
+- The side-view formula (no court marked) reads low, not high: 0.8 times from the true side, mostly hidden from behind.
+
+**Proposed fix.** In `lib/analytics/flightLanding.ts` and `rally.ts`: a serve without a seen landing is tied to the service box, and no speed is shown when no such flight fits. Rally shots stay as they are. Speeds stay off by default. Needs a check on serves of another video; 16 m was looked at on these same seven.
+
+**Class of mistake.** Showing one answer when the picture allows many, instead of adding what the rules of the game already say.
