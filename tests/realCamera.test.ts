@@ -79,3 +79,14 @@ test('flight tied to its landing AND to where it was struck: a serve keeps its s
   for (const [late, short] of [[0, 0], [1 / 60, 0], [0, 0.5]]) assert.ok(miss(late, short, from) < 0.06, `${late} s, ${short} m: ${miss(late, short, from)}`);
   assert.ok(miss(1 / 60, 0.5, { x: 4.1, y: 0.6, z: 2.7 }) < miss(1 / 60, 0.5), 'everything wrong at once: still closer than without the hit');
 });
+
+test('a serve whose landing was not seen is tied to the service box (KNOWN_ISSUES 156)', () => {
+  const from = { x: 4.4, y: 0.4, z: 2.7 }, v = [0.5, 35, -2.2], real = 3.6 * Math.hypot(...v);
+  for (const seed of [3, 5, 8]) {
+    // Seen for a quarter of a second only; the hit is said 0.05 s late, 0.5 m and 0.3 m off. Without the service box seeds 3 and 5 read 2.28 times too fast.
+    const r = rnd(seed), obs = flyOn(from, v, 0.003, Array.from({ length: 14 }, (_, i) => 0.1 + i / 60)).map((q, i) => { const c = projectPoint(P, q.p)!; return { t: 5.1 + i / 60, x: c.x + (r() - 0.5) * 3, y: c.y + (r() - 0.5) * 3 }; });
+    const f = flightFromHit(P, obs, { t: 5.05, x: 4.5, y: 0.9, z: 3 }, 1, 3, true)!; assert.ok(f);
+    assert.ok(Math.abs(f.speedKmh / real - 1) < 0.1, `seed ${seed}: ${f.speedKmh.toFixed(0)} for ${real.toFixed(0)} km/h`); assert.ok(flightBelievable(f, true));
+    assert.equal(flightBelievable({ ...f, path: f.path.map((q) => ({ ...q, p: { ...q.p, y: q.p.y * 1.2 } })) }, true), false, 'past the service line: no number');
+  }
+});

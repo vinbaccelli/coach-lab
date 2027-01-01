@@ -74,6 +74,8 @@ const flightMissPx = (a: AnalyticsResult) => Math.max(2, (3 * Math.max(a.w, a.h)
 const MAX_FLIGHT = 2.6;
 /** How far a worked-out bounce can be off along the court (m, measured against SwingVision's). */
 const PLACED_DEPTH_M = 2.5;
+/** An overhead hit from behind this line (m into the court) is a serve, not a smash. */
+const SERVED_FROM = 1.5;
 /** A "bounce" this close to a hit (real seconds) is the racket. */
 const HIT_NOT_BOUNCE_S = 0.12;
 /** A bounce placed further than this outside the singles court (m) is a wrong place, not shown on the map. */
@@ -114,9 +116,9 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       // Where it was struck: the player's feet and body (the ball is hit a little in front of them).
       const hitAt = feetOnCourt ? { x: feetOnCourt.x, y: feetOnCourt.y + (hitterNear ? 0.4 : -0.4), z: contactHeightM(s.contactHeight) } : null;
       const fl = ground ? flightToLanding(cal.P, obs, { t: bounce!.t, x: ground.x, y: ground.y }, s.t, k, flightMissPx(a), hitAt) : null;
-      // The landing was not seen, or does not fit: from the hit alone.
-      const own = !fl && hitAt ? flightFromHit(cal.P, flightPixels(a, s.t, limit), { t: s.t, ...hitAt }, k, flightMissPx(a)) : null;
-      const flight = fl && fl.speedKmh > 10 && fl.speedKmh < 260 ? fl : own && flightBelievable(own) ? own : null;
+      // The landing was not seen, or does not fit: from the hit alone. A serve is tied to the service box then (KNOWN_ISSUES 156).
+      const serve = s.kind === 'overhead' && !!hitAt && (hitterNear ? hitAt.y : COURT_LENGTH - hitAt.y) < SERVED_FROM, own = !fl && hitAt ? flightFromHit(cal.P, flightPixels(a, s.t, limit), { t: s.t, ...hitAt }, k, flightMissPx(a), serve) : null;
+      const flight = fl && fl.speedKmh > 10 && fl.speedKmh < 260 ? fl : own && flightBelievable(own, serve) ? own : null;
       if (flight) {
         speedKmh = flight.speedKmh; speedSource = '3d';
         const c = pathNetCrossing(flight.path), img = c ? projectPoint(cal.P, { x: c.x, y: NET_Y, z: c.z }) : null;
