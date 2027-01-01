@@ -2,15 +2,20 @@ import json,cv2,numpy as np,os
 from rnet import OFF,Z,O,VIEW,ZOOM
 cv2.setNumThreads(1)
 HIT={"6768":[36,171.5,337,474,621,905,1060.5,1204,1348.5,1499,1635,1780],"6705":[6,162,298,462,615,765,912,1059,1201,1389,1531],
-"6664":[67,218,384,533,705,850,1029,1168,1301,1451.5,1612,1771,1916,2077,2235,2381,2541,2686],"CLAY":[257,555.5,853.5,1172.5,1515,1995,2315,2490],"3904":[57,237,418,583,747,916,1070,1238]}
+"6664":[67,218,384,533,705,850,1029,1168,1301,1451.5,1612,1771,1916,2077,2235,2381,2541,2686],"CLAY":[257,555.5,853.5,1172.5,1515,1995,2315,2490],"3904":[57,237,418,583,747,916,1070,1238],
+"federer2024":[82,159,237,334],"clay-ballmachine-2players":[360,1297,7214,7446,7674,7910]}  # the last two: about, by eye
 class Clip:
     def __init__(s,S,c):
-        t=np.load(f"{S}/data/{c}_t.npz"); s.c=c; s.X=np.load(f"{S}/data/{c}_x.npy",mmap_mode="r"); s.C=t["C"].astype(float); s.W=t["W"].astype(float); s.k=int(t["k"]); s.N=int(t["N"]); h=float(t["h"])
-        s.h=np.full(s.N,h) if c!="CLAY" else np.interp(np.arange(s.N),[2400,2470],[164,215]); s.g=384/(2*s.k)
+        t=np.load(f"{S}/data/{c}_t.npz"); s.c=c; s.X=np.load(f"{S}/data/{c}_x.npy",mmap_mode="r"); s.C=t["C"].astype(float); s.W=t["W"].astype(float); s.k=int(t["k"]); s.N=int(t["N"]); h=t["h"]
+        s.h=h.astype(float) if h.ndim else np.full(s.N,float(h)) if c!="CLAY" else np.interp(np.arange(s.N),[2400,2470],[164,215]); s.g=s.X.shape[1]/(2*s.k)
+        s.F=t["F"] if "F" in t else np.arange(s.N)       # prepare.py keeps only the pictures near the strokes
+        s.slow="fps" in t and float(t["fps"])<45         # 30 pictures a second: neighbours at most 2 away, as in the app
+    def off(s,ds): return [int(np.sign(d)*min(abs(d),2)) for d in ds] if s.slow else list(ds)
+    def near(s,n): i=min(int(np.searchsorted(s.F,n)),len(s.F)-1); i-=i>0 and n-s.F[i-1]<s.F[i]-n; return i,int(s.F[i])
     def warp(s,n,M,big):  # M: original picture -> 448 window
-        n=min(max(n,0),s.N-1); g=s.g; x0,y0=s.C[n]-s.k
+        i,n=s.near(n); g=s.g; x0,y0=s.C[n]-s.k
         T=np.array([[1/g,0,x0+.5/g-.5],[0,1/g,y0+.5/g-.5],[0,0,1]])
-        return cv2.warpAffine(s.X[n],(M@T)[:2].astype(np.float32),(big,big),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
+        return cv2.warpAffine(s.X[i],(M@T)[:2].astype(np.float32),(big,big),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
 def mat(cx,cy,side,big,rot=0,fl=False):
     a=big/side; c,s=np.cos(rot),np.sin(rot); R=np.array([[a*c,-a*s,0],[a*s,a*c,0],[0,0,1.]])
     if fl: R=np.diag([-1.,1,1])@R
@@ -18,14 +23,14 @@ def mat(cx,cy,side,big,rot=0,fl=False):
 def window(C,n,view=VIEW,dx=0,dy=0,**k):
     h=C.h[n]; return mat(C.C[n][0]+dx*h,C.C[n][1]+dy*h,view*h,2*Z,**k)
 def stack(C,n,M):  # plain input, used for testing
-    return np.concatenate([cv2.resize(C.warp(n+d,M,2*Z),(Z,Z),interpolation=cv2.INTER_AREA) for d in OFF],2)
+    return np.concatenate([cv2.resize(C.warp(n+d,M,2*Z),(Z,Z),interpolation=cv2.INTER_AREA) for d in C.off(OFF)],2)
 def app(M,p): return p@M[:2,:2].T+M[:2,2]
-def dense(lab,c):
+def dense(lab,c,slow=False):
     """hand labels of a clip plus straight in-between frames (gap <=3 frames): frame -> (points 4x2, flags, weight)"""
     q=sorted((d for d in lab if d["clip"]==c),key=lambda d:d["frame"]); o={d["frame"]:((np.array(d["p"]),d["f"],1.) if "p" in d else (None,"hhhh",1.)) for d in q}
     for a,b in zip(q,q[1:]):
         g=b["frame"]-a["frame"]
-        if 1<g<=3 and "p" in a and "p" in b:
+        if 1<g<=3 and not slow and "p" in a and "p" in b:
             A,B=np.array(a["p"]),np.array(b["p"]); u,w=A[3]-A[0],B[3]-B[0]; t0,t1=np.arctan2(u[1],u[0]),np.arctan2(w[1],w[0]); dt=np.angle(np.exp(1j*(t1-t0)))
             if abs(dt)>1.6: continue
             for n in range(a["frame"]+1,b["frame"]):
@@ -75,7 +80,7 @@ def region(p,big,wid,sh):  # soft mask over the racket: head as a thick capsule,
 class Aug:
     def __init__(s,S,clips,lab,seed,zoom=False):
         s.zoom=zoom; s.R={c:rough(lab,c) for c in clips}; s.fake=float(os.environ.get("FAKE",".5"))
-        s.C={c:Clip(S,c) for c in clips}; s.L={c:dense(lab,c) for c in clips}; s.r=np.random.default_rng(seed); s.items=[]; w=[]
+        s.C={c:Clip(S,c) for c in clips}; s.L={c:dense(lab,c,s.C[c].slow) for c in clips}; s.r=np.random.default_rng(seed); s.items=[]; w=[]
         for c in clips:
             hit=np.array(HIT[c]); tot=0; ww=[]
             for n,(p,f,wt) in s.L[c].items():
@@ -96,6 +101,7 @@ class Aug:
         hp=np.sqrt(abs(np.linalg.det(M[:2,:2])))*C.h[n]   # player height in window pixels
         rec=r.random()<.45 and p is not None; swing=r.random()<.25 and p is not None; nc=r.integers(0,256,3).astype(np.float32); st=1 if r.random()<.75 else 2 if r.random()<.5 else 1
         off=[d*(st if abs(d)>1 or st==1 else 1) for d in OFF]
+        off=C.off(off)
         if r.random()<.15: off=[-d for d in off]
         I=[]; sa=r.uniform(4,18); fake=None; wr=None; empty=False
         if p is not None:

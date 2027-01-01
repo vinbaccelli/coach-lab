@@ -31,3 +31,9 @@ Every score on strokes the networks never trained on (three hard-court clips, 41
 **In the app:** the handle end is smoothed over a longer time than direction and length (`joinRacket(..., calm)`, tests/racketCalm.test.ts: same numbers as the measured one). Same weights.
 **Not in the app:** the new weights. They win on clay (one video, one player) and lose at contact on hard court. The limit for hiding stays 0.2: at 0.4 an unseen racket is still drawn in 11 of 27 pictures, at 0.2 in 6 of 27, for 2 to 3% fewer visible tips.
 Still wrong: 16 of 41 hard-court swings and all 8 clay swings have at least one wrong tip.
+
+**Racket round 2 (1 January 2027, queued on the PC after ball round 6; no result yet).** `pc_racket.py` runs it: both networks go on from today's weights with 41 more marked pictures (28 side view, 13 clay, `labels/labels_2026-12-31.json`);
+then the same recipe from zero without IMG_6664, to compare with `results.txt`. IMG_3904 stays out of training. The cut-outs the trainer needs were lost with an earlier machine and are made again: `players.mts` (where the player is, from our own
+skeleton; `labels/players/`) and `prepare.py` (the squares, 3 player heights, 448 px). `feed.py`: helper processes for the practice pictures. `exam.py`: one exam.
+Today's weights on the new cut-outs (handle/throat/centre/tip found; same tolerance as before): IMG_3904, 96 pictures 98.9/99.0/95.6/92.3 (on the old cut-outs 98.9/99.0/97.8/95.6); side-view clip, never seen, 28 pictures 52/68/75/62 (17 near contact 36/50/59/47);
+clay-ballmachine, never seen, 13 pictures 46/69/77/77. After this round the last two are training clips and prove nothing: a fresh side-view clip has to be marked for the exam. Contact times of the two new clips are about, by eye.
