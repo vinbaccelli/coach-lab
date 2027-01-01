@@ -21,7 +21,7 @@ The book's list has groundstrokes, serve and volley; whether it has a smash must
 
 ## Future: the AI coach (owner's list, 1 January 2027; not started, researched in `FUTURE_AI_COACH.md`)
 
-1. **Match recording**: record in the app with a dark screen, or upload; pauses cut out; guided camera set-up (lined up with the net, from high up), then automatic points corrected with one tap.
+1. **Match recording**: record in the app with a dark screen, or upload; pauses cut out; guided camera set-up (lined up with the net, from high up), then automatic points that repair themselves with the rules of tennis and ask only about doubtful ones; speeds helped by the sound.
 2. **AI Analytics on a whole match** without crashing the phone: point by point with the memory cleaned in between; a server only if needed.
 3. **Shot analysis**: each shot of a short series split into its steps and checked against the fundamentals (the "Analyze swing" idea above is its first form).
-4. **Blueprint character**: a small drawn character per step and style with adjustable angles (no 3D model yet); then ten shots compared with the blueprint, with advice for each.
+4. **Blueprint character** (built BEFORE the shot analysis): a small drawn character per step and variation with adjustable angles (no 3D model yet). A model of our own learns the steps and variations from it and from marked shots, with the skeleton. Last: several shots together, is the player consistent with the chosen style?
