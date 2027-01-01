@@ -4,7 +4,7 @@ usage: python pc_racket.py S CLIPS      S: work folder (data, labels, runs, log.
 2. the exam of the same recipe: from zero without IMG_6664, to compare with results.txt (does it hurt the hard court?)"""
 import os,sys,json,glob,subprocess,time
 HERE=os.path.dirname(os.path.abspath(__file__)); S,CLIPS=map(os.path.abspath,sys.argv[1:3]); W=HERE+"/weights"; TEST=os.environ.get("TRY")  # TRY=steps: a quick trial of everything
-VID={"6768":"IMG_6768","6705":"IMG_6705","6664":"IMG_6664","3904":"IMG_3904","CLAY":"CLAY_back","federer2024":"federer2024","clay-ballmachine-2players":"clay-ballmachine-2players"}
+VID={"6768":"IMG_6768","6705":"IMG_6705","6664":"IMG_6664","3904":"IMG_3904","CLAY":"CLAY_back","federer2024":"federer2024","clay-ballmachine-2players":"clay-ballmachine-2players","grass-feeding-1by1":"grass-feeding-1by1","CLAY_side":"CLAY_side"}
 JOBS=[("r2","3904",8000,W+"/wide.npz","1e-3"),("zr2","3904",8000,W+"/zoom.npz","1e-3"),("x2","6664",14000,"","2e-3"),("zx2","6664",14000,"","2e-3")]
 for d in("data","labels","runs"): os.makedirs(f"{S}/{d}",exist_ok=True)
 def log(*a):
@@ -27,6 +27,6 @@ def once(name,f):
 if not TEST: once("before",lambda: exam("3904,federer2024,clay-ballmachine-2players",W+"/wide.npz",W+"/zoom.npz"))
 for i,(tag,ho,steps,init,lr) in enumerate(JOBS):
     once(tag,lambda: run([HERE+"/train.py",S,ho,tag,TEST or str(steps),"2"],{"INIT":init,"LR":lr,"HELPERS":"3"}))
-    if i==1: once("after",lambda: exam("3904" if TEST else "3904,6705,6768,CLAY",f"{S}/runs/r2_3904.pt",f"{S}/runs/zr2_3904.pt"))
+    if i==1: once("after",lambda: exam("3904" if TEST else "3904,6490,6705,6768,CLAY",f"{S}/runs/r2_3904.pt",f"{S}/runs/zr2_3904.pt"))
     if i==3: once("exam",lambda: exam("6664",f"{S}/runs/x2_6664.pt",f"{S}/runs/zx2_6664.pt"))
 log("RACKET DONE")

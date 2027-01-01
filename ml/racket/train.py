@@ -2,7 +2,7 @@ import sys,os,time,json,copy,math,numpy as np,torch,torch.nn.functional as F
 S,HO,TAG,STEPS,TH=sys.argv[1],sys.argv[2],sys.argv[3],int(sys.argv[4]),int(sys.argv[5]); sys.path.insert(0,S+"/code")
 from rnet import *; from data import *; from ev import infer,score,line; from feed import Feed
 torch.set_num_threads(TH); BS=16; LR=float(os.environ.get("LR","2e-3"))
-clips=[c for c in("6768","6705","6664","CLAY","federer2024","clay-ballmachine-2players") if c!=HO and os.path.exists(f"{S}/data/{c}_t.npz")]   # 3904 never enters training here
+clips=[c for c in("6768","6705","6664","CLAY","federer2024","clay-ballmachine-2players","grass-feeding-1by1","CLAY_side") if c!=HO and os.path.exists(f"{S}/data/{c}_t.npz")]   # 3904 never enters training here
 lab=json.load(open(S+"/labels/labels.json")); f=f"{S}/runs/{TAG}_{HO}.pt"
 net=Net(); ema=copy.deepcopy(net); op=torch.optim.AdamW(net.parameters(),2e-3,weight_decay=.02); st=0
 if os.path.exists(f):
