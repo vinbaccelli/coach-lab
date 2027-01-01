@@ -3244,7 +3244,9 @@ The rule was made on this film. On a clay film of poor quality (24 pictures a se
 
 **Tried.** Only the moments around the hits: right there, but wrong on IMG_6705 (few pictures, hidden wrist), and it cost two strokes. Not used.
 
-**Proposed.** Let the user say right- or left-handed. Until then: the FH / BH buttons. Needs film of a left-handed player before any rule that prefers "right".
+**Done 2027-01-01.** One button in the Fix list, "Wrong racket hand? Swap all forehands and backhands" (`swapStrokes`, saved and undone like every other fix). The guess itself is unchanged; the racket model can tell the hand once it is on.
+
+**First proposal.** Let the user say right- or left-handed. Until then: the FH / BH buttons. Needs film of a left-handed player before any rule that prefers "right".
 
 ---
 
@@ -3306,3 +3308,37 @@ AI Track asks, Analyze did not. It now does when the skeleton is on and the sele
 **Fix.** `app/academy/blog.css` releases the lock while an Academy page is shown (`body:has(.blog-shell)`), so the document scrolls. Covered by two tests in `smoke/smoke.spec.ts` that failed before the fix. Checked in Chromium at iPhone size only, not in Safari on a device.
 
 **Also fixed in the same change.** On the home page, title, description and canonical were streamed into `<body>` for crawlers such as GPTBot, ClaudeBot and PerplexityBot (`htmlLimitedBots` in `next.config.js`).
+
+## 155 — Phone: a finished analysis was lost when the page closed after saving the video (FIXED in a test browser, not yet on the iPhone)
+
+**Symptom.** iPhone: generated and saved the video, the app crashed; the analysis was gone, so nothing could be drawn on it.
+**Cause (from the code; the crash itself was not reproduced).** (a) "Carry on" appeared after a finished analysis only when the page had recorded in
+the same tab that the phone killed it. (b) Drawings were saved only when the analysis started. (c) A video picked again was shrunk to a new copy the
+app did not recognise.
+**Fix.** Offer the kept work whenever it exists; save the page again after taps, when hidden and before Generate; reuse the kept copy when the same
+original is picked. Checked in Chromium at phone size: reopen offers Carry on, the line drawn after Analyze comes back, re-picking shows "Bring back
+your last analysis", Discard ends the offer.
+**Still open.** Why saving the video closed the page is not known.
+
+## 156 — Ball speed: serves filmed from behind read up to twice too fast when the landing was not seen (FIXED 2027-01-01, to be checked on other serves)
+
+**Symptom.** The owner saw speeds far too high.
+
+**Two causes.**
+1. Until 25 December the speed came from a flight fitted to the picture alone (0.4 to 20 times SwingVision's, see 140). Replaced; the app cannot reach it any more (without a believable camera `calibrateCamera` gives no height map).
+2. Still there: a serve whose landing was not seen (`flightFromHit`). From behind, flights landing 14 to 18 m away fit the ball's places about equally well (1 to 1.5 px), so the picture does not say how far the ball went. The fit then chose flights landing 21 to 25 m down the court, past the service line (18.3 m), and `flightBelievable` allows that.
+
+**Measured (our live ball model offline at every picture, the app's court, tracker and speed code; feet and hit moments placed by hand, no skeleton; km/h).**
+- Clay serves, SwingVision / app: 90/195, 99/183, 116/198, 115/197; three more got no number.
+- The same seven made to land 16 m from the near baseline, in the service box: SwingVision 129, 90, 150, 99, 119, 116, 115, ours 145, 120, 157, 123, 112, 97, 126 (average ratio 1.08).
+- The video of the first one: the ball lands 0.50 to 0.72 s after the hit, about 125 to 140 km/h off the racket. So SwingVision's 90 looks low too.
+- Grass practice, 8 forehands without a seen landing: 101 on average against 95, single shots 0.77 to 1.37 times.
+- Made-up shots: a hit moment 0.05 s early reads serves 1.20 times too fast, rally shots 1.07.
+- Not the cause: the lens curve, the camera place, the contact height (2.3 to 2.9 m changes a few km/h).
+- The side-view formula (no court marked) reads low, not high: 0.8 times from the true side, mostly hidden from behind.
+
+**Fix.** `flightFromHit(..., serve)`: an overhead hit from the baseline whose landing was not seen is tied to the service box (4.1 m past the net, give or take 1 m), and `flightBelievable` shows nothing that lands more than 0.5 m past the service line. Rally shots and seen landings stay as they were. Speeds stay off by default.
+The seven clay serves, SwingVision / before / now (km/h; brackets = worked out but not shown): 129/-/(167), 90/195/129, 150/(201)/151, 99/183/135, 119/-/(124), 116/198/142, 115/197/148. With the hit moment 0.03 s early or late the numbers move by 1 to 8 km/h, except 150, which becomes 126 and is not shown. 1.23 times SwingVision on average; the one serve timed on the video itself (90) is really 125 to 140.
+Tests: `tests/realCamera.test.ts` (the old rule reads two of its three made-up serves 2.28 times too fast). Not checked: serves of another video, and a real phone.
+
+**Class of mistake.** Showing one answer when the picture allows many, instead of adding what the rules of the game already say.

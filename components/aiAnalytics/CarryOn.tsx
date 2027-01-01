@@ -1,14 +1,15 @@
 'use client';
 /**
  * Phones: "Your analysis was cut off. Carry on?" after the phone closed the page. The video, the drawings and the finished steps are on
- * the device (lib/analytics/checkpoints.ts); nothing comes back by itself, only when the coach presses Carry on. Discard deletes the copy from the device.
+ * the device (lib/analytics/checkpoints.ts), also after a finished analysis; nothing comes back by itself, only when the coach presses Carry on. Discard deletes the copy from the device.
  */
 import { useEffect, useState } from 'react';
-import { forgetJob, forgetVideo, loadVideo, unfinishedJob, type Job, type OpenWork } from '@/lib/analytics/checkpoints';
+import { forgetJob, forgetVideo, loadVideo, unfinishedJob, worthOffering, type Job, type OpenWork } from '@/lib/analytics/checkpoints';
+import { loadLastAnalysis } from '@/lib/analytics/lastResult';
 
 const button = { minHeight: 44, padding: '0 16px', borderRadius: 10, border: '1px solid #D1D1D6', background: '#fff', font: 'inherit', fontWeight: 600, cursor: 'pointer', color: '#1D1D1F' } as const;
 
-/** `closed`: the page was closed by the phone (its restart notice): the work is offered also when the analysis itself had finished. */
+/** `closed`: the page was closed by the phone (its restart notice): the kept video is offered even with no analysis yet. */
 export default function CarryOn({ closed, onCarryOn }: { closed: boolean; onCarryOn: (w: OpenWork) => void }) {
   const [work, setWork] = useState<{ w: OpenWork; unfinished: Job | null } | null>(null);
   useEffect(() => {
@@ -17,7 +18,8 @@ export default function CarryOn({ closed, onCarryOn }: { closed: boolean; onCarr
       const w = await loadVideo();
       if (!w) return;
       const unfinished = await unfinishedJob(w.fp);
-      if (live && (unfinished || closed)) setWork({ w, unfinished });
+      const finished = !unfinished && !!(await loadLastAnalysis(w.fp));
+      if (live && worthOffering(!!unfinished, finished, closed)) setWork({ w, unfinished });
     })();
     return () => { live = false; };
   }, [closed]);

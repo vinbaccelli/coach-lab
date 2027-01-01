@@ -6,7 +6,7 @@
 import type * as TF from '@tensorflow/tfjs-core';
 import { MAP, NET_IN, type Maps, type Win } from '@/lib/racket/join';
 
-export const RACKET_MODEL_URL = '/models/racket/racket-v1.bin';
+export const RACKET_MODEL_URL = '/models/racket/racket-v2.bin';
 
 type LayerHead = [name: string, k: number, cin: number, cout: number, dw: 0 | 1];
 interface Layer { w: Float32Array; b: Float32Array; k: number; cin: number; cout: number; dw: boolean }

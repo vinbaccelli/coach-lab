@@ -1,5 +1,5 @@
 """Export the racket model for the app: both networks in one file, batch norm folded in, whole-number weights kept (TensorFlow.js order).
-usage: python export_web.py            -> public/models/racket/racket-v1.bin (numpy only)
+usage: python export_web.py            -> public/models/racket/racket-v2.bin (numpy only)
        python export_web.py fixture    -> also tests/fixtures/racketParity.json (needs torch and cv2; a made-up picture, no person)
 File: uint32 length of the JSON head, the head, then per layer: int8 weights, (padding to 4), float32 scale per channel, float32 bias per channel."""
 import json, os, sys, struct, base64, io, gzip
@@ -37,7 +37,7 @@ def pack(z, body):
 if __name__ == '__main__':
     body = io.BytesIO(); nets = {n: pack(dict(np.load(f'{HERE}/weights/{n}.npz')), body) for n in ('wide', 'zoom')}
     rat = ratio(json.load(open(HERE + '/labels/labels.json'))); head = json.dumps({'ratio': rat, 'nets': nets}, separators=(',', ':')).encode(); head += b' ' * (-len(head) % 4)
-    p = ROOT + '/public/models/racket/racket-v1.bin'; os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'wb').write(struct.pack('<I', len(head)) + head + body.getvalue())
+    p = ROOT + '/public/models/racket/racket-v2.bin'; os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'wb').write(struct.pack('<I', len(head)) + head + body.getvalue())
     print('ratio', rat, 'bytes', os.path.getsize(p))
     if sys.argv[1:] != ['fixture']: sys.exit()
     import torch, cv2, join as J, ev, data as D, pack as K
@@ -61,7 +61,7 @@ if __name__ == '__main__':
         def ax(v): i = np.clip(np.floor(v).astype(int), 0, S - 2); return i, np.clip(v - i, 0, 1), (v >= 0) & (v <= S - 1)
         i, a, oi = ax(xs); j, b, oj = ax(ys); a = a[None, :, None]; b = b[:, None, None]
         r = (1 - b) * ((1 - a) * g[j][:, i] + a * g[j][:, i + 1]) + b * ((1 - a) * g[j + 1][:, i] + a * g[j + 1][:, i + 1]); return (r * (oi[None, :, None] & oj[:, None, None])).astype(np.float32)
-    C.warp = warp
+    C.warp = warp; C.off = lambda o: o
     fr = list(range(N)); inf = lambda m, f, **k: ev.infer(m, C, f, maps=True, **k)
     raw = {}
     with torch.no_grad():

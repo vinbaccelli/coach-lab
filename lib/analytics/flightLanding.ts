@@ -52,6 +52,11 @@ function solve4(A: number[][], b: number[]): number[] | null {
 const HIT_SURE = { x: 0.6, y: 0.7, z: 0.3 };
 /** Half a metre off counts as much as this many pixels. */
 const PULL_PX = 2;
+/**
+ * A serve comes down in the service box. From behind, flights landing 14 to 25 m away fit the pixels about equally well (KNOWN_ISSUES 156), so without a
+ * landing seen the rules decide: most serves land this far past the net (m, 2.3 m before the line), give or take `SERVE_SURE`; `SERVE_LONG` past the line still passes.
+ */
+const SERVE_PAST_NET = 4.1, SERVE_SURE = 1, SERVICE_LINE = 6.4, SERVE_LONG = 0.5;
 
 /** One fit over `obs` (all before the landing). `hit` = where the ball was struck, `whole` real seconds before the landing. */
 function fit(P: Mat34, obs: readonly PixelObs[], land: { t: number; x: number; y: number }, slow: number, whole: number, hit: World | null): { q: number[]; rms: number } | null {
@@ -121,24 +126,30 @@ export function flyOn(from: World, vel: readonly number[], spin: number, ts: rea
   return out;
 }
 
+/** Moments at which a serve's fall to the ground is looked for (real s after the hit). */
+const GROUND_TS = Array.from({ length: 41 }, (_, i) => i / 20);
+
 /**
  * The flight when the landing was not seen (from behind the far bounce often is not): it starts at the hit, whose place is known from the player's feet
  * and body. The longest stretch of ball places that one flight explains is used, so a bounce or another ball at its end does not spoil it. The path goes
- * on to the ground; `seenTo` says until when it was really seen. Null when nothing fits.
+ * on to the ground; `seenTo` says until when it was really seen. Null when nothing fits. `serve` = it is tied to the service box as well.
  */
-export function flightFromHit(P: Mat34, obs: readonly PixelObs[], hit: { t: number } & World, slow = 1, maxRmsPx = 3): (LandedFlight & { seenTo: number }) | null {
+export function flightFromHit(P: Mat34, obs: readonly PixelObs[], hit: { t: number } & World, slow = 1, maxRmsPx = 3, serve = false): (LandedFlight & { seenTo: number }) | null {
   const all = obs.filter((o) => o.t > hit.t + 0.02 * slow && o.t < hit.t + 1.6 * slow).sort((a, b) => a.t - b.t), side = hit.y < NET_Y ? 1 : -1;
   for (let n = all.length; n >= 7; n = Math.min(n - 1, Math.floor(n * 0.93))) {
     const used = all.slice(0, n), ts = used.map((o) => (o.t - hit.t) / slow); if (ts[n - 1] < 0.22 || ts[n - 1] - ts[0] < 0.16) return null;
     const start = (q: number[]): World => ({ x: hit.x + q[4], y: hit.y + q[5], z: hit.z + q[6] });
+    const downAt = (q: number[]): World | null => { const g = flyOn(start(q), q, q[3] * SPIN, GROUND_TS), i = g.findIndex((w) => w.p.z < 0); if (i < 1) return null; const a = g[i - 1].p, b = g[i].p, u = a.z / (a.z - b.z); return { x: a.x + u * (b.x - a.x), y: a.y + u * (b.y - a.y), z: 0 }; };
     const miss = (q: number[]): number[] | null => {
       if (Math.hypot(q[0], q[1], q[2]) > 80) return null; const r: number[] = [];
       for (const [i, b] of flyOn(start(q), q, q[3] * SPIN, ts).entries()) { const s = projectPoint(P, b.p); if (!s || !Number.isFinite(s.x + s.y)) return null; let dx = s.x - used[i].x, dy = s.y - used[i].y; const d = Math.hypot(dx, dy), k = d > 3 ? Math.sqrt(3 / d) : 1; dx *= k; dy *= k; r.push(dx, dy); }
-      r.push(1.2 * q[3], (PULL_PX * q[4]) / HIT_SURE.x, (PULL_PX * q[5]) / HIT_SURE.y, (PULL_PX * q[6]) / HIT_SURE.z); return r;
+      r.push(1.2 * q[3], (PULL_PX * q[4]) / HIT_SURE.x, (PULL_PX * q[5]) / HIT_SURE.y, (PULL_PX * q[6]) / HIT_SURE.z);
+      if (serve) { const g = downAt(q); if (!g) return null; r.push((PULL_PX * (side * (g.y - NET_Y) - SERVE_PAST_NET)) / SERVE_SURE); }
+      return r;
     };
     let best: { q: number[]; e: number } | null = null;
     for (const vy of [16, 30]) {
-      let q = [0, side * vy, 3, 0, 0, 0, 0], r = miss(q); if (!r) continue;
+      let q = [0, side * vy, serve ? -1 : 3, 0, 0, 0, 0], r = miss(q); if (!r) continue;
       let e = r.reduce((s, v) => s + v * v, 0), lam = 1e-2;
       for (let it = 0; it < 40; it++) {
         const J: number[][] = []; for (let k = 0; k < 7; k++) { const Q = [...q]; Q[k] += 1e-4; const s = miss(Q); if (!s) break; J.push(s.map((v, i) => (v - r![i]) / 1e-4)); }
@@ -167,11 +178,11 @@ export function flightFromHit(P: Mat34, obs: readonly PixelObs[], hit: { t: numb
 
 /**
  * May a flight worked out from the hit be shown? It must pass over the net and come down in or near the other court: half a metre of error at the hit can make
- * a flight that fits the pixels and lands 20 m behind the court. A ball that really went into the net or flew out is left without a number too.
+ * a flight that fits the pixels and lands 20 m behind the court. A serve must come down in the service box. A ball that really went into the net or flew out is left without a number too.
  */
-export function flightBelievable(f: LandedFlight): boolean {
+export function flightBelievable(f: LandedFlight, serve = false): boolean {
   const c = pathNetCrossing(f.path), end = f.path[f.path.length - 1].p, y = f.path[0].p.y < NET_Y ? end.y : 2 * NET_Y - end.y;
-  return !!c && c.clearance > 0 && c.clearance < 5 && end.z < 0.2 && y > NET_Y + 1 && y < 2 * NET_Y + 3 && end.x > -3.5 && end.x < 11.7 && f.speedKmh > 30 && f.speedKmh < 230;
+  return !!c && c.clearance > 0 && c.clearance < 5 && end.z < 0.2 && y > NET_Y + 1 && y < (serve ? NET_Y + SERVICE_LINE + SERVE_LONG : 2 * NET_Y + 3) && end.x > -3.5 && end.x < 11.7 && f.speedKmh > 30 && f.speedKmh < 230;
 }
 
 /** Where the flight crosses the net: time, place along the net, height above the tape (m). Null when it does not. */

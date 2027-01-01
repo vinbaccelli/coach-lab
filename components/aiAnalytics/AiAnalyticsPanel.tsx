@@ -367,6 +367,11 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
   // Already done (by an earlier run here, or by AI Track from the toolbar) = nothing to ask and nothing to run.
   const [resumed, setResumed] = useState(false);
   const specRef = useRef<JobSpec | null>(null);
+  /** The video, the drawings and the choices as they are now, kept on the device (the same video is not written twice). */
+  const keepNow = useCallback(async (fp: string) => {
+    const now = getAiAnalytics(), file = localFile(videoSrc ?? '');
+    if (file && getPage) await keepVideo({ fp, name: (file as File).name ?? 'video', file, page: getPage(), settings: { speed: aSpeed.label, tap: playerTap, options: now.options, court: now.court, manual: now.manual } });
+  }, [videoSrc, getPage, aSpeed, playerTap]);
   const skeletonPass = useCallback(async (signal: AbortSignal) => {
     const s0 = section.start ?? 0, e0 = section.end, tapKey = JSON.stringify(playerTap);
     const b = bakedRef.current, baked = isRangeBaked?.(s0, e0);
@@ -378,9 +383,8 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
     const spec: JobSpec | null = specRef.current = fp ? { fp, start: s0, end: span, quality: aSpeed.quality, tap: playerTap } : null;
     const job = spec && await loadJob(jobKey(spec));
     if (spec && getPage && modelWorkersOn()) {
-      const now = getAiAnalytics(), file = localFile(videoSrc ?? '');
       setProgress({ label: 'Keeping the video on this device…', frac: 0 });
-      if (file) await keepVideo({ fp: spec.fp, name: (file as File).name ?? 'video', file, page: getPage(), settings: { speed: aSpeed.label, tap: playerTap, options: now.options, court: now.court, manual: now.manual } });
+      await keepNow(spec.fp);
     }
     const chosenOf = (l: LockTarget | null | undefined) => (l?.box ? { x: (l.box.x0 + l.box.x1) / 2, y: (l.box.y0 + l.box.y1) / 2 } : null);
     type PoseAt = (t: number) => Array<{ x: number; y: number; score: number; name: string }> | null;
@@ -550,6 +554,9 @@ export default function AiAnalyticsPanel({ videoSrc, blockedReason, getCurrentTi
       let r = result;
       if (!sameSection(r)) { setPhase('analyzing'); r = await analyze(ac.signal); }
       if (!r) throw new Error('Nothing to generate.');
+      // Making and saving the video is where a phone is most likely to close the page: keep what is on it first.
+      const fp = modelWorkersOn() ? await fingerprint().catch(() => null) : null;
+      if (fp) await keepNow(fp);
       setPhase('rendering');
       setProgress({ label: 'Generating the video…', frac: 0 });
       // The file itself when the page has it: fetching its address copies the whole video into memory once more.

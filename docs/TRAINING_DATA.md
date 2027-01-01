@@ -34,3 +34,7 @@ Used by `ml/ball/pc_round5.py`. The owner states that everyone filmed, or their 
 How they were marked: the app's ball network proposed places (>= 0.5) in four 30 s windows of each video, the tracker kept those on a moving path,
 and each kept place was looked at once by eye on a single crop (64 px). Unclear ones were left out. Balls the network did not see are not in them.
 Frame numbers are the file's pictures, every one counted once.
+
+## Round 6 (31 December 2026)
+
+Same videos as round 5. Added: the places on the seven videos of 26 and 28 December (without the Federer practice) where the live model put a ball and no label did, 48 per video, judged by eye: **68 balls and 218 wrong places** (`ml/ball/data/truth/round6_added.json`; doubtful ones left out). `ml/ball/pc_round6.py` trains the live network and a wider-view one (`HeatNetDeep`; it would need app work before it could ship). The five test videos are not used. No result yet; new weights ship only with the owner's approval.

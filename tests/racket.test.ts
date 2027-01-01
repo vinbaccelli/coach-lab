@@ -10,7 +10,7 @@ import { readRacketModel, RacketNet } from '@/lib/racket/net';
 import { joinRacket, NET_IN, pictureCandidates, places, VIEW, windowAt, ZOOM, type Cand, type V2 } from '@/lib/racket/join';
 
 const fx = JSON.parse(readFileSync('tests/fixtures/racketParity.json', 'utf8'));
-const file = readFileSync('public/models/racket/racket-v1.bin');
+const file = readFileSync('public/models/racket/racket-v2.bin');
 const model = readRacketModel(file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer);
 const near = (a: number, b: number, tol: number, what: string) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} instead of ${b}`);
 

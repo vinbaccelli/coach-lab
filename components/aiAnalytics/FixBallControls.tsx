@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom';
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import {
   SHOT_REACH_S, addShot, manualContactFor, manualShotAt, markAbsent, markNoBounce, markNoShot, openProblems, placeBounce, placeContact, placePoint,
-  removeShot, clearContact, clearShot, shotWindow, setStroke, applyAuto, userBounds, deleteClick, clearAutoAround, insidePicture, noBallFrom, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
+  removeShot, clearContact, clearShot, shotWindow, setStroke, swapStrokes, applyAuto, userBounds, deleteClick, clearAutoAround, insidePicture, noBallFrom, bestPieceAt, pruneTracker, rejectPiece, startOver, type ManualBall,
 } from '@/lib/analytics/manualBall';
 import { getAiAnalytics, registerAiUndo, setAiAnalytics } from '@/lib/analytics/store';
 import { useFollowBall } from '@/components/aiAnalytics/useFollowBall';
@@ -433,6 +433,11 @@ export default function FixBallControls({ mode, result, shown, videoSrc, slow, m
               </div>
             );
           })()}
+          {shown.shots.some((x) => x.n && (x.kind === 'forehand' || x.kind === 'backhand')) && (
+            <div style={row}>
+              <button style={small} onClick={() => { commit(swapStrokes(getAiAnalytics().manual, shown.shots, slow)); setMsg('All forehands and backhands swapped. Undo brings them back.'); }} data-testid="aa-fix-swap">Wrong racket hand? Swap all forehands and backhands</button>
+            </div>
+          )}
           <div style={row}>
             <button style={small} disabled={!past.length} onClick={undo} data-testid="aa-fix-undo">Undo</button>
           </div>

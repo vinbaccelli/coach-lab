@@ -8,7 +8,7 @@ import { JOINTS, SkeletonNet, type NetSpec } from './net';
 import { CanvasPicture } from './picture';
 
 export { joinSkeleton };
-export const OWN_SKELETON_VERSION = 'r6';
+export const OWN_SKELETON_VERSION = 'r8';
 const file = (e: string) => `/models/own-skeleton/skel_${OWN_SKELETON_VERSION}.${e}`;
 /** Slower than this per picture (ms) the device keeps the other skeleton. */
 export const OWN_SKELETON_MAX_MS = 100;

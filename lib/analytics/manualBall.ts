@@ -47,6 +47,11 @@ export function setStroke(m: ManualBall, shotT: number, kind: 'forehand' | 'back
   return { ...m, strokes: [...(m.strokes ?? []).filter((q) => Math.abs(q.t - shotT) > lim), { t: shotT, kind }] };
 }
 
+/** The racket hand was read wrong: every forehand becomes a backhand and the other way round (KNOWN_ISSUES 148). Serves and unknown strokes stay. */
+export function swapStrokes(m: ManualBall, shots: readonly { t: number; kind: StrokeKind; n?: number | null }[], slow: number): ManualBall {
+  return shots.filter((s) => s.n && (s.kind === 'forehand' || s.kind === 'backhand')).reduce((q, s) => setStroke(q, s.t, s.kind === 'forehand' ? 'backhand' : 'forehand', slow), m);
+}
+
 export const EMPTY_MANUAL: ManualBall = { bounces: [], none: [], points: [], absent: [] };
 
 /** Shots closer than this (video seconds, per slow-motion factor) count as the same shot when the analysis is run again. */
