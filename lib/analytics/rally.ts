@@ -117,7 +117,7 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
       const hitAt = feetOnCourt ? { x: feetOnCourt.x, y: feetOnCourt.y + (hitterNear ? 0.4 : -0.4), z: contactHeightM(s.contactHeight) } : null;
       const fl = ground ? flightToLanding(cal.P, obs, { t: bounce!.t, x: ground.x, y: ground.y }, s.t, k, flightMissPx(a), hitAt) : null;
       // The landing was not seen, or does not fit: from the hit alone. A serve is tied to the service box then (KNOWN_ISSUES 156).
-      const serve = s.kind === 'overhead' && !!hitAt && (hitterNear ? hitAt.y : COURT_LENGTH - hitAt.y) < SERVED_FROM, own = !fl && hitAt ? flightFromHit(cal.P, flightPixels(a, s.t, limit), { t: s.t, ...hitAt }, k, flightMissPx(a), serve) : null;
+      const serve = !!hitAt && (s.serve || s.kind === 'overhead') && (hitterNear ? hitAt.y : COURT_LENGTH - hitAt.y) < SERVED_FROM, own = !fl && hitAt ? flightFromHit(cal.P, flightPixels(a, s.t, limit), { t: s.t, ...hitAt }, k, flightMissPx(a), serve) : null;
       const flight = fl && fl.speedKmh > 10 && fl.speedKmh < 260 ? fl : own && flightBelievable(own, serve) ? own : null;
       if (flight) {
         speedKmh = flight.speedKmh; speedSource = '3d';
