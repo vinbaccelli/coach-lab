@@ -2,7 +2,7 @@
 usage: python exam.py S clip[,clip] WIDE ZOOM      each net: a checkpoint (.pt) or our packed weights (.npz)"""
 import sys,json,os; S,cl,A,B=sys.argv[1:5]; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import torch; from rnet import *; from data import *; from ev import *; import join as J; from pack import unpack
-torch.set_num_threads(int(os.environ.get("TH","2"))); import glob; X=[d for f in glob.glob(os.path.dirname(os.path.abspath(__file__))+"/labels/exam_*.json") for d in json.load(open(f))]; lab=json.load(open(S+"/labels/labels.json"))+X; rat=[d for d in lab if d["clip"] not in("3904","6490")]; J.RAT=tuple(np.round(J.fit_ratio(rat),3))
+torch.set_num_threads(int(os.environ.get("TH","2"))); import glob; X=[d for f in glob.glob(os.path.dirname(os.path.abspath(__file__))+"/labels/exam_*.json") for d in json.load(open(f))]; lab=json.load(open(S+"/labels/labels.json"))+X; rat=[d for d in lab if d["clip"] not in("3904","6490","grassexam")]; J.RAT=tuple(np.round(J.fit_ratio(rat),3))
 def net(f): n=Net(); n.load_state_dict(unpack(dict(np.load(f))) if f.endswith(".npz") else torch.load(f)["ema"]); return n
 nA,nB=net(A),net(B)
 for c in cl.split(","):

@@ -38,3 +38,10 @@ skeleton; `labels/players/`) and `prepare.py` (the squares, 3 player heights, 44
 Today's weights on the new cut-outs (handle/throat/centre/tip found; same tolerance as before): IMG_3904, 96 pictures 98.9/99.0/95.6/92.3 (on the old cut-outs 98.9/99.0/97.8/95.6); side-view clip, never seen, 28 pictures 52/68/75/62 (17 near contact 36/50/59/47);
 clay-ballmachine, never seen, 13 pictures 46/69/77/77. After this round the last two are training clips and prove nothing: a fresh side-view clip has to be marked for the exam. Contact times of the two new clips are about, by eye.
 The queue on the PC: `START ROUND 6.bat` calls `START RACKET.bat` when the ball training writes ALL DONE. All stages were tried there with 10 steps each. `labels/players/CLAY.json` is only on the PC; `players.mts` makes it again from the clip.
+
+### Added on 1 January 2027, before the round was started
+
+- **Practice:** `labels_grass.json` (49 pictures, feeding clip on grass, 30 a second, strong blur, a yellow and a dark racket) and `labels_clayside.json` (45 pictures, clay from the side, 60 a second).
+- **Exams, never in training:** `exam_6490.json` (33 pictures, side view, clay) and `exam_grass.json` (30 pictures, three other strokes of the feeding clip; the same court and players as the practice strokes, so it measures blur, not a new place).
+- **Today's app model on them, near contact (handle / throat / centre / tip found):** side view on clay seen for the first time 85 / 93 / 96 / 96 % (`CLAY_side`, before it became practice), 6490 88 / 95 / 95 / 80 %, the feeding clip 71 / 71 / 84 / 64 %. The weak spot is blur at 30 pictures a second, not the side view.
+- The marks were made by eye on enlarged pictures and checked by drawing them back on the video.
