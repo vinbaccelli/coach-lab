@@ -52,6 +52,8 @@ each with a certainty. The path follows the **tip**.
   certain picture starts a new piece. Nothing is drawn between pieces. Fewer than half of the pictures certain: no path, and the card says so.
 - **Speed** is a share of the fastest moment found in this clip (in the sections looked at so far). With the court marked, also "at least
   N km/h": movement across the picture at the player's distance, rounded down to 5; movement towards or away from the camera is not seen.
+  Without a marked court the racket itself is the ruler (1 Jan 2027, `racketRuler`): 68.5 cm over the length that nine tenths of a stroke's pictures stay
+  below, shown as "about N km/h". Hand marks: that length is 0.32 to 0.41 of the player's height in 63 of 66 strokes; the tip then moves at most 54 to 91 km/h on 23 practice strokes.
 - **Weights**: `public/models/racket/racket-v1.bin` (641 KB), made by `python ml/racket/export_web.py` from `ml/racket/weights` (numpy only).
   A new model needs a new file name. `export_web.py fixture` also writes the made-up picture and numbers of `tests/racket.test.ts`.
 - A video of about 30 pictures a second has no pictures 1/60 s apart: the model then compares pictures 1 and 2 away instead of 1 and 3.

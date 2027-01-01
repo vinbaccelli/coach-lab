@@ -103,7 +103,7 @@ export default function AutoSwingPathCard({ auto }: { auto: AutoSwingPath }) {
                   {label}
                 </label>
               ))}
-              {auto.racket.speed && <div style={{ fontSize: 12, lineHeight: 1.4, color: 'var(--cl-text-secondary)' }}>As a share of the fastest moment found in this clip. With the court marked in AI Analytics, also the lowest speed it can have had.</div>}
+              {auto.racket.speed && <div style={{ fontSize: 12, lineHeight: 1.4, color: 'var(--cl-text-secondary)' }}>As a share of the fastest moment found in this clip. The km/h is measured with the racket itself (68.5 cm), or with the court when it is marked in AI Analytics. Movement towards the camera is not seen, so the real speed can be higher.</div>}
             </div>
           )}
           <div className="auto-swing-body">

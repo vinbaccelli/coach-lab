@@ -10,7 +10,7 @@ import { aboutTime } from '@/lib/swingPath/range';
 import { racketTime } from '@/lib/racket/source';
 import { courtScale } from '@/lib/racket/courtScale';
 import { MARK_ORDER, markWorld, projectPoint } from '@/lib/analytics/calibration/camera';
-import { racketAt, racketRun, speedText, topSpeed } from '@/lib/racket/show';
+import { makeRacketDraw, racketAt, racketRuler, racketRun, speedText, topSpeed } from '@/lib/racket/show';
 
 const PIC = { width: 1280, height: 720 }, MIN = 0.45, F = 1 / 60;
 /** A swing of 60 pictures around a hand; the certainty per picture as asked. */
@@ -63,6 +63,15 @@ test('racket speed: metres per pixel at the feet, only with a court marked', () 
   assert.ok(scale);
   const y = -11.885, foot = projectPoint(P, { x: 0, y, z: 0 })!, true_ = (24 + y) / 1100;
   assert.ok(Math.abs(scale(foot)! / true_ - 1) < 0.02, `${scale(foot)} instead of ${true_}`);
+});
+
+test('racket speed without a court: the racket itself is the ruler', () => {
+  // A racket of 120 px turning 0.08 rad per picture, seen shorter in half of the pictures, twice with a tip far too long: 0.685 m / 120 px.
+  const track = swing(() => 0.9).map((p, i) => { const k = i % 2 ? 0.6 : i === 10 || i === 40 ? 2 : 1; return { ...p, x: p.handle!.x + (p.x - p.handle!.x) * k, y: p.handle!.y + (p.y - p.handle!.y) * k }; });
+  assert.ok(Math.abs(racketRuler(racketRun(track, MIN))! / (0.685 / 120) - 1) < 0.02);
+  assert.equal(racketRuler(racketRun(track.slice(0, 15), MIN)), null, 'seen too rarely');
+  const said = (o: object) => { const t: string[] = [], ctx = new Proxy({}, { get: (_, k) => (k === 'measureText' ? () => ({ width: 1 }) : k === 'fillText' ? (x: string) => t.push(x) : () => undefined), set: () => true }) as CanvasRenderingContext2D; makeRacketDraw([racketRun(swing(() => 0.9), MIN)], { racket: true, speed: true, ...o })(ctx, 5.5, { dx: 0, dy: 0, sx: 1, sy: 1 }); return t[0]; };
+  assert.match(said({}), /% · about 10 km\/h$/); assert.match(said({ metresPerPx: () => 0.02 }), /% · at least 40 km\/h$/); assert.match(said({ slowFactor: 4 }), /% · about 50 km\/h$/);
 });
 
 test('player: height and middle from the skeleton, a stranger for one moment is ignored', () => {
