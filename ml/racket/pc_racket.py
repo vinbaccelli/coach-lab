@@ -4,7 +4,7 @@ usage: python pc_racket.py S CLIPS      S: work folder (data, labels, runs, log.
 2. the exam of the same recipe: from zero without IMG_6664, to compare with results.txt (does it hurt the hard court?)"""
 import os,sys,json,glob,subprocess,time
 HERE=os.path.dirname(os.path.abspath(__file__)); S,CLIPS=map(os.path.abspath,sys.argv[1:3]); W=HERE+"/weights"; TEST=os.environ.get("TRY")  # TRY=steps: a quick trial of everything
-VID={"6768":"IMG_6768","6705":"IMG_6705","6664":"IMG_6664","3904":"IMG_3904","CLAY":"CLAY_back","federer2024":"federer2024","clay-ballmachine-2players":"clay-ballmachine-2players","grass-feeding-1by1":"grass-feeding-1by1","CLAY_side":"CLAY_side"}
+VID={"6768":"IMG_6768","6705":"IMG_6705","6664":"IMG_6664","3904":"IMG_3904","CLAY":"CLAY_back","federer2024":"federer2024","clay-ballmachine-2players":"clay-ballmachine-2players","grass-feeding-1by1":"grass-feeding-1by1","CLAY_side":"CLAY_side","clay-serves":"clay-serves"}
 JOBS=[("r2","3904",8000,W+"/wide.npz","1e-3"),("zr2","3904",8000,W+"/zoom.npz","1e-3"),("x2","6664",14000,"","2e-3"),("zx2","6664",14000,"","2e-3")]
 for d in("data","labels","runs"): os.makedirs(f"{S}/{d}",exist_ok=True)
 def log(*a):
