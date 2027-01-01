@@ -12,3 +12,10 @@ Rule for all of them: our own design and weights, trained from zero on footage w
 | 4 | Our own skeleton, better than the current one | All models our own | experimental, off (`?try=skeleton`) | less shaking, shoulder swaps |
 
 Smaller, still open: forehand/backhand (racket hand can be guessed wrong, KNOWN_ISSUES 148); contact moment, possibly from sound; racket head speed (researched only).
+
+## Next after the training plan: quick "Analyze swing" (owner's idea, 1 January 2027; not started)
+
+A small panel: upload a video, choose the stroke (forehand, backhand, serve, volley, smash). The app breaks the stroke into its steps, checks each step against the fundamentals list the player database already uses
+(`lib/players/blueprint.ts`) and gives feedback per step. It builds on tools that run one after the other with the memory cleaned in between (`IPHONE_MEMORY.md`, `lib/analytics/checkpoints.ts`).
+The book's list has groundstrokes, serve and volley; whether it has a smash must be checked. First finish the training plan, then think through how to make it work.
+

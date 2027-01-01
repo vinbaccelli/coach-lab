@@ -3,7 +3,8 @@ from rnet import OFF,Z,O,VIEW,ZOOM
 cv2.setNumThreads(1)
 HIT={"6768":[36,171.5,337,474,621,905,1060.5,1204,1348.5,1499,1635,1780],"6705":[6,162,298,462,615,765,912,1059,1201,1389,1531],
 "6664":[67,218,384,533,705,850,1029,1168,1301,1451.5,1612,1771,1916,2077,2235,2381,2541,2686],"CLAY":[257,555.5,853.5,1172.5,1515,1995,2315,2490],"3904":[57,237,418,583,747,916,1070,1238],
-"federer2024":[82,159,237,334],"clay-ballmachine-2players":[360,1297,7214,7446,7674,7910]}  # the last two: about, by eye
+"federer2024":[82,159,237,334],"clay-ballmachine-2players":[360,1297,7214,7446,7674,7910],
+"6490":[109,254,838]}  # the last three: about, by eye. 6490 is an exam only: never in training
 class Clip:
     def __init__(s,S,c):
         t=np.load(f"{S}/data/{c}_t.npz"); s.c=c; s.X=np.load(f"{S}/data/{c}_x.npy",mmap_mode="r"); s.C=t["C"].astype(float); s.W=t["W"].astype(float); s.k=int(t["k"]); s.N=int(t["N"]); h=t["h"]
