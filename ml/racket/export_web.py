@@ -61,7 +61,7 @@ if __name__ == '__main__':
         def ax(v): i = np.clip(np.floor(v).astype(int), 0, S - 2); return i, np.clip(v - i, 0, 1), (v >= 0) & (v <= S - 1)
         i, a, oi = ax(xs); j, b, oj = ax(ys); a = a[None, :, None]; b = b[:, None, None]
         r = (1 - b) * ((1 - a) * g[j][:, i] + a * g[j][:, i + 1]) + b * ((1 - a) * g[j + 1][:, i] + a * g[j + 1][:, i + 1]); return (r * (oi[None, :, None] & oj[:, None, None])).astype(np.float32)
-    C.warp = warp
+    C.warp = warp; C.off = lambda o: o
     fr = list(range(N)); inf = lambda m, f, **k: ev.infer(m, C, f, maps=True, **k)
     raw = {}
     with torch.no_grad():
