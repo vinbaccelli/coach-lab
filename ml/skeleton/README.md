@@ -21,3 +21,19 @@ within 10% of the player's height.
 | all 336 joints | 64% | 75% | 21% |
 
 So the main fault is left and right when the player is seen from the side or from the front. Round 6 had hardly seen that. Round 7 adds it, and serves.
+
+**Round 7 result (1 Jan 2027, 4,500 steps). NOT for the app.**
+
+| within 10% / swapped | round 6 | round 7 |
+|---|---|---|
+| IMG_3904 | 100% / 0% | 100% / 0% |
+| IMG_6490 | 73% / 20% | 73% / 28% |
+| clay match 2 | 74% / 27% | 74% / 29% |
+| far coach, facing | 7% / 70% | 74% / 11% |
+| all 336 joints | 75% / 21% | 80% / 20% |
+
+Serves: on the clay serves clip all 6 serves of three stretches are recognised (round 6: none); two of the stretches were trained on, the third was not.
+**Fault the picture exam cannot show:** followed through whole clips, it sometimes takes a net post or a bright curtain for the player (clay match 1 and 2), because it was
+only ever shown pictures with a player. The exam starts on the player, so always follow whole clips as well (`track.mts`, then `cmp.py` and `who.py`).
+
+**Round 8 (running):** goes on from round 7 with one picture in five without a player (`neg.py`, `train8.py`): there every place must be equally likely, which the app reads as "not sure".
