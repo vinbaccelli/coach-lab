@@ -54,7 +54,7 @@ each with a certainty. The path follows the **tip**.
   N km/h": movement across the picture at the player's distance, rounded down to 5; movement towards or away from the camera is not seen.
   Without a marked court the racket itself is the ruler (1 Jan 2027, `racketRuler`): 68.5 cm over the length that nine tenths of a stroke's pictures stay
   below, shown as "about N km/h". Hand marks: that length is 0.32 to 0.41 of the player's height in 63 of 66 strokes; the tip then moves at most 54 to 91 km/h on 23 practice strokes.
-- **Weights**: `public/models/racket/racket-v1.bin` (641 KB), made by `python ml/racket/export_web.py` from `ml/racket/weights` (numpy only).
+- **Weights**: `public/models/racket/racket-v2.bin` (641 KB; round 2, 1 January 2027, results in `ml/racket/README.md`), made by `python ml/racket/export_web.py` from `ml/racket/weights` (numpy only).
   A new model needs a new file name. `export_web.py fixture` also writes the made-up picture and numbers of `tests/racket.test.ts`.
 - A video of about 30 pictures a second has no pictures 1/60 s apart: the model then compares pictures 1 and 2 away instead of 1 and 3.
 - The racket line and the speed go into the generated video with the drawings (Canvas `drawExportOverlay`, `opts.drawings`; checked with

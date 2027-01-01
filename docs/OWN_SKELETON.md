@@ -10,7 +10,10 @@ IMG_6768 0.18/0.36 -> 0.10/0.20 (0.09/0.11), wrists within 5/10% 79.3/95.5 -> 78
 It gives no heel and toe points, so Foot Lines stay off.
 
 **What it is.** A small net of our own design (854,905 numbers), trained from zero on our own clips. 1,096 pictures were labelled by eye; the 96 of IMG_3904 were kept out of training. No outside weights, data or labels. It follows the near player by itself and joins the pictures over time.
-**These weights (round 6, skel_r6)** have SEEN IMG_6768, IMG_6705, IMG_6664, CLAY_back, CLAY_side. NEVER seen: IMG_3904, IMG_6490. Scores on the seen clips prove nothing; judge only on the unseen ones.
+**In the app since 1 January 2027: round 8 (skel_r8)**, same network and size, trained on from round 6. On four clips it never saw: joints within 5% 68.8 (round 6: 63.7), within 10% 79.8 (74.7),
+left and right swapped 19.9 (21.1). It follows the right player in all 13 test stretches and finds 7 of 8 serves (round 6: 2). Still wrong: left and right when the player faces the camera (`ml/skeleton/README.md`).
+
+**The round before (round 6, skel_r6)** has SEEN IMG_6768, IMG_6705, IMG_6664, CLAY_back, CLAY_side. NEVER seen: IMG_3904, IMG_6490. Scores on the seen clips prove nothing; judge only on the unseen ones.
 
 **The one final test: IMG_3904** (closed until the net was chosen; 96 labelled pictures, today's detector shows a skeleton in 83 of them; wrists etc. within 5% / 10% of the player's height; same 83 pictures):
 | | wrists | elbows | shoulders | ankles | swapped joints |

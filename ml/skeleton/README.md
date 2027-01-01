@@ -1,6 +1,6 @@
 # Our own skeleton: training round 7 (started 1 Jan 2027)
 
-Goes on from our own round-6 weights (`public/models/own-skeleton/skel_r6`). Same network, same size. No outside pictures, labels, weights or code.
+Goes on from our own round-6 weights (`public/models/own-skeleton/skel_r6`, in the git history since round 8 replaced it). Same network, same size. No outside pictures, labels, weights or code.
 The clips are not in this repository; the scripts expect them in a private working folder, so they are a record of how it was done.
 
 - `labels/labels_2027-01-01.json`: 132 pictures marked by eye (96 for training, 36 for the exam). Places in pixels of the clip; third number: 1 sure,
