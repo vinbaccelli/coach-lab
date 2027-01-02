@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { findReportForEntry, groupEntriesIntoReports, type EntryLike } from '@/lib/reports/deriveBlocks';
 import ReportBlocks from '@/components/reports/ReportBlocks';
@@ -12,15 +12,22 @@ import { backLink, chipStyle, FOCUS_CSS, formatDateKey, KIND_CHIP, mutedText, wr
 export default function SharedReportClient({ token, entryId }: { token: string; entryId: string }) {
   const [entry, setEntry] = useState<EntryLike | null>(null);
   const [state, setState] = useState<'loading' | 'ok' | 'email' | 'gone'>('loading');
-  const [email, setEmail] = useState('');
+  // Typed on the profile page a moment ago (this tab only).
+  const [email, setEmail] = useState(() => { try { return typeof window === 'undefined' ? '' : sessionStorage.getItem(`share-email:${token}`) ?? ''; } catch { return ''; } });
   const [err, setErr] = useState<string | null>(null);
 
+  // Read when the button is pressed: as a dependency every letter typed would ask the server again.
+  const emailRef = useRef('');
+  emailRef.current = email.trim();
   const load = useCallback(async () => {
+    const email = emailRef.current;
+    setErr(null);
     setState('loading');
     try {
-      const res = await fetch(`/api/share/${token}/reports/${entryId}`, { cache: 'no-store', headers: email.trim() ? { 'x-share-email': email.trim() } : {} });
+      const res = await fetch(`/api/share/${token}/reports/${entryId}`, { cache: 'no-store', headers: email ? { 'x-share-email': email } : {} });
       const body = (await res.json().catch(() => ({}))) as { entry?: EntryLike; needsEmail?: boolean; error?: string };
       if (res.status === 401 && body.needsEmail) { setState('email'); setErr(email ? 'That email does not match.' : null); return; }
+      if (res.status >= 500 || res.status === 429) throw new Error('try again');
       if (!res.ok || !body.entry) { setState('gone'); return; }
       setEntry(body.entry);
       setState('ok');
@@ -28,7 +35,6 @@ export default function SharedReportClient({ token, entryId }: { token: string; 
       setErr('Could not load the report. Check your connection and try again.');
       setState('gone');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, entryId]);
 
   useEffect(() => { void load(); }, [load]);
@@ -60,7 +66,8 @@ export default function SharedReportClient({ token, entryId }: { token: string; 
         <style>{FOCUS_CSS}</style>
         {back}
         <p style={{ margin: '24px 0 6px', fontSize: 16, fontWeight: 700 }}>{err ?? 'This report is not available'}</p>
-        <p style={mutedText}>Your coach may have removed it or not shared it with this link.</p>
+        {err ? <button type="button" onClick={() => void load()} style={{ marginTop: 10, minHeight: 44, padding: '0 16px', borderRadius: 10 }}>Try again</button>
+          : <p style={mutedText}>Your coach may have removed it or not shared it with this link.</p>}
       </div>
     );
   }

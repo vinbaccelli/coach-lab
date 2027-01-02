@@ -43,7 +43,7 @@ function scrollOpenTabIntoView(list: HTMLDivElement | null) {
 export default function ProfileTabs({ value, onChange, badges = {}, only }: { value: ProfileTab; onChange: (t: ProfileTab) => void; badges?: Partial<Record<ProfileTab, number>>; only?: readonly ProfileTab[] }) {
   return (
     <nav aria-label="Player sections" style={{ position: 'sticky', top: 0, zIndex: 15, margin: '0 0 16px', padding: '8px 0', background: 'var(--cl-bg-primary, #f2f2f7)' }}>
-      <div ref={scrollOpenTabIntoView} role="tablist" style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch', padding: 3, borderRadius: 12, background: 'rgba(118,118,128,0.12)' }}>
+      <div ref={(el) => scrollOpenTabIntoView(el)} /* a new function each time, so it also runs when a button elsewhere opens a tab */ role="tablist" style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch', padding: 3, borderRadius: 12, background: 'rgba(118,118,128,0.12)' }}>
         {visibleTabs(only).map((t) => {
           const active = t.id === value;
           const n = badges[t.id] ?? 0;

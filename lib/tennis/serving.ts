@@ -9,10 +9,8 @@
  * Deriving rather than storing is what keeps this honest when a point is added:
  * there is no second source of truth to drift out of sync with the score.
  *
- * DELIBERATE OMISSION: serve rotation WITHIN a tiebreak (which alternates every
- * two points, after an opening single point) is not modelled. A tiebreak counts
- * as one game here, so the server for the NEXT game is still correct — only the
- * displayed server during the tiebreak itself is approximate.
+ * A tiebreak counts as one game, so the server of the NEXT game comes out right;
+ * inside it the serve changes after the first point and then every two points.
  */
 
 import type { Side } from '@/lib/tennis/gameScore';
@@ -45,11 +43,13 @@ export function serveOrigin(server: Side, gamesAtStart = 0): ServeOrigin {
   return { server, gamesAtStart };
 }
 
-/** Who is serving the game currently in progress. */
+/** Who is serving the next point. */
 export function currentServer(origin: ServeOrigin, board: FormattedBoard): Side {
   const elapsed = gamesCompleted(board) - origin.gamesAtStart;
   // Guard against a negative delta (a board rebuilt behind the origin); parity
   // of a negative number is still well-defined but the intent is clearer here.
   const even = ((elapsed % 2) + 2) % 2 === 0;
-  return even ? origin.server : otherSide(origin.server);
+  const gameServer = even ? origin.server : otherSide(origin.server);
+  const swapped = board.phase !== 'regular' && Math.floor((board.tbIp + board.tbIo + 1) / 2) % 2 === 1;
+  return swapped ? otherSide(gameServer) : gameServer;
 }

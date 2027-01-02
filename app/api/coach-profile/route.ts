@@ -2,27 +2,43 @@ import { NextResponse } from 'next/server';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
 import { sanitizeSubscriptionOffer } from '@/lib/analysisPricing';
+import { BAD_REQUEST_BODY, readJsonObject } from '@/lib/api/readJson';
+import { cleanLinks, cleanServices, replaceProfileRows } from '@/lib/coach/profileInput';
+import { dbFailure } from '@/lib/players/routeKit';
 
 /** Generous, but small enough that an accidental paste of a document is caught. */
 const MAX_BIO_CHARS = 4000;
 const MAX_URL_CHARS = 2048;
 
+type ProfileClient = NonNullable<Awaited<ReturnType<typeof getRouteSession>>>['supabase'];
+
+/** The coach's own profile row. An account with two rows (the table allowed it) gets the one saved last, not none. */
+function ownProfile(db: ProfileClient, userId: string, columns: string) {
+  return db.from('coach_profiles').select(columns).eq('user_id', userId)
+    .order('updated_at', { ascending: false }).limit(1).maybeSingle<{ id: string; slug?: string }>();
+}
+
+/** The address (slug) belongs to another coach: a sentence instead of the database's own text. */
+const slugTaken = (error: { code?: string }) => (error.code === '23505'
+  ? NextResponse.json({ error: 'This page address is already taken. Choose another URL slug.' }, { status: 409 })
+  : null);
+
 export async function GET() {
   const session = await getRouteSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { data: profile } = await session.supabase
-    .from('coach_profiles')
-    .select('*')
-    .eq('user_id', session.userId)
-    .single();
-
+  // A failed read must say so. Answered as "no profile yet", the editor opened empty and the next save replaced the
+  // coach's whole page with nothing (docs/KNOWN_ISSUES.md 162).
+  const { data: profile, error } = await ownProfile(session.supabase, session.userId, '*');
+  if (error) return dbFailure(error);
   if (!profile) return NextResponse.json({ profile: null });
 
   const [servicesRes, linksRes] = await Promise.all([
     session.supabase.from('coach_services').select('*').eq('profile_id', profile.id).order('sort_order'),
     session.supabase.from('coach_links').select('*').eq('profile_id', profile.id).order('sort_order'),
   ]);
+  if (servicesRes.error) return dbFailure(servicesRes.error);
+  if (linksRes.error) return dbFailure(linksRes.error);
 
   return NextResponse.json({
     profile,
@@ -37,33 +53,21 @@ export async function PUT(req: Request) {
   const denied = await requireFeature(session.supabase, { id: session.userId, email: session.email }, 'coachProfile');
   if (denied) return denied;
 
-  const body = await req.json();
-  const { profile: profileData, services, links } = body as {
-    profile: {
-      slug: string;
-      name: string;
-      tagline?: string;
-      bio?: string;
-      avatar_url?: string;
-      accent_color?: string;
-    };
-    services: Array<{
-      id?: string;
-      title: string;
-      description?: string;
-      price?: string;
-      cta_label?: string;
-      cta_url?: string;
-      sort_order: number;
-    }>;
-    links: Array<{
-      id?: string;
-      label: string;
-      url: string;
-      icon?: string;
-      sort_order: number;
-    }>;
-  };
+  const body = await readJsonObject<{
+    profile: { slug: string; name: string; tagline?: string; bio?: string; avatar_url?: string | null; accent_color?: string };
+    services: unknown[];
+    links: unknown[];
+    subscription: unknown;
+  }>(req);
+  const profileData = body?.profile;
+  if (!profileData || [profileData.slug, profileData.name, profileData.tagline, profileData.bio, profileData.avatar_url, profileData.accent_color].some((v) => v != null && typeof v !== 'string')) {
+    return NextResponse.json({ error: BAD_REQUEST_BODY }, { status: 400 });
+  }
+  // A list that was not sent stays as it is; an empty list empties it.
+  const services = body.services === undefined ? null : Array.isArray(body.services) ? cleanServices(body.services) : { ok: false as const, error: BAD_REQUEST_BODY };
+  if (services && !services.ok) return NextResponse.json({ error: services.error }, { status: 400 });
+  const links = body.links === undefined ? null : Array.isArray(body.links) ? cleanLinks(body.links) : { ok: false as const, error: BAD_REQUEST_BODY };
+  if (links && !links.ok) return NextResponse.json({ error: links.error }, { status: 400 });
 
   if (!profileData.name?.trim() || !profileData.slug?.trim()) {
     return NextResponse.json({ error: 'Name and URL slug are both required.' }, { status: 400 });
@@ -103,11 +107,12 @@ export async function PUT(req: Request) {
     );
   }
 
-  const { data: existing } = await session.supabase
-    .from('coach_profiles')
-    .select('id')
-    .eq('user_id', session.userId)
-    .single();
+  const { data: existing, error: readError } = await ownProfile(session.supabase, session.userId, 'id,slug');
+  if (readError) return dbFailure(readError);
+  // Checked for a NEW address only: a page that is already published keeps the one it has.
+  if (profileData.slug.trim() !== existing?.slug && !/^[a-z0-9-]+$/.test(profileData.slug.trim())) {
+    return NextResponse.json({ error: 'The URL slug may only have small letters, numbers and dashes.' }, { status: 400 });
+  }
 
   let profileId: string;
 
@@ -125,7 +130,7 @@ export async function PUT(req: Request) {
         updated_at: new Date().toISOString(),
       })
       .eq('id', profileId);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) return slugTaken(error) ?? dbFailure(error);
   } else {
     const { data, error } = await session.supabase
       .from('coach_profiles')
@@ -140,53 +145,16 @@ export async function PUT(req: Request) {
       })
       .select('id')
       .single();
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) return slugTaken(error) ?? dbFailure(error);
     profileId = data.id;
   }
 
-  /* These deletes used to run unchecked, so a missing table or a denied policy
-     vanished and the request failed later with no usable message. See
-     docs/KNOWN_ISSUES.md 004. */
-  const { error: svcDelErr } = await session.supabase.from('coach_services').delete().eq('profile_id', profileId);
-  if (svcDelErr) {
-    return NextResponse.json(
-      { error: `Saved your profile, but services could not be updated: ${svcDelErr.message}` },
-      { status: 500 },
-    );
-  }
-  if (services.length > 0) {
-    const { error } = await session.supabase
-      .from('coach_services')
-      .insert(services.map((s, i) => ({
-        profile_id: profileId,
-        title: s.title,
-        description: s.description ?? '',
-        price: s.price ?? '',
-        cta_label: s.cta_label ?? 'Book Now',
-        cta_url: s.cta_url ?? '#',
-        sort_order: i,
-      })));
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  const { error: linkDelErr } = await session.supabase.from('coach_links').delete().eq('profile_id', profileId);
-  if (linkDelErr) {
-    return NextResponse.json(
-      { error: `Saved your profile, but links could not be updated: ${linkDelErr.message}` },
-      { status: 500 },
-    );
-  }
-  if (links.length > 0) {
-    const { error } = await session.supabase
-      .from('coach_links')
-      .insert(links.map((l, i) => ({
-        profile_id: profileId,
-        label: l.label,
-        url: l.url,
-        icon: l.icon ?? 'external',
-        sort_order: i,
-      })));
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  for (const [label, table, list] of [['services', 'coach_services', services], ['links', 'coach_links', links]] as const) {
+    if (!list) continue;
+    const wrong = await replaceProfileRows(session.supabase, table, profileId, list.rows);
+    if (wrong) {
+      return NextResponse.json({ error: `Saved your profile, but the ${label} could not be updated: ${wrong}` }, { status: 500 });
+    }
   }
 
   /* Analysis subscription offer (docs/ANALYSIS_SUBSCRIPTIONS_PLAN.md). Written in its own update and

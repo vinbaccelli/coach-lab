@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { google } from 'googleapis';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
+import { readJsonObject } from '@/lib/api/readJson';
 import {
   discardCreatedDoc,
   ensurePlayerDocEx,
@@ -35,12 +36,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
 
   const { id: playerId } = await params;
-  const { imageUrl, timestampLabel, notes } = (await req.json()) as {
-    imageUrl?: string;
-    timestampLabel?: string;
-    notes?: string;
-  };
-  if (!imageUrl?.trim()) return NextResponse.json({ error: 'imageUrl is required' }, { status: 400 });
+  const { imageUrl, timestampLabel, notes } = (await readJsonObject<{ imageUrl: string; timestampLabel: string; notes: string }>(req)) ?? {};
+  if (typeof imageUrl !== 'string' || !imageUrl.trim()) return NextResponse.json({ error: 'imageUrl is required' }, { status: 400 });
 
   // Load the player (coach-scoped via RLS on the session client).
   const { data: player } = await session.supabase

@@ -259,13 +259,14 @@ async function handleRest(req, res, url, claims) {
   const bodyText = method === 'DELETE' ? '' : (await readBody(req)).toString('utf8');
   const body = bodyText ? JSON.parse(bodyText) : null;
   const returning = pref.return === 'representation';
-  const sel = parseSelect(sp.get('select'));
+  // Like PostgREST: a write gives back only the columns asked for (or none). `returning *` needs the right to read every column.
+  const sel = returning ? parseSelect(sp.get('select')) : '1 as done';
 
   const rows = await asRole(claims, async (client) => {
     const params = [];
     if (method === 'POST') {
       const list = Array.isArray(body) ? body : [body];
-      const cols = sp.get('columns') ? sp.get('columns').split(',') : [...new Set(list.flatMap((r) => Object.keys(r || {})))];
+      const cols = sp.get('columns') ? sp.get('columns').split(',').map((c) => c.replace(/^"|"$/g, '')) : [...new Set(list.flatMap((r) => Object.keys(r || {})))];
       cols.forEach(q);
       params.push(JSON.stringify(list));
       const colList = cols.map(q).join(', ');
@@ -277,9 +278,9 @@ async function handleRest(req, res, url, claims) {
           : `on conflict (${target}) do update set ${cols.map((c) => `${q(c)} = excluded.${q(c)}`).join(', ')}`;
       }
       const ins = cols.length
-        ? `insert into ${t} (${colList}) select ${colList} from json_populate_recordset(null::${t}, $1::json) ${conflict} returning *`
-        : `insert into ${t} default values returning *`;
-      return (await client.query(`with w as (${ins}) select coalesce(json_agg(x), '[]'::json) as j from (select ${sel} from w) x`, params)).rows[0].j;
+        ? `insert into ${t} (${colList}) select ${colList} from json_populate_recordset(null::${t}, $1::json) ${conflict} returning ${sel}`
+        : `insert into ${t} default values returning ${sel}`;
+      return (await client.query(`with w as (${ins}) select coalesce(json_agg(x), '[]'::json) as j from w x`, params)).rows[0].j;
     }
     if (method === 'PATCH') {
       const cols = Object.keys(body || {});
@@ -287,13 +288,13 @@ async function handleRest(req, res, url, claims) {
       cols.forEach(q);
       params.push(JSON.stringify(body));
       const where = whereClause(sp, params);
-      const upd = `update ${t} set (${cols.map(q).join(', ')}) = (select ${cols.map(q).join(', ')} from json_populate_record(null::${t}, $1::json)) ${where} returning *`;
+      const upd = `update ${t} set (${cols.map(q).join(', ')}) = (select ${cols.map(q).join(', ')} from json_populate_record(null::${t}, $1::json)) ${where} returning ${sel}`;
       const fixed = cols.length === 1 ? upd.replace(`set (${q(cols[0])}) = (select ${q(cols[0])} from`, `set ${q(cols[0])} = (select ${q(cols[0])} from`) : upd;
-      return (await client.query(`with w as (${fixed}) select coalesce(json_agg(x), '[]'::json) as j from (select ${sel} from w) x`, params)).rows[0].j;
+      return (await client.query(`with w as (${fixed}) select coalesce(json_agg(x), '[]'::json) as j from w x`, params)).rows[0].j;
     }
     if (method === 'DELETE') {
       const where = whereClause(sp, params);
-      return (await client.query(`with w as (delete from ${t} ${where} returning *) select coalesce(json_agg(x), '[]'::json) as j from (select ${sel} from w) x`, params)).rows[0].j;
+      return (await client.query(`with w as (delete from ${t} ${where} returning ${sel}) select coalesce(json_agg(x), '[]'::json) as j from w x`, params)).rows[0].j;
     }
     throw httpError(405, 'PGRST100', 'method not allowed');
   });

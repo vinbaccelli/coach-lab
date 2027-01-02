@@ -5,6 +5,8 @@ import { deleteSessionAssets } from '@/lib/sessions/serverStorage';
 import { updateSessionPatch } from '@/lib/sessions/db';
 import { rowToPlayerSession } from '@/lib/sessions/types';
 import type { SessionArtifact, UpdateSessionRequest } from '@/lib/sessions/types';
+import { BAD_REQUEST_BODY, readJsonObject } from '@/lib/api/readJson';
+import { dbFailure } from '@/lib/players/routeKit';
 
 export async function GET(
   _req: Request,
@@ -45,7 +47,8 @@ export async function PATCH(
 
   if (fe || !existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-  const body = (await req.json()) as UpdateSessionRequest;
+  const body = await readJsonObject<UpdateSessionRequest>(req);
+  if (!body || (body.title !== undefined && typeof body.title !== 'string')) return NextResponse.json({ error: BAD_REQUEST_BODY }, { status: 400 });
   const patch = updateSessionPatch(body);
   if (Object.keys(patch).length === 0) {
     return NextResponse.json({ error: 'No fields to update' }, { status: 400 });
@@ -58,7 +61,7 @@ export async function PATCH(
     .select('*')
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ session: rowToPlayerSession(data) });
 }
 
@@ -96,6 +99,6 @@ export async function DELETE(
     .delete()
     .eq('id', sessionId);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ ok: true });
 }

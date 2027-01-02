@@ -16,6 +16,8 @@ import {
 export interface HistoryOptions {
   viewer: 'coach' | 'link';
   playerId: string;
+  /** The link's coach. A share link reads with the service role, so it must ask for this coach's rows by itself. */
+  coachId?: string;
   filter: HistoryFilter;
   cursor: Cursor | null;
   limit: number;
@@ -84,6 +86,7 @@ export async function loadHistory(client: SupabaseClient, o: HistoryOptions): Pr
   const allowed = (section: HistorySection) => (!o.sections || o.sections.includes(section)) && (!f.sections || f.sections.includes(section));
   const want = (type: HistoryType, section: HistorySection) => (!f.types || f.types.includes(type)) && allowed(section);
   const coachOnly = f.author === 'link';
+  const ofPlayer = (q: Q, col = 'player_id') => (o.coachId ? q.eq(col, o.playerId).eq('coach_id', o.coachId) : q.eq(col, o.playerId));
   const withAuthor = (q: Q) => (f.author ? q.eq('author', f.author) : q);
   const lists: HistoryItem[][] = [];
   const available = { trackers: true, nutrition: true };
@@ -102,7 +105,7 @@ export async function loadHistory(client: SupabaseClient, o: HistoryOptions): Pr
   const timelineTypes = (['comment', 'picture', 'video'] as const).filter((t) => want(t, 'timeline'));
   if (timelineTypes.length) {
     const kinds = timelineTypes.map((t) => (t === 'comment' ? 'note' : t));
-    jobs.push(byCreated(() => withAuthor(db.from('player_timeline_items').select('id,kind,body,media_url,youtube_id,created_at,author').eq('player_id', o.playerId).in('kind', kinds)), f, c, L)
+    jobs.push(byCreated(() => withAuthor(ofPlayer(db.from('player_timeline_items').select('id,kind,body,media_url,youtube_id,created_at,author')).in('kind', kinds)), f, c, L)
       .then((r) => take(r, itemFromTimeline)));
   }
   // Reports: the coach sees all of them. A share link sees only MATCH reports (the match analysis), and only when the link may see the
@@ -110,20 +113,20 @@ export async function loadHistory(client: SupabaseClient, o: HistoryOptions): Pr
   const reportsAllowed = o.viewer === 'coach' || (o.sections?.includes('technical') ?? false);
   if (reportsAllowed && !coachOnly && want('report', 'technical')) {
     jobs.push(byCreated(() => {
-      const q = db.from('player_entries').select('id,category,folder_label,body_text,screenshots,created_at').eq('player_id', o.playerId);
+      const q = ofPlayer(db.from('player_entries').select('id,category,folder_label,body_text,screenshots,created_at'));
       return o.viewer === 'link' ? q.eq('category', 'match') : q;
     }, f, c, L).then((r) => take(r, itemFromReport)));
   }
   // The change log (Blueprint updates…), in the section it belongs to. A share link sees the entries of the sections it may see.
   if (!coachOnly && (!f.types || f.types.includes('change'))) {
     jobs.push(byCreated(() => {
-      const q = db.from('player_changes').select('id,section,title,body,created_at').eq('player_id', o.playerId);
+      const q = ofPlayer(db.from('player_changes').select('id,section,title,body,created_at'));
       return o.viewer === 'link' && o.sections ? q.in('section', o.sections) : q;
     }, f, c, L).then((r) => take(r, itemFromChange)));
   }
   // Dated technical comments (Forehand, Backhand…), from the player's sheet.
   if (!coachOnly && want('technical', 'technical')) {
-    jobs.push(Promise.resolve(db.from('players').select('technical_sheet').eq('id', o.playerId).limit(1)).then((r) => {
+    jobs.push(Promise.resolve(ofPlayer(db.from('players').select('technical_sheet'), 'id').limit(1)).then((r) => {
       if (r.error) { failure = r.error.message ?? 'Database error'; return; }
       const row = (r.data?.[0] ?? null) as { technical_sheet?: unknown } | null;
       lists.push(itemsFromSheet(parseTechnicalSheet(row?.technical_sheet) ?? []));
@@ -133,13 +136,13 @@ export async function loadHistory(client: SupabaseClient, o: HistoryOptions): Pr
   const measureSections = (['progress', 'biometrics', 'fitness'] as const).filter((s) => want('measurement', s));
   if (measureSections.length) {
     jobs.push((async () => {
-      let tq = db.from('player_trackers').select('id,name,category,mode,fields,archived_at').eq('player_id', o.playerId);
+      let tq = ofPlayer(db.from('player_trackers').select('id,name,category,mode,fields,archived_at'));
       if (o.viewer === 'link') tq = tq.is('archived_at', null);
       const tr = await tq.limit(300);
       if (tr.error && isMissingTable(tr.error)) {
         available.trackers = false;
         if (!measureSections.includes('progress')) return;
-        const legacy = await byDate(() => withAuthor(db.from('player_metrics').select('id,name,unit,value,recorded_on,created_at,author').eq('player_id', o.playerId)), 'recorded_on', f, c, L);
+        const legacy = await byDate(() => withAuthor(ofPlayer(db.from('player_metrics').select('id,name,unit,value,recorded_on,created_at,author'))), 'recorded_on', f, c, L);
         take(legacy, itemFromMetric);
         return;
       }
@@ -148,9 +151,7 @@ export async function loadHistory(client: SupabaseClient, o: HistoryOptions): Pr
         .filter((t) => (measureSections as readonly string[]).includes(t.category === 'other' ? 'progress' : t.category));
       if (!trackers.length) return;
       const byId = new Map<string, TrackerLite>(trackers.map((t) => [t.id, t]));
-      const res = await byDate(() => withAuthor(db.from('player_tracker_entries')
-        .select('id,tracker_id,entry_date,measurements,sets,note,author,status,review_note,created_at,updated_at,legacy_metric_id')
-        .eq('player_id', o.playerId).in('tracker_id', trackers.map((t) => t.id))), 'entry_date', f, c, L);
+      const res = await byDate(() => withAuthor(ofPlayer(db.from('player_tracker_entries').select('id,tracker_id,entry_date,measurements,sets,note,author,status,review_note,created_at,updated_at,legacy_metric_id')).in('tracker_id', trackers.map((t) => t.id))), 'entry_date', f, c, L);
       if (res.error) { take(res, () => null, 'trackers'); return; }
       const rows = (res.data ?? []) as Array<TrackerEntry & { legacy_metric_id?: string | null }>;
       const derived = new Map<string, Record<string, number>>();
@@ -163,12 +164,12 @@ export async function loadHistory(client: SupabaseClient, o: HistoryOptions): Pr
   }
   // Nutrition: meals, and plans on their start date.
   if (want('meal', 'nutrition')) {
-    jobs.push(byDate(() => withAuthor(db.from('player_meal_logs').select('id,eaten_on,eaten_at,category,description,calories,protein_g,carbs_g,fat_g,photo_url,note,author,status,created_at').eq('player_id', o.playerId)), 'eaten_on', f, c, L)
+    jobs.push(byDate(() => withAuthor(ofPlayer(db.from('player_meal_logs').select('id,eaten_on,eaten_at,category,description,calories,protein_g,carbs_g,fat_g,photo_url,note,author,status,created_at'))), 'eaten_on', f, c, L)
       .then((r) => take(r, itemFromMeal, 'nutrition')));
   }
   if (!coachOnly && want('plan', 'nutrition')) {
     const base = () => {
-      const q = db.from('player_nutrition_plans').select('id,title,starts_on,ends_on,previous_id,targets,status,created_at').eq('player_id', o.playerId);
+      const q = ofPlayer(db.from('player_nutrition_plans').select('id,title,starts_on,ends_on,previous_id,targets,status,created_at'));
       return o.viewer === 'link' ? q.eq('status', 'active') : q.neq('status', 'draft');
     };
     jobs.push(byDate(base, 'starts_on', f, c, L).then((r) => take(r, itemFromPlan, 'nutrition')));

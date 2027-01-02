@@ -31,6 +31,8 @@ export type FirstFrameState = {
   touched: boolean;
   /** The element reached readyState ≥ 1 (HAVE_METADATA) at some point. */
   reachedMetadata: boolean;
+  /** A picture was on the screen (or the coach played it): a later error is about the film, not about a strategy. */
+  shown?: boolean;
   /** The last strategy step that ran, for the diagnostic. */
   last: string;
 };
@@ -48,6 +50,17 @@ export function firstFrameState(v: HTMLVideoElement): FirstFrameState | null {
 export function ignoreLoadError(state: Pick<FirstFrameState, 'touched' | 'reachedMetadata'> | null): boolean {
   return Boolean(state && state.touched && state.reachedMetadata);
 }
+
+/** What an error of the film means for the coach, or null when it is only the trace of a first-frame strategy. */
+export function filmErrorText(state: Pick<FirstFrameState, 'touched' | 'reachedMetadata' | 'shown'> | null, decodeError: boolean): string | null {
+  if (state?.shown) return 'The film could not be read any further: the file may be damaged or cut off. Open it again, or export it once more and open the new file.';
+  if (ignoreLoadError(state)) return null;
+  return decodeError ? 'This video format is not supported. Try exporting as MP4 (H.264).' : 'Could not load this video file. Try a different MP4 or WebM.';
+}
+
+/** The browser opened the sound but cannot decode the pictures (iPhone HEVC film on many computers): it reports no error at all. */
+export const NO_PICTURE_TEXT = 'This browser can only play the sound of this film, not its pictures. Export it as MP4 (H.264) and open that file. Filming on an iPhone: Settings, Camera, Formats, “Most Compatible”.';
+export const soundOnly = (v: Pick<HTMLVideoElement, 'readyState' | 'videoWidth' | 'error'>) => v.readyState >= 2 && v.videoWidth === 0 && !v.error;
 
 /**
  * Should the "tap the video" hint be on screen? Only in the S5 state (the strategies ran, no frame yet, a tap is
@@ -305,6 +318,7 @@ export function ensureFirstFrame(
   const succeed = (by: string) => {
     if (finished) return;
     finished = true;
+    state.shown = true;
     setTapNeeded(false);
     log(`frame decoded (${by})`);
     onFrame?.();
@@ -380,7 +394,7 @@ export function ensureFirstFrame(
     v.addEventListener('loadedmetadata', onMeta, { once: true });
     cleanups.push(() => v.removeEventListener('loadedmetadata', onMeta));
   }
-  const onPlayed = () => { if (!finished && !v.paused) { finished = true; setTapNeeded(false); log('played by the coach: done'); } };
+  const onPlayed = () => { if (!v.paused && v.videoWidth > 0) state.shown = true; if (!finished && !v.paused) { finished = true; setTapNeeded(false); log('played by the coach: done'); } };
   v.addEventListener('playing', onPlayed);
   cleanups.push(() => v.removeEventListener('playing', onPlayed));
 

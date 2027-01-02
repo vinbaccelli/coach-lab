@@ -1,5 +1,7 @@
 'use client';
 
+import { pictureBox, type PictureBox } from '@/lib/ruler/picture';
+import { readNumber } from '@/lib/noteValue';
 import React, {
   useCallback,
   useEffect,
@@ -308,7 +310,7 @@ export interface CanvasHandle {
    */
   getVideoBounds: () => { dx: number; dy: number; dw: number; dh: number } | null;
   /** Zoom, pan and the canvas's size in CSS px: lets an overlay keep its marks on the picture when the view changes. */
-  getView?: () => { zoom: number; panX: number; panY: number; w: number; h: number } | null;
+  getView?: () => { zoom: number; panX: number; panY: number; w: number; h: number; picture: PictureBox | null } | null;
   /** Backward-compat alias for ExportModal */
   getCompositeCanvas: () => HTMLCanvasElement | null;
   captureStream: (fps?: number) => MediaStream | null;
@@ -3382,7 +3384,23 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       }
     }, [activeTool]);
     useEffect(() => {
-      if (activeTool !== 'angle') setAngleUiPhase(0);
+      if (activeTool !== 'angle') {
+        setAngleUiPhase(0);
+        // The taps of an angle that was not finished go too: the first one used to become the corner of the next angle.
+        if (anglePhaseRef.current !== 0) renderDirtyRef.current = true;
+        anglePhaseRef.current = 0;
+        angleVRef.current = null;
+        angleP1Ref.current = null;
+        liveAngleRef.current = null;
+      }
+      // A half-drawn swing path ends with its tool: it used to be joined to the next one.
+      if (activeTool !== 'swingPath' && swingDrawingRef.current) {
+        if (longPressRef.current) clearTimeout(longPressRef.current);
+        swingPtsRef.current = []; swingTimesRef.current = []; swingDrawingRef.current = false; renderDirtyRef.current = true;
+      }
+      if (activeTool !== 'manualSwing' && manualSwingActiveRef.current) {
+        manualSwingPtsRef.current = []; manualSwingTimesRef.current = []; manualSwingActiveRef.current = false; renderDirtyRef.current = true;
+      }
     }, [activeTool]);
     useEffect(() => { newTextDraftRef.current = !!newTextDraft; }, [newTextDraft]);
     useEffect(() => {
@@ -3944,7 +3962,9 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
       getCanvas: () => canvasRef.current,
       getView: () => {
         const c = canvasRef.current;
-        return c ? { zoom: zoomRef.current, panX: panXRef.current, panY: panYRef.current, w: cssW(c), h: cssH(c) } : null;
+        if (!c) return null;
+        const view = { zoom: zoomRef.current, panX: panXRef.current, panY: panYRef.current, w: cssW(c), h: cssH(c) };
+        return { ...view, picture: pictureBox(view, videoRef.current?.videoWidth ?? 0, videoRef.current?.videoHeight ?? 0) };
       },
       getVideoBounds: () => {
         const canvas = canvasRef.current;
@@ -4988,6 +5008,17 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
     // Creates/disposes the bridge when skeleton is toggled. The bridge handles
     // worker-vs-main-thread fallback internally; the render loop just calls
     // bridge.sendFrame(video) and receives keypoints via callback.
+
+    // Leaving the page: give back the live skeleton's model. Its worker outlives the page, and every visit loaded another one
+    // into it (71, 103, 148, 177 MB after four visits, KNOWN_ISSUES 174). release(), not terminateRuntime(): that one cannot start again.
+    useEffect(() => {
+      const R = rtmLiveRef.current;
+      return () => {
+        const loading = R.initP;
+        R.eng?.dispose(); R.eng = null; R.initP = null;
+        if (loading) void loading.then(() => { R.eng?.dispose(); R.eng = null; });
+      };
+    }, []);
 
     const parkLiveEnginesRef = useRef(parkLiveEngines);
     parkLiveEnginesRef.current = parkLiveEngines;
@@ -8965,7 +8996,7 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           const last = lastClickPosRef.current;
           const timeSinceLast = now - lastClickTimeRef.current;
           const distSinceLast = last ? Math.hypot(pos.x - last.x, pos.y - last.y) : Infinity;
-          const isDoubleClick = timeSinceLast < 400 && distSinceLast < 12;
+          const isDoubleClick = timeSinceLast < 400 && distSinceLast * zoomRef.current < 12; // on the screen, not on the zoomed picture
 
           if (isDoubleClick && jointChainActiveRef.current) {
             finishJointChain();
@@ -9105,6 +9136,10 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         if ((active as StrokeRect).rx < 2) return;
       } else if (active.tool === 'triangle') {
         if ((active as StrokeTriangle).rx < 2) return;
+      } else if (active.tool === 'line' || active.tool === 'arrow' || active.tool === 'arrowAngle') {
+        // A tap without a drag is not a line: it left an invisible mark and an Undo step that did nothing.
+        const s = active as { p1?: Pt; p2?: Pt };
+        if (s.p1 && s.p2 && Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) * zoomRef.current < 3) { renderDirtyRef.current = true; return; }
       }
       strokesRef.current = [...strokesRef.current, active];
       pushHistory();
@@ -9208,8 +9243,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
           if (onMeasurementItemEdit && (item.unit || item.value !== 0)) {
             const newVal = prompt(`Edit ${item.label}:`, String(item.value));
             if (newVal !== null && newVal.trim() !== '') {
-              const parsed = parseFloat(newVal);
-              if (!isNaN(parsed)) {
+              const parsed = readNumber(newVal);
+              if (parsed !== null) {
                 onMeasurementItemEdit(item.id, parsed);
                 return true;
               }
@@ -9553,7 +9588,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         const lW2 = kps[9], rW2 = kps[10], lE2 = kps[7], rE2 = kps[8];
         if (lS?.score >= sm && rS?.score >= sm) overlayEndpoints.push({ id: 'shoulder', x1: lS.x, y1: lS.y, x2: rS.x, y2: rS.y });
         if (lH?.score >= sm && rH?.score >= sm) overlayEndpoints.push({ id: 'hip', x1: lH.x, y1: lH.y, x2: rH.x, y2: rH.y });
-        if (nose?.score >= sm && ((lEar?.score >= sm) || (rEar?.score >= sm))) {
+        // Only when it is drawn: an invisible head line took every drawing that began at the player's face.
+        if (skeletonShowHeadDirectionRef.current && nose?.score >= sm && ((lEar?.score >= sm) || (rEar?.score >= sm))) {
           const earX = lEar?.score >= sm && rEar?.score >= sm ? (lEar.x + rEar.x) / 2 : (lEar?.score >= sm ? lEar.x : rEar!.x);
           const earY = lEar?.score >= sm && rEar?.score >= sm ? (lEar.y + rEar.y) / 2 : (lEar?.score >= sm ? lEar.y : rEar!.y);
           overlayEndpoints.push({ id: 'head', x1: earX, y1: earY, x2: nose.x, y2: nose.y });
@@ -10646,7 +10682,8 @@ const CanvasOverlay = React.forwardRef<CanvasHandle, CanvasProps>(
         precisionFadeStartRef.current = performance.now();
       }
       if (activePointersRef.current.size === 0) {
-        // Last pointer gone: discard any in-progress transient interaction.
+        // Last pointer gone: discard any in-progress transient interaction. A mark already moved stays where it is, with its Undo step.
+        if (selectionRef.current && isDraggingRef.current && liveStateDiffersFromHistoryTop()) pushHistory();
         activeStrokeRef.current = null;
         isDraggingRef.current = false;
         isPanningRef.current = false;

@@ -3,8 +3,10 @@ import { getRouteSession } from '@/lib/auth/routeSession';
 import { google } from 'googleapis';
 import { requireFeature } from '@/lib/entitlements.server';
 import { trashDriveFile } from '@/lib/google/drive';
-import { deletePlayer, supabaseDeleteStore } from '@/lib/players/deletePlayer';
-import { sanitizeBlueprint } from '@/lib/players/blueprint';
+import { deletePlayer, listStorageObjects, supabaseDeleteStore } from '@/lib/players/deletePlayer';
+import { BAD_REQUEST_BODY, readJsonObject } from '@/lib/api/readJson';
+import { cleanPlayerInput } from '@/lib/players/playerInput';
+import { dbFailure } from '@/lib/players/routeKit';
 import { summarizeBlueprintChange } from '@/lib/players/changes';
 
 // googleapis (Drive trash on DELETE) needs the Node runtime; a delete touches Drive and Storage.
@@ -34,21 +36,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (denied) return denied;
   const { id } = await ctx.params;
 
-  const body = (await req.json()) as Partial<{
-    display_name: string;
-    photo_url: string | null;
-    date_of_birth: string | null;
-    nationality: string | null;
-    playing_hand: string | null;
-    notes: string | null;
-    profile_fields: unknown;
-    timeline_order: unknown;
-    blueprint: unknown;
-  }>;
-  // The Blueprint (chosen variants + fundamentals marks) is cleaned here: the browser is not trusted.
+  const body = await readJsonObject(req);
+  if (!body) return NextResponse.json({ error: BAD_REQUEST_BODY }, { status: 400 });
+  // Only the fields a coach may change, cleaned (the Blueprint too): the browser is not trusted.
+  const input = cleanPlayerInput(body, 'update');
+  if (!input.ok) return NextResponse.json({ error: input.error }, { status: 400 });
+  const fields = input.fields;
   let blueprintBefore: unknown;
-  if ('blueprint' in body) {
-    body.blueprint = sanitizeBlueprint(body.blueprint);
+  if ('blueprint' in fields) {
     // What it was, to stamp the change on the timeline afterwards (best effort: a failed read just means no stamp).
     const prev = await session.supabase.from('players').select('blueprint').eq('id', id).maybeSingle<{ blueprint: unknown }>();
     blueprintBefore = prev.data?.blueprint;
@@ -57,19 +52,20 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   const { data, error } = await session.supabase
     .from('players')
     .update({
-      ...body,
+      ...fields,
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
     .select('*')
-    .single();
+    .maybeSingle();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
+  if (!data) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   // The timeline records when the Blueprint was saved or changed (player_changes). Never fails the save: if
   // the table does not exist yet or the insert fails, the Blueprint is saved all the same, without a stamp.
-  if ('blueprint' in body) {
-    const change = summarizeBlueprintChange(blueprintBefore, body.blueprint);
+  if ('blueprint' in fields) {
+    const change = summarizeBlueprintChange(blueprintBefore, fields.blueprint);
     if (change) {
       try {
         await session.supabase.from('player_changes').insert({ coach_id: session.userId, player_id: id, section: 'technical', ...change });
@@ -110,6 +106,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
         const { error } = await session.supabase.storage.from('player-assets').remove(paths);
         if (error) throw new Error(error.message);
       },
+      listStorageFolder: (folder) => listStorageObjects(session.supabase.storage.from('player-assets'), folder),
     },
   );
   return NextResponse.json(result.body, { status: result.status });

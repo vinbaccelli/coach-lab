@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getRouteSession } from '@/lib/auth/routeSession';
-import { guardVideoUrl } from '@/lib/security/videoUrlGuard';
+import { guardVideoUrl, proxiedMediaType } from '@/lib/security/videoUrlGuard';
 
 /**
  * Same-origin video proxy — so canvas/ML tooling can read the pixels without
@@ -42,14 +42,20 @@ export async function GET(req: Request) {
   let current = url;
   let upstream: Response | null = null;
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
-    upstream = await fetch(current, {
-      // Some hosts require a UA; we keep it simple.
-      headers: {
-        'User-Agent': 'AngleMotion/1.0 (+Next.js proxy)',
-        ...(range ? { Range: range } : {}),
-      },
-      redirect: 'manual',
-    });
+    try {
+      upstream = await fetch(current, {
+        // Some hosts require a UA; we keep it simple.
+        headers: {
+          'User-Agent': 'AngleMotion/1.0 (+Next.js proxy)',
+          ...(range ? { Range: range } : {}),
+        },
+        redirect: 'manual',
+        // The browser gave up on this request (a seek, a closed tab): stop waiting for the other server too.
+        signal: req.signal,
+      });
+    } catch {
+      return NextResponse.json({ ok: false, error: 'The video\'s server did not answer' }, { status: 502 });
+    }
     if (upstream.status < 300 || upstream.status >= 400) break;
 
     const location = upstream.headers.get('location');
@@ -74,12 +80,18 @@ export async function GET(req: Request) {
     );
   }
 
-  const contentType = upstream.headers.get('content-type') ?? 'video/mp4';
+  // Only ever media: another server's web page (or an SVG) sent on with its own type would open as a page of OURS.
+  const contentType = proxiedMediaType(upstream.headers.get('content-type'));
+  if (!contentType) {
+    void upstream.body.cancel().catch(() => {});
+    return NextResponse.json({ ok: false, error: 'This address does not lead to a video file' }, { status: 502 });
+  }
   const contentLength = upstream.headers.get('content-length');
   const contentRange = upstream.headers.get('content-range');
 
   const headers = new Headers();
   headers.set('Content-Type', contentType);
+  headers.set('X-Content-Type-Options', 'nosniff');
   // PRIVATE, not public: the response is now tied to an authenticated session, so
   // it must not sit in a shared/CDN cache where another user could receive it.
   headers.set('Cache-Control', 'private, max-age=3600');

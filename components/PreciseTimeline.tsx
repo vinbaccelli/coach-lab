@@ -1,5 +1,6 @@
 'use client';
 
+import { fileFps } from '@/lib/videoFps';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { nearestYoutubePlaybackRate } from '@/lib/videoController';
 import { reportSeekResult, shouldRestartFromStart } from '@/lib/seekWait';
@@ -201,7 +202,8 @@ export default function PreciseTimeline({
    */
   sound?: true;
 }) {
-  const STORAGE_MODE_KEY = 'anglemotion.timeline.fpsMode';
+  // "2": the first key held '30' for everybody, chosen or not. Auto now reads the film's own rate, so it is where everyone starts.
+  const STORAGE_MODE_KEY = 'anglemotion.timeline.fpsMode2';
   const STORAGE_CUSTOM_KEY = 'anglemotion.timeline.customFps';
 
   const [fpsMode, setFpsMode] = useState<'auto' | '30' | '60' | '120' | 'custom'>('30');
@@ -217,6 +219,8 @@ export default function PreciseTimeline({
 
       if (savedMode === 'auto' || savedMode === '30' || savedMode === '60' || savedMode === '120' || savedMode === 'custom') {
         setFpsMode(savedMode);
+      } else if (!savedMode && source.kind === 'html') {
+        setFpsMode('auto');
       } else if (defaultFps === 30 || defaultFps === 60 || defaultFps === 120) {
         setFpsMode(String(defaultFps) as '30' | '60' | '120');
       } else {
@@ -231,8 +235,10 @@ export default function PreciseTimeline({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist FPS choice
+  // Persist FPS choice. Not what it starts with: that was written before the choice had been read, so the next timeline took it for one.
+  const fpsShownRef = useRef(false);
   useEffect(() => {
+    if (!fpsShownRef.current) { fpsShownRef.current = true; return; }
     try {
       window.localStorage.setItem(STORAGE_MODE_KEY, fpsMode);
       window.localStorage.setItem(STORAGE_CUSTOM_KEY, String(customFps));
@@ -250,13 +256,26 @@ export default function PreciseTimeline({
         cancelVideoFrameCallback?: (id: number) => void;
       };
       if (typeof anyV.requestVideoFrameCallback !== 'function') {
-        setAutoFps(null);
-        return () => {};
+        // No frame callback in this browser: the file can still say it.
+        let gone = false;
+        const read = () => { setAutoFps(null); void fileFps(v.currentSrc || v.src).then((fps) => { if (fps && !gone) setAutoFps(fps); }); };
+        v.addEventListener('loadedmetadata', read);
+        if (v.readyState >= 1) read();
+        return () => { gone = true; v.removeEventListener('loadedmetadata', read); };
       }
 
       let cancelled = false;
       const stamps: number[] = [];
       let id = 0;
+      // The file says its rate; what was measured while playing is only for a film that is not a file.
+      let fromFile = false;
+      const readFile = () => {
+        fromFile = false; stamps.length = 0; setAutoFps(null);
+        const url = v.currentSrc || v.src;
+        void fileFps(url).then((fps) => { if (fps && !cancelled && url === (v.currentSrc || v.src)) { fromFile = true; setAutoFps(fps); } });
+      };
+      v.addEventListener('loadedmetadata', readFile);
+      if (v.readyState >= 1) readFile();
 
       const stopLoop = () => {
         if (id) {
@@ -285,7 +304,7 @@ export default function PreciseTimeline({
             const mid = diffs[Math.floor(diffs.length / 2)];
             const est = 1 / mid;
             const cleaned = Math.round(Math.max(10, Math.min(240, est)) * 10) / 10;
-            setAutoFps(cleaned);
+            if (!fromFile) setAutoFps(cleaned);
           }
         }
 
@@ -307,6 +326,7 @@ export default function PreciseTimeline({
 
       return () => {
         cancelled = true;
+        v.removeEventListener('loadedmetadata', readFile);
         v.removeEventListener('play', onPlay);
         v.removeEventListener('pause', onPause);
         stopLoop();

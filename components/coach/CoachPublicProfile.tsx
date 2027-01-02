@@ -966,6 +966,7 @@ function NavBar() {
         <Link
           className="cp-press"
           href="/analysis"
+          prefetch={false} // fetching the gated page ahead would start the free hour (docs/KNOWN_ISSUES.md 165)
           style={{
             display: 'flex',
             alignItems: 'center',

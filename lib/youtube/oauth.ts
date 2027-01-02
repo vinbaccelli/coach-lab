@@ -51,6 +51,12 @@ export function youtubeOAuthCredentials(): { clientId: string; clientSecret: str
   return { clientId, clientSecret };
 }
 
+/** What to tell the coach for Google's `?error=`. Anyone can open that address with any text in it, so only a code that looks like one of Google's is repeated. */
+export function oauthErrorText(error: string): string {
+  const code = /^[a-z_]{1,40}$/.test(error) ? error : 'unknown error';
+  return code === 'access_denied' ? 'Authorization was cancelled.' : `Google refused the connection (${code}).`;
+}
+
 /**
  * The popup's only way to talk to the page that opened it.
  *
@@ -63,7 +69,7 @@ export function popupResultHtml(
   origin: string,
   payload: { ok: true } | { ok: false; error: string },
 ): string {
-  const json = JSON.stringify({ type: 'youtube-connect', ...payload });
+  const json = scriptJson({ type: 'youtube-connect', ...payload });
   const heading = payload.ok ? 'YouTube connected' : 'Could not connect YouTube';
   const detail = payload.ok
     ? 'You can close this window.'
@@ -83,11 +89,23 @@ export function popupResultHtml(
   <script>
     (function () {
       var msg = ${json};
-      try { if (window.opener) window.opener.postMessage(msg, ${JSON.stringify(origin)}); } catch (e) {}
+      try { if (window.opener) window.opener.postMessage(msg, ${scriptJson(origin)}); } catch (e) {}
       setTimeout(function () { try { window.close(); } catch (e) {} }, ${payload.ok ? 400 : 2500});
     })();
   </script>
 </body></html>`;
+}
+
+/**
+ * A value written inside an inline <script>. JSON alone is not enough: the browser ends the script at the first
+ * "</script>" even inside a string, and what follows runs as part of our page (docs/KNOWN_ISSUES.md 159).
+ */
+function scriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 function escapeHtml(s: string): string {
@@ -95,5 +113,6 @@ function escapeHtml(s: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }

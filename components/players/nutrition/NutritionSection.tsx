@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Check, ChevronLeft, ChevronRight, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import {
   compareToTargets, dayTotals, isHistory, MEAL_LABELS, planForDate, playerCanChangeMeal, shiftDay,
@@ -105,9 +105,12 @@ export default function NutritionSection({ client }: { client: NutritionClient }
   const [busy, setBusy] = useState(false);
 
   const from = shiftDay(day, -6);
+  const asked = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++asked.current; // an older, slower answer must not replace the day chosen after it
     try {
       const d = await client.load(from, day);
+      if (mine !== asked.current) return;
       setPlans(d.plans.map(normPlan));
       setMeals(d.meals);
       setToFix(d.toFix ?? []);
@@ -115,6 +118,7 @@ export default function NutritionSection({ client }: { client: NutritionClient }
       setCanLog(d.canLog);
       setErr(null);
     } catch (e) {
+      if (mine !== asked.current) return;
       setErr(e instanceof Error ? e.message : 'Could not load');
       setPlans((p) => p ?? []);
     }

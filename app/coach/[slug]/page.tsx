@@ -1,7 +1,9 @@
 import CoachPublicProfile from '@/components/coach/CoachPublicProfile';
 import type { Metadata } from 'next';
+import { notFound, redirect } from 'next/navigation';
 import JsonLd from '@/components/blog/JsonLd';
 import { getCuratedProfile } from '@/lib/coach/curated';
+import { linkAddress } from '@/lib/coach/profileInput';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { sanitizeSubscriptionOffer } from '@/lib/analysisPricing';
 import { absoluteUrl, DEFAULT_OG_IMAGE, DEFAULT_OG_IMAGE_SIZE, SITE_NAME, personId } from '@/lib/seo/site';
@@ -70,14 +72,17 @@ export default async function CoachPage({ params }: { params: Promise<{ slug: st
   let supabase: Awaited<ReturnType<typeof createSupabaseServerClient>> | null = null;
   try { supabase = await createSupabaseServerClient(); } catch { /* env not configured */ }
   let dbProfile = null;
+  // Only a clear "there is no such page" is a 404; a database that does not answer is not.
+  let known = !supabase || Boolean(getCuratedProfile(slug));
 
   if (supabase) {
     try {
-      const { data: profile } = await supabase
+      const { data: profile, error } = await supabase
         .from('coach_profiles')
         .select('*')
         .eq('slug', slug)
-        .single<CoachProfileRow>();
+        .maybeSingle<CoachProfileRow>();
+      if (error || profile) known = true;
 
       if (profile) {
         const [servicesRes, linksRes] = await Promise.all([
@@ -102,19 +107,23 @@ export default async function CoachPage({ params }: { params: Promise<{ slug: st
             description: s.description ?? '',
             price: s.price ?? '',
             ctaLabel: s.cta_label ?? 'Book Now',
-            ctaUrl: s.cta_url ?? '#',
+            ctaUrl: linkAddress(s.cta_url) || '#',
           })),
-          links: links.map(l => ({
-            id: l.id,
-            label: l.label,
-            url: l.url,
-            icon: (l.icon as 'instagram' | 'youtube' | 'globe' | 'mail' | 'external') ?? undefined,
-          })),
+          links: links.flatMap(l => {
+            const url = linkAddress(l.url); // saved before addresses were checked: "www.site.com" still has to work
+            return url ? [{ id: l.id, label: l.label, url, icon: (l.icon as 'instagram' | 'youtube' | 'globe' | 'mail' | 'external') ?? undefined }] : [];
+          }),
         };
       }
     } catch {
       // DB not available — fall through to static profile
+      known = true;
     }
+  }
+  if (!known) {
+    // Typed with capitals: the saved addresses are all small letters.
+    if (slug !== slug.toLowerCase()) redirect(`/coach/${encodeURIComponent(slug.toLowerCase())}`);
+    notFound();
   }
 
   const curated = getCuratedProfile(slug);

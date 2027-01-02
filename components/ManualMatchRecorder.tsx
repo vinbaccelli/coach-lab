@@ -23,6 +23,7 @@ import {
 import { derivePointSignificance, significanceLabel, type PointSignificance } from '@/lib/tennis/pointSignificance';
 import SaveReportModal from '@/components/shared/SaveReportModal';
 import { REPORTS_IN_APP } from '@/lib/featureFlags';
+import { todayLocal } from '@/components/players/ui';
 import { useManualKeep } from '@/components/match/useManualKeep';
 import MatchReportView from '@/components/decoder/MatchReportView';
 import { buildManualReport } from '@/lib/tennis/manualReportModel';
@@ -34,6 +35,7 @@ import {
 } from '@/lib/matchAnalysis/captureReportImage';
 import { formatMatchFolderLabel, localDateTimeForFolder } from '@/lib/players/formatFolderLabel';
 import {
+  MATCH_PRESETS,
   applyFormattedPoint,
   defaultMatchFormat,
   emptyFormattedBoard,
@@ -89,7 +91,7 @@ export default function ManualMatchRecorder() {
   const [players, setPlayers] = useState<Array<{ id: string; display_name: string }>>([]);
   const [playerName, setPlayerName] = useState('');
   const [opponentName, setOpponentName] = useState('');
-  const [matchDate, setMatchDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [matchDate, setMatchDate] = useState(todayLocal);
   const [format, setFormat] = useState<MatchFormatConfig>(() => defaultMatchFormat());
 
   const [board, setBoard] = useState<FormattedBoard>(() => emptyFormattedBoard());
@@ -682,17 +684,7 @@ export default function ManualMatchRecorder() {
           <div data-tour-id="mr-format" style={{ marginTop: 16, fontWeight: 800, fontSize: 13, marginBottom: 10 }}>Match format</div>
 
           {/* ── Quick-select preset cards ── */}
-          {([
-            { label: '1 Set', sub: '6 games · TB to 7', cfg: { bestOf: 1, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: false } },
-            { label: '1 Set No-Ad', sub: '6 games · TB to 7 · no deuce', cfg: { bestOf: 1, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: true } },
-            { label: '2 Sets + Supertiebreak', sub: 'Best of 3 · 3rd set = 10-pt TB', cfg: { bestOf: 3, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'super_tb', noAd: false } },
-            { label: 'Best of 3', sub: '6 games · TB to 7', cfg: { bestOf: 3, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: false } },
-            { label: 'Best of 3 No-Ad', sub: '6 games · TB to 7 · no deuce', cfg: { bestOf: 3, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: true } },
-            { label: 'Best of 5', sub: '6 games · TB to 7 · final set advantage', cfg: { bestOf: 5, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'no_tb', noAd: false } },
-            { label: 'Pro Set (8 games)', sub: 'First to 8 · TB to 7 at 8-8', cfg: { bestOf: 1, gamesPerSet: 4, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: false } },
-            { label: 'Short Set (4 games)', sub: '4 games · TB to 7', cfg: { bestOf: 1, gamesPerSet: 4, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: false } },
-            { label: 'Match Tiebreak Only', sub: 'Single supertiebreak to 10', cfg: { bestOf: 1, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 10, finalSetRule: 'super_tb', noAd: false } },
-          ] as { label: string; sub: string; cfg: MatchFormatConfig }[]).map((preset) => {
+          {MATCH_PRESETS.map((preset) => {
             const isActive = JSON.stringify(format) === JSON.stringify(preset.cfg);
             return (
               <button
@@ -726,9 +718,10 @@ export default function ManualMatchRecorder() {
               <option value={5}>Best of 5</option>
             </select>
             <label style={lb}>Games per set</label>
-            <select value={format.gamesPerSet} onChange={(e) => setFormat((f) => ({ ...f, gamesPerSet: Number(e.target.value) as 6 | 4 }))} style={inp}>
+            <select value={format.gamesPerSet} onChange={(e) => setFormat((f) => ({ ...f, gamesPerSet: Number(e.target.value) as 8 | 6 | 4 }))} style={inp}>
               <option value={6}>Standard (6 games)</option>
               <option value={4}>Short set (4 games)</option>
+              <option value={8}>Pro set (8 games)</option>
             </select>
             <label style={lb}>Tiebreak at deadlock</label>
             <select value={format.tiebreakAtDeadlock ? 'yes' : 'no'} onChange={(e) => setFormat((f) => ({ ...f, tiebreakAtDeadlock: e.target.value === 'yes' }))} style={inp}>

@@ -87,7 +87,7 @@ function unitTokenToLengthUnit(token: string): LengthUnit | null {
  * is worse than no scale.
  */
 export function parseLengthToMeters(raw: string, defaultUnit: LengthUnit): number | null {
-  const s = raw.trim().toLowerCase();
+  const s = raw.trim().toLowerCase().replace(/(\d),(\d)/, '$1.$2'); // "68,6"
   if (!s) return null;
 
   for (const re of FT_IN_PATTERNS) {

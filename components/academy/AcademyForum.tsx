@@ -6,7 +6,6 @@ import { ChevronUp, MessageSquare, Plus, Award, ChevronLeft } from 'lucide-react
 interface Question {
   id: string;
   user_name: string;
-  user_email: string;
   title: string;
   body: string;
   category: string;
@@ -17,7 +16,6 @@ interface Question {
 interface Reply {
   id: string;
   user_name: string;
-  user_email: string;
   body: string;
   is_coach_answer: boolean;
   upvotes: number;
@@ -202,7 +200,7 @@ export default function AcademyForum() {
                 {q.body && <div style={{ fontSize: 12, color: 'var(--cl-text-secondary)', lineHeight: 1.4, marginBottom: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{q.body}</div>}
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 11, color: 'var(--cl-text-muted)' }}>
                   <span style={{ padding: '2px 8px', borderRadius: 6, background: 'var(--cl-bg-secondary)', fontWeight: 600, fontSize: 10, textTransform: 'uppercase' }}>{q.category}</span>
-                  <span>{q.user_name || q.user_email?.split('@')[0]}</span>
+                  <span>{q.user_name || 'Member'}</span>
                   <span>·</span>
                   <span>{timeAgo(q.created_at)}</span>
                 </div>
@@ -277,7 +275,7 @@ function QuestionThread({ question, onBack }: { question: Question; onBack: () =
       <div style={{ padding: 16, borderRadius: 14, border: '1px solid var(--cl-border)', background: 'var(--cl-bg-panel)', marginBottom: 16 }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, fontSize: 11, color: 'var(--cl-text-muted)' }}>
           <span style={{ padding: '2px 8px', borderRadius: 6, background: 'var(--cl-bg-secondary)', fontWeight: 600, fontSize: 10, textTransform: 'uppercase' }}>{question.category}</span>
-          <span>{question.user_name || question.user_email?.split('@')[0]}</span>
+          <span>{question.user_name || 'Member'}</span>
           <span>·</span>
           <span>{timeAgo(question.created_at)}</span>
         </div>
@@ -312,7 +310,7 @@ function QuestionThread({ question, onBack }: { question: Question; onBack: () =
             </div>
             <div style={{ flex: 1 }}>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6, fontSize: 11, color: 'var(--cl-text-muted)' }}>
-                <span style={{ fontWeight: 600 }}>{r.user_name || r.user_email?.split('@')[0]}</span>
+                <span style={{ fontWeight: 600 }}>{r.user_name || 'Member'}</span>
                 {r.is_coach_answer && (
                   <span style={{
                     display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 8px',

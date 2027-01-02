@@ -34,9 +34,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
   const { db, share } = r as { db: Db; share: Share };
 
   const [player, items, metrics] = await Promise.all([
-    db.from('players').select('display_name,technical_sheet').eq('id', share.player_id).maybeSingle<{ display_name: string; technical_sheet: unknown }>(),
-    db.from('player_timeline_items').select('id,kind,body,media_url,youtube_id,created_at,author').eq('player_id', share.player_id).order('created_at', { ascending: false }).limit(300),
-    db.from('player_metrics').select('id,name,unit,value,recorded_on').eq('player_id', share.player_id).order('recorded_on', { ascending: true }).limit(3000),
+    db.from('players').select('display_name,technical_sheet').eq('id', share.player_id).eq('coach_id', share.coach_id).maybeSingle<{ display_name: string; technical_sheet: unknown }>(),
+    db.from('player_timeline_items').select('id,kind,body,media_url,youtube_id,created_at,author').eq('player_id', share.player_id).eq('coach_id', share.coach_id).order('created_at', { ascending: false }).limit(300),
+    db.from('player_metrics').select('id,name,unit,value,recorded_on').eq('player_id', share.player_id).eq('coach_id', share.coach_id).order('recorded_on', { ascending: true }).limit(3000),
   ]);
   if (!player.data) return NOT_FOUND();
   // Manual order is optional: a missing column must never break the share page.
@@ -54,7 +54,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
     : [];
   // Trackers (Progress, Biometrics, Fitness), only the sections this link may see. Until their
   // tables exist, the old progress values are shown instead.
-  const tr = await loadShareTrackers(db, share.player_id);
+  const tr = await loadShareTrackers(db, share.player_id, share.coach_id);
   const trackers = tr.trackers.filter((t) => { const sec = seeSectionForCategory(t.category); return sec ? see[sec] : false; });
   const visible = new Set(trackers.map((t) => t.id));
   return NextResponse.json(

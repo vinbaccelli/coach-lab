@@ -41,6 +41,7 @@ import {
   aggregateManualStats,
   ERROR_CAUSE_DIMENSIONS,
   mergedCauseTallies,
+  bucketRallyLength,
   RALLY_LENGTH_BUCKETS,
   type FinishReason,
   type LoggedPoint,
@@ -367,8 +368,7 @@ function bucketRowLabel(bucket: string): string {
 function rallyLengthItems(st: ManualStats, side: Side): BarItem[] {
   const buckets: Record<string, number> = { '2': 0, '3': 0, '4': 0, '5': 0, '5+': 0 };
   for (const [raw, count] of Object.entries(st.rallyLengthByEndingSide[side])) {
-    const n = raw === '5+' ? '5+' : Number(raw);
-    const b = n === '5+' ? '5+' : n <= 2 ? '2' : n >= 5 ? '5+' : String(n);
+    const b = bucketRallyLength(raw === '5+' ? '5+' : Number(raw));
     buckets[b] = (buckets[b] ?? 0) + count;
   }
   return RALLY_LENGTH_BUCKETS.map((b) => ({ label: bucketRowLabel(b), value: buckets[b] })).filter(

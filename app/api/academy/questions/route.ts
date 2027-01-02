@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
+import { BAD_REQUEST_BODY, readJsonObject } from '@/lib/api/readJson';
+import { cleanPost, QUESTION_COLS } from '@/lib/academy/forum';
+import { dbFailure } from '@/lib/players/routeKit';
 
 export async function GET() {
   const session = await getRouteSession();
@@ -10,10 +13,10 @@ export async function GET() {
 
   const { data, error } = await session.supabase
     .from('academy_questions')
-    .select('*')
+    .select(QUESTION_COLS)
     .order('created_at', { ascending: false });
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ questions: data ?? [] });
 }
 
@@ -23,23 +26,23 @@ export async function POST(req: Request) {
   const denied = await requireFeature(session.supabase, { id: session.userId, email: session.email }, 'academy');
   if (denied) return denied;
 
-  const body = await req.json();
-  if (!body.title?.trim()) return NextResponse.json({ error: 'title is required' }, { status: 400 });
+  const post = cleanPost(await readJsonObject(req), 'question');
+  if (!post.ok) return NextResponse.json({ error: post.error }, { status: 400 });
 
   const { data, error } = await session.supabase
     .from('academy_questions')
     .insert({
       user_id: session.userId,
       user_email: session.email ?? '',
-      user_name: body.user_name ?? session.email?.split('@')[0] ?? '',
-      title: body.title.trim(),
-      body: body.body ?? '',
-      category: body.category ?? 'general',
+      user_name: session.email?.split('@')[0] ?? '',
+      title: post.title,
+      body: post.body,
+      category: post.category,
     })
-    .select('*')
+    .select(QUESTION_COLS)
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ question: data });
 }
 
@@ -49,13 +52,14 @@ export async function DELETE(req: Request) {
   const denied = await requireFeature(session.supabase, { id: session.userId, email: session.email }, 'academy');
   if (denied) return denied;
 
-  const { id } = await req.json();
+  const id = (await readJsonObject<{ id: string }>(req))?.id;
+  if (!id) return NextResponse.json({ error: BAD_REQUEST_BODY }, { status: 400 });
   const { error } = await session.supabase
     .from('academy_questions')
     .delete()
     .eq('id', id)
     .eq('user_id', session.userId);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ ok: true });
 }

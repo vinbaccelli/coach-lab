@@ -1,8 +1,7 @@
 /**
  * Match page — tennis scoring. Pure. The list of points won is the only thing kept: the score, who serves, from which side and at which end
  * is worked out again from the first point every time, so correcting an earlier point corrects everything after it.
- * (lib/tennis/matchFormat.ts serves the manual recorder and stays as it is: it has no service order inside a tie-break, no change of ends and
- * no match tie-break in place of a set.)
+ * (lib/tennis/matchFormat.ts is the manual recorder's own scorer; tests/manualScoring.test.ts holds the two to the same scores and server.)
  */
 export type Side = 'A' | 'B';
 export const other = (s: Side): Side => (s === 'A' ? 'B' : 'A');

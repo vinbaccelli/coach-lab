@@ -1024,3 +1024,15 @@ depend on what failed; "called play()" is not "it plays", so check the effect
 **Verified root cause.** The offer depended on how the page had ended, and the tests of that work killed the page the one way that was detected.
 **Fix.** Offer whatever is saved, and test with a new page that knows nothing about a crash.
 **Class of mistake.** Recovery that depends on diagnosing the failure only recovers from the failures that were imagined.
+
+## A number that is right only in the view it was made in
+**Symptom.** The ruler doubled every length at 200% zoom (KNOWN_ISSUES 172).
+**Verified root cause.** Calibration was stored in screen pixels; only the drawing of saved lines knew about the zoom.
+**Fix.** Everything is kept as a part of the picture; the screen is used only to draw.
+**Class of mistake.** Storing a value in the units of the moment. Ask of every stored point: what changes if the person zooms, turns the phone or opens another film?
+
+## "Saved" shown before it was
+**Symptom.** Notes written with a weak signal were gone the next day (KNOWN_ISSUES 171).
+**Verified root cause.** The page showed the change at once and reported a failure where nobody looked; every save sent the whole form, so the order of answers and the age of the page decided what stayed.
+**Fix.** One queue, only changed fields, the failure where the person is looking, with a button.
+**Class of mistake.** Testing a save only with one tab and a fast connection.

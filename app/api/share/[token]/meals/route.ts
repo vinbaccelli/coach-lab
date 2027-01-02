@@ -28,7 +28,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   if ('fail' in m) return m.fail;
   const { body, file } = m;
 
-  const { data: plans, error: ple } = await db.from('player_nutrition_plans').select('targets').eq('player_id', share.player_id).limit(200);
+  const { data: plans, error: ple } = await db.from('player_nutrition_plans').select('targets').eq('player_id', share.player_id).eq('coach_id', share.coach_id).limit(200);
   if (ple) return isMissingTable(ple) ? NextResponse.json({ error: 'Not available yet.' }, { status: 503, headers: NO_STORE }) : NextResponse.json({ error: 'Could not save' }, { status: 500, headers: NO_STORE });
   const v = validateMeal({ ...body, photo_url: null }, new Date().toISOString().slice(0, 10), customIdsOf(plans ?? []), { photo: Boolean(file) });
   if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400, headers: NO_STORE });

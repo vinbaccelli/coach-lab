@@ -161,7 +161,7 @@ export default function PlayersHomeClient() {
                 )}
               </div>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.02em' }}>{p.display_name}</div>
+                <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.02em', overflowWrap: 'anywhere', minWidth: 0 }}>{p.display_name}</div>
                 {p.nationality ? (
                   <div style={{ fontSize: 12, color: 'var(--cl-text-secondary)', marginTop: 4 }}>{p.nationality}</div>
                 ) : (

@@ -322,8 +322,9 @@ export async function exportEditedVideo(
       // closes that gap — everything after a hold would play early by the
       // hold's length (measured: −2 s after two 2 s holds). Through Web Audio
       // the track runs on in real time: silence during a hold, in sync after.
-      // Without holds the element's track goes in directly, as before.
-      const holdAudio = holdList.length && srcAudio.length ? await realTimeAudio(srcAudio, signal) : null;
+      // Without holds too: the element's own track starts only when the film does, while the picture track starts with the
+      // recorder, and both are written from 0, so the sound was 0.2 to 0.3 s ahead (KNOWN_ISSUES 173).
+      const holdAudio = srcAudio.length ? await realTimeAudio(srcAudio, signal) : null;
       if (holdAudio) { audioCtx = holdAudio.ctx; tracks.push(holdAudio.track); }
       else srcAudio.forEach((t) => tracks.push(t));
       audioInRecorder = tracks.filter((t) => t.kind === 'audio').length;

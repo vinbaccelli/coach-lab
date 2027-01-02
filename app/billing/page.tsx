@@ -239,8 +239,8 @@ function InvoiceDetailsCard() {
               aria-describedby={`inv-${f.key}-hint`}
               style={{
                 minHeight: 40, borderRadius: 10, padding: '0 12px', fontSize: 14, fontWeight: 400,
-                border: `1px solid ${fieldErr[f.key] ? 'var(--cl-destructive-text)' : 'rgba(255,255,255,0.18)'}`,
-                background: 'rgba(255,255,255,0.06)', color: 'inherit',
+                border: `1px solid ${fieldErr[f.key] ? 'var(--cl-destructive-text)' : 'var(--cl-border)'}`,
+                background: 'var(--cl-bg-panel)', color: 'inherit',
                 textTransform: f.key === 'pec' ? 'none' : 'uppercase',
               }}
             />
@@ -397,7 +397,7 @@ function AcademySeatsCard() {
             aria-label="Coach email"
             style={{
               flex: '1 1 200px', minWidth: 0, minHeight: 40, borderRadius: 10, padding: '0 12px', fontSize: 14,
-              border: '1px solid rgba(255,255,255,0.18)', background: 'rgba(255,255,255,0.06)', color: 'inherit',
+              border: '1px solid var(--cl-border)', background: 'var(--cl-bg-panel)', color: 'inherit',
             }}
           />
           <button type="submit" disabled={busy || !email.trim()} style={primaryBtn}>
@@ -414,15 +414,15 @@ function AcademySeatsCard() {
 const card: React.CSSProperties = {
   padding: 20,
   borderRadius: 14,
-  background: 'rgba(15, 15, 18, 0.65)',
-  border: '1px solid rgba(255,255,255,0.12)',
+  background: 'var(--cl-bg-panel)',
+  border: '1px solid var(--cl-border)',
 };
 
 const muted: React.CSSProperties = { margin: 0, fontSize: 13, lineHeight: 1.5, opacity: 0.75 };
 
 const notice: React.CSSProperties = {
   margin: '12px 0 0', padding: '10px 12px', borderRadius: 10, fontSize: 13, lineHeight: 1.5,
-  border: '1px solid rgba(255,255,255,0.18)', background: 'rgba(255,255,255,0.04)',
+  border: '1px solid var(--cl-border)', background: 'rgba(255,255,255,0.04)',
 };
 
 const primaryBtn: React.CSSProperties = {
@@ -433,6 +433,6 @@ const primaryBtn: React.CSSProperties = {
 
 const secondaryBtn: React.CSSProperties = {
   display: 'inline-flex', alignItems: 'center', gap: 8, padding: '10px 14px',
-  borderRadius: 10, border: '1px solid rgba(255,255,255,0.18)', background: 'transparent',
+  borderRadius: 10, border: '1px solid var(--cl-border)', background: 'transparent',
   color: 'var(--cl-text-on-fill)', fontWeight: 600, fontSize: 13, cursor: 'pointer',
 };

@@ -12,7 +12,7 @@
  */
 import type { AnalyticsResult } from '@/lib/analytics/runAnalysis';
 import type { StrokeKind } from '@/lib/analytics/shots';
-import { applyH, COURT_LENGTH, SINGLES_WIDTH, type Pt } from '@/lib/analytics/calibration/court';
+import { applyH, COURT_LENGTH, SERVICE_LINE_FROM_NET, SINGLES_WIDTH, type Pt } from '@/lib/analytics/calibration/court';
 import { asFloorCalibration, projectPoint, type CameraCalibration } from '@/lib/analytics/calibration/camera';
 import { flightBelievable, flightFromHit, flightToLanding, pathNetCrossing } from '@/lib/analytics/flightLanding';
 import { arcAt, arcSpeedKmh, fitFlight, netCrossing, NET_Y, type PixelObs } from '@/lib/analytics/flight3d';
@@ -74,6 +74,8 @@ const flightMissPx = (a: AnalyticsResult) => Math.max(2, (3 * Math.max(a.w, a.h)
 const MAX_FLIGHT = 2.6;
 /** How far a worked-out bounce can be off along the court (m, measured against SwingVision's). */
 const PLACED_DEPTH_M = 2.5;
+/** How far past the service line a seen bounce must be to call the serve out (2 px on the far side of the court). */
+const SERVE_DEPTH_M = 0.6;
 /** An overhead hit from behind this line (m into the court) is a serve, not a smash. */
 const SERVED_FROM = 1.5;
 /** A "bounce" this close to a hit (real seconds) is the racket. */
@@ -194,6 +196,11 @@ export function rallyInsights(a: AnalyticsResult, cal: CameraCalibration | null,
         // said when that cannot change it, or for a seen one when the ball was played back.
         const nearLine = Math.min(Math.abs(court.y - (hitterNear ? COURT_LENGTH : 0)), Math.abs(court.y - NET_Y)) < PLACED_DEPTH_M;
         if (!tapped && first && nearLine && (first.placed || (first.unsure && !cameBack))) inside = null;
+        // A serve must land before the service line, not the baseline. In between what the marks can tell, nothing is said.
+        if (s.serve && inside) {
+          const past = Math.abs(court.y - NET_Y) - SERVICE_LINE_FROM_NET, sure = tapped ? 0 : first?.placed || first?.unsure ? PLACED_DEPTH_M : SERVE_DEPTH_M;
+          if (past > sure) inside = false; else if (past > 0) inside = null;
+        }
         // Seen far behind the court, and the path does not prove it: from behind that is a ball lost at the net's white tape and found again later.
         if (!tapped && first && a.placedFor && !first.placed && !first.was && hitterNear && court.y > COURT_LENGTH + OUT_M) inside = null;
       }

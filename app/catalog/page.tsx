@@ -11,8 +11,8 @@ export default function PublicCatalogPage() {
           style={{
             padding: 20,
             borderRadius: 14,
-            background: 'rgba(15, 15, 18, 0.65)',
-            border: '1px solid rgba(255,255,255,0.12)',
+            background: 'var(--cl-bg-panel)',
+            border: '1px solid var(--cl-border)',
           }}
         >
           <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, opacity: 0.68 }}>

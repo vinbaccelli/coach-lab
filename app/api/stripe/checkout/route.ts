@@ -5,6 +5,7 @@ import { isValidPlanId, getPlan, type BillingCycle } from '@/lib/plans';
 import { priceMismatch } from '@/lib/billing/checkoutGuard';
 import { checkoutTaxParams } from '@/lib/billing/taxConfig';
 import { promoCodesAllowed } from '@/lib/billing/promoCodes';
+import { billingAccess, type SubscriptionSnapshot } from '@/lib/entitlements';
 
 /**
  * Start a Stripe Checkout for one plan and cycle. FAILS CLOSED:
@@ -22,7 +23,7 @@ export async function POST(req: Request) {
   const session = await getRouteSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const body = (await req.json().catch(() => ({}))) as { plan?: string; cycle?: string };
+  const body = ((await req.json().catch(() => null)) ?? {}) as { plan?: string; cycle?: string };
   const planId = body.plan;
   if (!isValidPlanId(planId)) {
     return NextResponse.json({ error: 'Invalid plan' }, { status: 400 });
@@ -54,14 +55,21 @@ export async function POST(req: Request) {
     // first checkout, so later checkouts and the portal share one customer
     // (and its saved name, address and tax ID). First checkout: Stripe creates
     // the Customer from the email and the details typed at checkout.
-    const { data: subRow } = await session.supabase
+    const { data: subRow, error: subError } = await session.supabase
       .from('subscriptions')
-      .select('stripe_customer_id')
+      .select('stripe_customer_id, status, tier')
       .eq('user_id', session.userId)
-      .maybeSingle<{ stripe_customer_id: string | null }>();
+      .maybeSingle<SubscriptionSnapshot & { stripe_customer_id: string | null }>();
+    if (subError) return NextResponse.json({ error: 'Your account could not be read. Please try again — you have not been charged.' }, { status: 503 });
+    // One subscription per coach. A second one would be charged on top of the first, and the first one's later events
+    // would take the new plan away again (docs/KNOWN_ISSUES.md 166). Plan changes are made in the Stripe portal.
+    const current = billingAccess(subRow).plan;
+    if (current && subRow?.stripe_customer_id) {
+      return NextResponse.json({ error: `You already have the ${getPlan(current)?.name ?? current} plan. To change it, open Account & billing and choose “Manage billing”. Nothing was charged.`, manageUrl: '/billing' }, { status: 409 });
+    }
     const existingCustomer = subRow?.stripe_customer_id ?? null;
 
-    const origin = req.headers.get('origin') ?? 'http://localhost:3000';
+    const origin = req.headers.get('origin') ?? new URL(req.url).origin;
     const checkout = await stripe.checkout.sessions.create({
       mode: 'subscription',
       ...(existingCustomer ? { customer: existingCustomer } : { customer_email: session.email ?? undefined }),

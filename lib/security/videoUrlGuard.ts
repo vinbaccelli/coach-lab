@@ -73,9 +73,12 @@ export type UrlGuardResult = UrlGuardSuccess | UrlGuardFailure;
 
 const deny = (status: number, error: string): UrlGuardFailure => ({ ok: false, status, error });
 
-/** Strip brackets from an IPv6 literal host, lowercase everything else. */
+/**
+ * Strip brackets from an IPv6 literal host, lowercase everything else. A final dot is the same name written in full
+ * ("localhost."): kept, it slips past every name check below.
+ */
 function normalizeHost(hostname: string): string {
-  return hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '');
 }
 
 /**
@@ -98,29 +101,10 @@ export function isBlockedHost(hostnameRaw: string): boolean {
     host === 'metadata.google.internal'
   ) return true;
 
-  // IPv6 literals: loopback, unspecified, ULA (fc00::/7), link-local (fe80::/10).
-  if (host.includes(':')) {
-    if (host === '::1' || host === '::') return true;
-    if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
-    if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
-    // IPv4-mapped IPv6 — re-check the embedded v4.
-    //
-    // TWO FORMS, and the second is the one that matters: `new URL()` NORMALIZES
-    // `[::ffff:10.0.0.1]` to `[::ffff:a00:1]`, so a dotted-quad match alone
-    // silently lets every private address through in hex. Caught by the guard
-    // test suite, which is exactly why that suite exists.
-    const mappedDotted = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-    if (mappedDotted) return isBlockedHost(mappedDotted[1]);
-
-    const mappedHex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (mappedHex) {
-      const hi = parseInt(mappedHex[1], 16);
-      const lo = parseInt(mappedHex[2], 16);
-      const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-      return isBlockedHost(v4);
-    }
-    return false;
-  }
+  // IPv6 literals are all refused. No video host is ever given as a bare IPv6 address, and several forms carry a
+  // private IPv4 address inside (`new URL()` even rewrites `[::ffff:10.0.0.1]` to `[::ffff:a00:1]`; also `::7f00:1`,
+  // 64:ff9b::/96, 2002::/16), so refusing them all is safer than listing them. tests/videoProxy.test.ts
+  if (host.includes(':')) return true;
 
   // IPv4 literals.
   const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -189,4 +173,18 @@ export function guardVideoUrl(raw: string | null | undefined): UrlGuardResult {
   if (!strict && VIDEO_FILE_RE.test(url.pathname)) return { ok: true, url };
 
   return deny(403, 'URL host is not allowed');
+}
+
+/**
+ * The Content-Type the proxy answers with, or null when the other server did not send a film.
+ *
+ * Passing the other server's type on as it is made its web pages open on OUR address, with our visitors' session
+ * (docs/KNOWN_ISSUES.md 160). Video and audio types are kept; storage servers that only say "some bytes" (or nothing)
+ * are served as video; text, pictures, scripts and documents are refused.
+ */
+export function proxiedMediaType(upstreamType: string | null): string | null {
+  const type = (upstreamType ?? '').split(';')[0].trim().toLowerCase();
+  if (/^(video|audio)\/[a-z0-9][a-z0-9.+-]*$/.test(type)) return type;
+  if (!type || /^(application|binary)\/(octet-stream|mp4|x-mp4|ogg|force-download|x-download|download)$/.test(type)) return 'video/mp4';
+  return null;
 }

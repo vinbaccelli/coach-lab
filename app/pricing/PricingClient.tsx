@@ -80,6 +80,20 @@ export default function PricingClient({ prices }: { prices: PlanPrices }) {
     const q = new URLSearchParams(window.location.search);
     const required = q.get('required');
     const feature = q.get('feature');
+    if (required && q.get('subscribed') === '1') {
+      // Just paid: the plan is switched on by Stripe's message, usually within seconds (docs/KNOWN_ISSUES.md 166).
+      setRequiredNotice('Thank you! Your plan is being switched on. This page opens your analysis by itself in a moment — do not pay again.');
+      let tries = 0, timer: ReturnType<typeof setTimeout>;
+      const look = async () => {
+        const sub = await fetch('/api/stripe/subscription', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { plan?: string | null } | null;
+        if (sub?.plan) { window.location.replace('/analysis'); return; }
+        tries += 1;
+        if (tries >= 40) { setRequiredNotice('Your plan is not active yet. If you finished the payment, wait a few minutes and open Video Analysis again. Do not pay twice; contact us if it stays like this.'); return; }
+        timer = setTimeout(() => void look(), 3000);
+      };
+      void look();
+      return () => clearTimeout(timer);
+    }
     if (required === '1') {
       setRequiredNotice('Video Analysis requires an active plan — pick one below to unlock it.');
     } else if (required && feature && feature in FEATURES) {

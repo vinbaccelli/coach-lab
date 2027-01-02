@@ -3,6 +3,9 @@ import { getRouteSession } from '@/lib/auth/routeSession';
 import { getEntitlement, requireFeature } from '@/lib/entitlements.server';
 import { playerLimit, PLAYER_LIMIT_MESSAGE } from '@/lib/players/limits';
 import { defaultTechnicalSheet } from '@/lib/players/technicalSheet';
+import { BAD_REQUEST_BODY, readJsonObject } from '@/lib/api/readJson';
+import { cleanPlayerInput } from '@/lib/players/playerInput';
+import { dbFailure } from '@/lib/players/routeKit';
 
 export async function GET() {
   const session = await getRouteSession();
@@ -37,18 +40,10 @@ export async function POST(req: Request) {
     console.error('[players] limit check failed, allowing:', e instanceof Error ? e.message : e);
   }
 
-  const body = (await req.json()) as {
-    display_name?: string;
-    photo_url?: string | null;
-    date_of_birth?: string | null;
-    nationality?: string | null;
-    playing_hand?: string | null;
-    notes?: string | null;
-  };
-
-  if (!body.display_name?.trim()) {
-    return NextResponse.json({ error: 'display_name is required' }, { status: 400 });
-  }
+  const body = await readJsonObject(req);
+  if (!body) return NextResponse.json({ error: BAD_REQUEST_BODY }, { status: 400 });
+  const input = cleanPlayerInput(body, 'create');
+  if (!input.ok) return NextResponse.json({ error: input.error }, { status: 400 });
 
   // New players start with the standard tracking rows (Forehand, Backhand, Serve, Volley, Footwork).
   // Everything else is added per player, so a coach's earlier template no longer applies.
@@ -57,17 +52,13 @@ export async function POST(req: Request) {
     .from('players')
     .insert({
       coach_id: session.userId,
-      display_name: body.display_name.trim(),
-      photo_url: body.photo_url ?? null,
-      date_of_birth: body.date_of_birth ?? null,
-      nationality: body.nationality ?? null,
-      playing_hand: body.playing_hand ?? 'unknown',
-      notes: body.notes ?? null,
+      playing_hand: 'unknown',
+      ...input.fields,
       technical_sheet: defaultTechnicalSheet(),
     })
     .select('*')
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ player: data });
 }

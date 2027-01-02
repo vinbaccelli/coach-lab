@@ -8,7 +8,8 @@
  * ORDER (safest first):
  *   1. Look the player up through the coach's own session client (RLS): not theirs → 404.
  *   2. The typed name must match (trimmed, case-insensitive) → else 400, nothing touched.
- *   3. READ everything that is needed later (Drive ids, Storage paths) BEFORE deleting rows.
+ *   3. READ everything that is needed later (Drive ids, Storage paths) BEFORE deleting rows: the
+ *      pictures the rows point at, and whatever else lies in the player's own Storage folder.
  *   4. Delete the database rows (entries and sessions go with the player: ON DELETE CASCADE).
  *      If this fails, STOP: nothing else is touched, the error is returned.
  *   5. Move the Drive folder (and the two Docs) to the Drive trash: best effort, never permanent.
@@ -18,6 +19,8 @@
  * Not plan-gated (the route does not call requireFeature): a coach who stopped paying must
  * still be able to delete their players.
  */
+
+import { isMissingTable } from '@/lib/db/missingTable';
 
 export interface PlayerRow {
   id: string;
@@ -36,6 +39,8 @@ export interface PlayerDeleteStore {
   listSessionAssets(playerId: string): Promise<Array<{ artifacts?: unknown; video_ref?: unknown }>>;
   /** `screenshots` values of the coach's OTHER players' entries (their images must survive). */
   listOtherEntryScreenshots(playerId: string): Promise<unknown[]>;
+  /** Addresses of the player's other pictures: profile photo, timeline pictures, meal photos. */
+  listPlayerPictures?(playerId: string): Promise<unknown[]>;
   /** Deletes the player row (entries and sessions cascade). `deleted` is false when no row went. */
   deletePlayerRow(id: string): Promise<{ error: string | null; deleted: boolean }>;
 }
@@ -49,6 +54,8 @@ export interface DeletePlayerDeps {
   trashDriveItem(fileId: string): Promise<void>;
   /** Remove objects from the `player-assets` bucket; throws on failure. */
   removeStorageObjects(paths: string[]): Promise<void>;
+  /** Every object in one folder of the `player-assets` bucket, subfolders included; throws on failure. */
+  listStorageFolder?(folder: string): Promise<string[]>;
 }
 
 export type DriveOutcome =
@@ -119,7 +126,8 @@ function urlList(value: unknown): unknown[] {
 
 /**
  * The player's objects in `player-assets`: session artifacts / video (`storagePath`) and the
- * Supabase copies of entry screenshots (those are NOT under the player's folder). Only paths
+ * Supabase copies of entry screenshots (those are NOT under the player's folder), and the profile,
+ * timeline and meal pictures. Only paths
  * inside the coach's own folder, and never one another player's entry still points at.
  */
 export function collectStoragePaths(
@@ -127,12 +135,14 @@ export function collectStoragePaths(
   entryScreenshots: unknown[],
   sessionAssets: Array<{ artifacts?: unknown; video_ref?: unknown }>,
   otherEntryScreenshots: unknown[],
+  playerPictures: unknown[] = [],
 ): string[] {
   const found = new Set<string>();
   const add = (p: unknown) => {
     if (typeof p === 'string' && p.startsWith(`${coachId}/`) && !p.includes('..')) found.add(p);
   };
   for (const shots of entryScreenshots) for (const u of urlList(shots)) add(storagePathFromUrl(u));
+  for (const u of playerPictures) add(storagePathFromUrl(u));
   for (const s of sessionAssets) {
     for (const a of urlList(s.artifacts)) add((a as { storagePath?: unknown } | null)?.storagePath);
     add((s.video_ref as { storagePath?: unknown } | null)?.storagePath);
@@ -188,13 +198,25 @@ export async function deletePlayer(
 
   // Everything that is needed later is read BEFORE the rows are gone.
   let storagePaths: string[];
+  // The folder is a safety net for files no row points at any more; not being able to read it never blocks the delete.
+  let folderError: string | null = null;
   try {
-    const [own, sessions, others] = await Promise.all([
+    const folder = `${deps.coachId}/${player.id}`;
+    const [own, sessions, others, pictures, inFolder] = await Promise.all([
       store.listEntryScreenshots(player.id),
       store.listSessionAssets(player.id),
       store.listOtherEntryScreenshots(player.id),
+      store.listPlayerPictures?.(player.id) ?? [],
+      (deps.listStorageFolder?.(folder) ?? Promise.resolve([])).catch((e) => {
+        folderError = errText(e, 'the picture folder could not be read');
+        return [] as string[];
+      }),
     ]);
-    storagePaths = collectStoragePaths(deps.coachId, own, sessions, others);
+    const still = new Set(others.flatMap(urlList).map(storagePathFromUrl));
+    storagePaths = [...new Set([
+      ...collectStoragePaths(deps.coachId, own, sessions, others, pictures),
+      ...inFolder.filter((p) => p.startsWith(`${folder}/`) && !p.includes('..') && !still.has(p)),
+    ])];
   } catch (e) {
     return {
       status: 500,
@@ -240,11 +262,13 @@ export async function deletePlayer(
   // Storage: best effort.
   let storage: StorageOutcome;
   if (storagePaths.length === 0) {
-    storage = { status: 'none' };
+    storage = folderError ? { status: 'failed', reason: folderError, count: 0 } : { status: 'none' };
   } else {
     try {
       for (let i = 0; i < storagePaths.length; i += 100) await deps.removeStorageObjects(storagePaths.slice(i, i + 100));
-      storage = { status: 'removed', count: storagePaths.length };
+      storage = folderError
+        ? { status: 'failed', reason: folderError, count: storagePaths.length }
+        : { status: 'removed', count: storagePaths.length };
     } catch (e) {
       storage = { status: 'failed', reason: errText(e, 'Storage refused'), count: storagePaths.length };
     }
@@ -293,10 +317,46 @@ export function supabaseDeleteStore(supabase: {
       if (error) throw new Error(error.message);
       return ((data ?? []) as Array<{ screenshots: unknown }>).map((r) => r.screenshots);
     },
+    async listPlayerPictures(playerId) {
+      // The timeline and meal tables came later: a database without them simply has no such pictures.
+      const column = async (table: string, col: string, idCol: string) => {
+        const { data, error } = await supabase.from(table).select(col).eq(idCol, playerId).not(col, 'is', null);
+        if (error && !isMissingTable(error)) throw new Error(error.message);
+        return ((data ?? []) as Array<Record<string, unknown>>).map((r) => r[col]);
+      };
+      return (await Promise.all([
+        column('players', 'photo_url', 'id'),
+        column('player_timeline_items', 'media_url', 'player_id'),
+        column('player_meal_logs', 'photo_url', 'player_id'),
+      ])).flat();
+    },
     async deletePlayerRow(id) {
       const { data, error } = await supabase.from('players').delete().eq('id', id).select('id');
       if (error) return { error: error.message as string, deleted: false };
       return { error: null, deleted: Array.isArray(data) && data.length > 0 };
     },
   };
+}
+
+/** Every object under a folder of a bucket (Storage lists one level at a time, 1,000 names a page). */
+export async function listStorageObjects(
+  bucket: { list: (path: string, opts: { limit: number; offset: number }) => Promise<{ data: Array<{ name: string; id?: string | null }> | null; error: { message: string } | null }> },
+  folder: string,
+  depth = 4,
+): Promise<string[]> {
+  const files: string[] = [];
+  const folders: string[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await bucket.list(folder, { limit: 1000, offset });
+    if (error) throw new Error(error.message);
+    for (const o of data ?? []) (o.id ? files : folders).push(`${folder}/${o.name}`);
+    if ((data ?? []).length < 1000) break;
+  }
+  if (depth > 1) {
+    for (let i = 0; i < folders.length; i += 10) {
+      const inside = await Promise.all(folders.slice(i, i + 10).map((f) => listStorageObjects(bucket, f, depth - 1)));
+      files.push(...inside.flat());
+    }
+  }
+  return files;
 }

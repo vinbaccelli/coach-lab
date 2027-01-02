@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { google } from 'googleapis';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
+import { readJsonObject } from '@/lib/api/readJson';
 
 export const runtime = 'nodejs';
 
@@ -17,8 +18,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const { title, body }: { title?: string; body?: string } = await req.json();
-  if (!body?.trim()) return NextResponse.json({ error: 'body is required' }, { status: 400 });
+  const { title, body } = (await readJsonObject<{ title: string; body: string }>(req)) ?? {};
+  if (typeof body !== 'string' || !body.trim()) return NextResponse.json({ error: 'body is required' }, { status: 400 });
 
   const oauth2 = new google.auth.OAuth2();
   oauth2.setCredentials({ access_token: session.googleAccessToken });

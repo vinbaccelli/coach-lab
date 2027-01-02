@@ -83,14 +83,14 @@ export default function PlayerShareCard({ playerId, canEdit }: { playerId: strin
     <div style={{ background: 'rgba(250, 249, 247, 0.96)', border: '1px solid var(--cl-border)', borderRadius: 16, padding: 18, color: 'var(--cl-text-primary)', marginBottom: 18 }}>
       <h2 style={{ margin: 0, fontSize: 15, fontWeight: 800, letterSpacing: '-0.02em' }}>Share with the player</h2>
       <p style={{ margin: '4px 0 12px', fontSize: 12, color: 'var(--cl-text-secondary)' }}>
-        One link for this profile. The player opens it with no sign-in and sees the profile fields, progress graphs and timeline (not your private notes or reports). Every filled-in profile field is visible, so remove any field you do not want them to see (for example a contact).
+        One link for this profile. The player opens it with no sign-in and sees the profile fields, progress graphs, timeline and match reports (not your coach notes or technical reports). Every filled-in profile field is visible, so remove any field you do not want them to see (for example a contact).
       </p>
       {err ? <p style={{ color: 'var(--cl-destructive-text)', fontSize: 12 }}>{err}</p> : null}
       {!loaded ? <p style={{ fontSize: 12 }}>Loading…</p> : (
         <div style={{ display: 'grid', gap: 10 }}>
           <label style={{ fontSize: 12 }}>
             What can the player do?
-            <select value={mode} onChange={(e) => { const m = e.target.value as 'view' | 'edit'; setMode(m); setPerms((p) => ({ ...p, add: defaultPermissions(m).add })); }} disabled={!canEdit} style={{ ...inp, display: 'block', marginTop: 4 }}>
+            <select value={mode} onChange={(e) => { const m = e.target.value as 'view' | 'edit'; setMode(m); setPerms((p) => ({ ...p, add: defaultPermissions(m).add })); }} disabled={!canEdit} style={{ ...inp, display: 'block', marginTop: 4, width: '100%', maxWidth: 460, boxSizing: 'border-box' }}>
               <option value="view">View only</option>
               <option value="edit">View and add (entries, meals, comments, pictures, videos)</option>
             </select>

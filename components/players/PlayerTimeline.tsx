@@ -95,7 +95,7 @@ export default function PlayerTimeline({ playerId, playerName, canEdit, order, o
   }, [playerId]);
   const remove = async (item: HistoryItem) => {
     const res = await fetch(`/api/players/${playerId}/timeline?itemId=${encodeURIComponent(item.deletableId ?? '')}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Could not delete');
+    if (!res.ok && res.status !== 404) throw new Error('Could not delete'); // 404: already deleted, in another tab
   };
 
   return (

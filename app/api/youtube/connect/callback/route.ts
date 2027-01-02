@@ -4,6 +4,7 @@ import { getRouteSession } from '@/lib/auth/routeSession';
 import { storeYouTubeConnection } from '@/lib/youtube/connection';
 import {
   YOUTUBE_STATE_COOKIE,
+  oauthErrorText,
   popupResultHtml,
   requestOrigin,
   youtubeOAuthCredentials,
@@ -37,12 +38,7 @@ export async function GET(req: Request) {
   const oauthError = url.searchParams.get('error');
 
   // The coach pressed Cancel on the consent screen, or Google refused.
-  if (oauthError) {
-    return done(req, {
-      ok: false,
-      error: oauthError === 'access_denied' ? 'Authorization was cancelled.' : oauthError,
-    });
-  }
+  if (oauthError) return done(req, { ok: false, error: oauthErrorText(oauthError) });
 
   // ── CSRF: the nonce must come back exactly as it went out ────────────────
   const cookieState = req.headers

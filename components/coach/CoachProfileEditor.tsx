@@ -85,6 +85,9 @@ export default function CoachProfileEditor() {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
 
   const [loading, setLoading] = useState(true);
+  /* The saved page could not be read. The editor must not open then: it would be empty, and saving would empty the page. */
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -112,8 +115,10 @@ export default function CoachProfileEditor() {
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
 
   useEffect(() => {
+    setLoading(true);
+    setLoadFailed(false);
     fetch('/api/coach-profile')
-      .then(r => r.json())
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then(d => {
         if (d.profile) {
           setSlug(d.profile.slug ?? '');
@@ -139,8 +144,8 @@ export default function CoachProfileEditor() {
         }
         setLoading(false);
       })
-      .catch(() => setLoading(false));
-  }, []);
+      .catch(() => { setLoadFailed(true); setLoading(false); });
+  }, [loadTry]);
 
   /**
    * Upload the cropped avatar.
@@ -252,6 +257,19 @@ export default function CoachProfileEditor() {
 
   if (loading) {
     return <div style={{ padding: 20, textAlign: 'center', opacity: 0.5, fontSize: 14 }}>Loading profile…</div>;
+  }
+  if (loadFailed) {
+    return (
+      <div role="alert" style={{ padding: 20, textAlign: 'center', fontSize: 14, color: 'var(--cl-text-secondary)' }}>
+        <p style={{ margin: '0 0 12px' }}>Your saved page could not be loaded. Nothing was changed.</p>
+        <button
+          type="button" onClick={() => setLoadTry(n => n + 1)}
+          style={{ minHeight: 44, padding: '0 16px', borderRadius: 10, border: '1px solid var(--cl-border)', background: 'var(--cl-bg-panel)', color: 'var(--cl-text-primary)', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+        >
+          Try again
+        </button>
+      </div>
+    );
   }
 
   return (

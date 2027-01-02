@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { getRouteSession } from '@/lib/auth/routeSession';
 import { resolveYoutubeWatchUrl } from '@/lib/youtubeResolve';
 
 export const runtime = 'nodejs';
@@ -9,6 +10,7 @@ export const maxDuration = 60;
  * GET JSON resolver (curl / manual checks). Prefer {@link resolveYoutubeForAnalysis} from the UI.
  */
 export async function GET(req: Request) {
+  if (!(await getRouteSession())) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   const { searchParams } = new URL(req.url);
   const target = searchParams.get('url')?.trim() ?? '';
   const debug = searchParams.get('debug') === '1';

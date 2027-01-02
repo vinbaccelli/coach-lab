@@ -3,6 +3,7 @@ import { google } from 'googleapis';
 import type { docs_v1 } from 'googleapis';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
+import { BAD_REQUEST_BODY, readJsonObject } from '@/lib/api/readJson';
 import { reportsFolderChain } from '@/lib/google/drive';
 import { ensurePlayerDoc, insertSessionAtTop, type PlayerDocRow } from '@/lib/google/playerDocs';
 
@@ -51,7 +52,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const payload = (await req.json()) as ReportPayload;
+  const payload = (await readJsonObject<ReportPayload>(req)) as ReportPayload | null;
+  if (!payload) return NextResponse.json({ error: BAD_REQUEST_BODY }, { status: 400 });
   const sections = payload.sections ?? [];
   const title = payload.title?.trim() || 'AngleMotion — Coaching Report';
 

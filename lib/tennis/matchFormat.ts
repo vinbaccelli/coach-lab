@@ -4,7 +4,7 @@ import type { Side } from '@/lib/tennis/gameScore';
 
 export type MatchFormatConfig = {
   bestOf: 1 | 3 | 5;
-  gamesPerSet: 6 | 4;
+  gamesPerSet: 8 | 6 | 4;
   tiebreakAtDeadlock: boolean;
   tiebreakTarget: 7 | 10;
   finalSetRule: 'standard' | 'no_tb' | 'super_tb';
@@ -46,6 +46,19 @@ export function defaultMatchFormat(): MatchFormatConfig {
   };
 }
 
+/** The ready-made formats of the manual recorder. */
+export const MATCH_PRESETS: { label: string; sub: string; cfg: MatchFormatConfig }[] = [
+  { label: '1 Set', sub: '6 games · TB to 7', cfg: { bestOf: 1, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: false } },
+  { label: '1 Set No-Ad', sub: '6 games · TB to 7 · no deuce', cfg: { bestOf: 1, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: true } },
+  { label: '2 Sets + Supertiebreak', sub: 'Best of 3 · 3rd set = 10-pt TB', cfg: { bestOf: 3, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'super_tb', noAd: false } },
+  { label: 'Best of 3', sub: '6 games · TB to 7', cfg: { bestOf: 3, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: false } },
+  { label: 'Best of 3 No-Ad', sub: '6 games · TB to 7 · no deuce', cfg: { bestOf: 3, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: true } },
+  { label: 'Best of 5', sub: '6 games · TB to 7 · final set advantage', cfg: { bestOf: 5, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'no_tb', noAd: false } },
+  { label: 'Pro Set (8 games)', sub: 'First to 8 · TB to 7 at 8-8', cfg: { bestOf: 1, gamesPerSet: 8, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: false } },
+  { label: 'Short Set (4 games)', sub: '4 games · TB to 7', cfg: { bestOf: 1, gamesPerSet: 4, tiebreakAtDeadlock: true, tiebreakTarget: 7, finalSetRule: 'standard', noAd: false } },
+  { label: 'Match Tiebreak Only', sub: 'Single supertiebreak to 10', cfg: { bestOf: 1, gamesPerSet: 6, tiebreakAtDeadlock: true, tiebreakTarget: 10, finalSetRule: 'super_tb', noAd: false } },
+];
+
 function setsWon(board: FormattedBoard, side: 0 | 1): number {
   let w = 0;
   for (const [a, b] of board.sets) {
@@ -83,9 +96,18 @@ function isDecidingSet(board: FormattedBoard, cfg: MatchFormatConfig): boolean {
 }
 
 function deadlockGames(cfg: MatchFormatConfig, g: [number, number]): boolean {
-  if (!cfg.tiebreakAtDeadlock) return false;
-  const t = cfg.gamesPerSet;
-  return (t === 6 && g[0] === 6 && g[1] === 6) || (t === 4 && g[0] === 4 && g[1] === 4);
+  return cfg.tiebreakAtDeadlock && g[0] === cfg.gamesPerSet && g[1] === cfg.gamesPerSet;
+}
+
+/**
+ * A new set begins: with the "super tiebreak" last-set rule the deciding set IS the tiebreak to 10, not a set of games
+ * that reaches it at 6-6. In a best of 1 that is the whole match ("Match Tiebreak Only").
+ */
+export function openSet(board: FormattedBoard, cfg: MatchFormatConfig): FormattedBoard {
+  const untouched = board.games[0] + board.games[1] + board.ip + board.io === 0;
+  return cfg.finalSetRule === 'super_tb' && untouched && board.phase === 'regular' && isDecidingSet(board, cfg)
+    ? { ...board, phase: 'supertiebreak', tbIp: 0, tbIo: 0 }
+    : board;
 }
 
 function tbWon(a: number, b: number, target: number): boolean {
@@ -111,9 +133,8 @@ function appendSet(board: FormattedBoard, ga: number, gb: number): FormattedBoar
 function completeSetFromGames(board: FormattedBoard, cfg: MatchFormatConfig): FormattedBoard {
   const ga = board.games[0];
   const gb = board.games[1];
-  let nb = appendSet(board, ga, gb);
-  if (matchOver(nb, cfg)) return nb;
-  return nb;
+  const nb = appendSet(board, ga, gb);
+  return matchOver(nb, cfg) ? nb : openSet(nb, cfg);
 }
 
 export function applyFormattedPoint(
@@ -123,6 +144,7 @@ export function applyFormattedPoint(
 ): FormattedBoard {
   if (matchOver(prev, cfg)) return prev;
 
+  prev = openSet(prev, cfg);
   const b: FormattedBoard = {
     sets: [...prev.sets.map((x) => [...x] as [number, number])],
     games: [...prev.games] as [number, number],
@@ -173,13 +195,7 @@ export function applyFormattedPoint(
   if (wi === 0) ip += 1;
   else io += 1;
 
-  if (cfg.noAd && ip >= 3 && io >= 3) {
-    const nb = { ...b, ip: 0, io: 0, games: [...b.games] as [number, number] };
-    if (wi === 0) nb.games[0] += 1;
-    else nb.games[1] += 1;
-    return afterGameWon(nb, cfg);
-  }
-
+  // No-ad: 40-40 is a score like any other, and the NEXT point decides (4 points, one ahead).
   const winRegular = (a: number, o: number) => {
     if (cfg.noAd) return a >= 4 && a > o;
     return a >= 4 && a - o >= 2;
@@ -201,19 +217,11 @@ export function applyFormattedPoint(
 
 function afterGameWon(b: FormattedBoard, cfg: MatchFormatConfig): FormattedBoard {
   const g = b.games;
-  if (deadlockGames(cfg, g)) {
-    const deciding = isDecidingSet(b, cfg);
+  const deciding = isDecidingSet(b, cfg);
+  // "Advantage set": the deciding set has no tiebreak and is played on until somebody leads by two games.
+  if (deadlockGames(cfg, g) && !(deciding && cfg.finalSetRule === 'no_tb')) {
     if (deciding && cfg.finalSetRule === 'super_tb') {
       return { ...b, phase: 'supertiebreak', tbIp: 0, tbIo: 0, ip: 0, io: 0 };
-    }
-    if (deciding && cfg.finalSetRule === 'no_tb') {
-      const gt = cfg.gamesPerSet;
-      const ga = g[0];
-      const gb = g[1];
-      if ((ga >= gt && ga - gb >= 2) || (gb >= gt && gb - ga >= 2)) {
-        return completeSetFromGames(b, cfg);
-      }
-      return { ...b, phase: 'tiebreak', tbIp: 0, tbIo: 0, ip: 0, io: 0 };
     }
     return { ...b, phase: 'tiebreak', tbIp: 0, tbIo: 0, ip: 0, io: 0 };
   }

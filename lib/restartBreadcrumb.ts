@@ -29,6 +29,8 @@ export interface Trail {
   lastError: { msg: string; at: number; kind: 'error' | 'rejection' } | null;
   /** The last thing the page said it was doing (`recordStage`), e.g. "Auto-detect: SAM frame 2/5". */
   stage?: string | null;
+  /** The coach left by a link inside the app; the document lived on. */
+  left?: boolean;
 }
 
 export type RestartReason = 'killed' | 'script-error' | 'reload';
@@ -52,7 +54,7 @@ export function readTrail(storage: TrailStorage | null): Trail | null {
     const t = JSON.parse(raw) as Partial<Trail>;
     if (t.state !== 'running' && t.state !== 'hidden' && t.state !== 'leaving') return null;
     if (typeof t.at !== 'number') return null;
-    return { state: t.state, at: t.at, lastError: t.lastError ?? null, stage: typeof t.stage === 'string' ? t.stage : null };
+    return { state: t.state, at: t.at, lastError: t.lastError ?? null, stage: typeof t.stage === 'string' ? t.stage : null, ...(t.left ? { left: true } : {}) };
   } catch {
     return null;
   }
@@ -67,7 +69,7 @@ export function writeTrail(storage: TrailStorage | null, t: Trail): void {
  * `navType` is the navigation type of THIS load ('navigate' | 'reload' | 'back_forward' …).
  */
 export function classifyRestart(prev: Trail | null, navType: string | undefined): RestartVerdict | null {
-  if (!prev) return null;
+  if (!prev || prev.left) return null;
   const blamed = prev.lastError && prev.at - prev.lastError.at <= ERROR_BLAME_WINDOW_MS ? prev.lastError : null;
   const where = prev.stage ? ` Last step: ${prev.stage}.` : '';
   const scriptError = (e: NonNullable<Trail['lastError']>): RestartVerdict => ({
@@ -182,6 +184,8 @@ export function installRestartBreadcrumb(env: BreadcrumbEnv): { verdict: Restart
       env.win.removeEventListener('stro:opening-editor', onOpening);
       env.win.removeEventListener('stro:first-layers-drawn', onDrawn);
       activeStage = null;
+      // Left by a link inside the app: no `pagehide` comes, the document lives on. Without this the next visit said "killed by the phone".
+      writeTrail(env.storage, { ...trail, left: true });
     },
   };
 }

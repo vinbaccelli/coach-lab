@@ -21,7 +21,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
   const sp = new URL(req.url).searchParams;
   const limit = Math.min(100, Math.max(1, Number(sp.get('limit')) || 30));
   const out = await loadHistory(db, {
-    viewer: 'link', playerId: share.player_id, filter: parseFilter(sp), cursor: parseCursor(sp.get('before')), limit,
+    viewer: 'link', playerId: share.player_id, coachId: share.coach_id, filter: parseFilter(sp), cursor: parseCursor(sp.get('before')), limit,
     sections: sectionsForLink(share.perms),
   });
   if (out.error) return NextResponse.json({ error: 'Could not load' }, { status: 500, headers: NO_STORE });

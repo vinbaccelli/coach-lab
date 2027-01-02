@@ -185,3 +185,16 @@ test('page: the breadcrumb and the toolbar overlay are phone-gated; off a phone 
   assert.match(src, /transition: railOverlay \? 'none' : 'width 200ms ease',/);
   assert.match(src, /overflow: railOverlay \? 'visible' : 'hidden',/);
 });
+
+test('leaving the page by a link and coming back is not a restart, also after the document was once reloaded', () => {
+  for (const navType of ['navigate', 'reload']) {
+    const kept = new Map<string, string>();
+    const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); } };
+    const env = { win: new EventTarget() as unknown as Window, doc: Object.assign(new EventTarget(), { visibilityState: 'visible' }) as unknown as Document, storage, navType };
+    installRestartBreadcrumb(env).dispose();
+    const second = installRestartBreadcrumb(env);
+    assert.equal(second.verdict, null);
+    // The page really ended without a word: still said.
+    assert.equal(installRestartBreadcrumb(env).verdict?.reason, 'killed');
+  }
+});

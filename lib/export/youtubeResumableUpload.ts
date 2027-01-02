@@ -70,16 +70,22 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function finished(res: Response): Promise<ResumableUploadResult> {
+  const data = (await res.json().catch(() => ({}))) as { id?: string };
+  if (!data.id) return { ok: false, error: 'YouTube accepted the upload but returned no video id. Check your channel.' };
+  return { ok: true, videoId: data.id, url: `https://www.youtube.com/watch?v=${data.id}` };
+}
+
 /**
- * Ask Google how much of the file it has. Returns the next byte offset to send,
- * or -1 when the upload is in fact already complete.
+ * Ask Google how much of the file it has: the next byte offset to send, or the
+ * finished upload (its answer was lost; this one carries the video id again).
  */
-async function queryUploadOffset(uploadUrl: string, total: number): Promise<number> {
+async function queryUploadOffset(uploadUrl: string, total: number): Promise<number | ResumableUploadResult> {
   const res = await fetch(uploadUrl, {
     method: 'PUT',
     headers: { 'Content-Range': `bytes */${total}` },
   });
-  if (res.status === 200 || res.status === 201) return -1; // already done
+  if (res.status === 200 || res.status === 201) return finished(res);
   if (res.status === 308) {
     const range = res.headers.get('range');
     // No Range header means Google has stored nothing yet — start from zero.
@@ -87,7 +93,8 @@ async function queryUploadOffset(uploadUrl: string, total: number): Promise<numb
     const end = Number(range.split('-')[1]);
     return Number.isFinite(end) ? end + 1 : 0;
   }
-  throw new Error(`Upload session is no longer valid (${res.status}).`);
+  if (res.status >= 500 || res.status === 429) throw new Error(`YouTube returned ${res.status}`); // ask again later
+  return { ok: false, error: `The upload to YouTube ended (${res.status}). Try again.` };
 }
 
 /**
@@ -106,81 +113,60 @@ export async function uploadToResumableSession(
   // a bare "Failed to fetch"), which gets one clear message instead.
   let started = false;
 
+  // Failures in a row. After one, Google is asked how much it has before anything is sent: it may have stored part of the piece
+  // that appeared to fail. The piece is then cut again from THAT place (resending the old one with new numbers was refused).
+  let failures = 0;
   while (offset < total) {
-    const end = Math.min(offset + CHUNK_SIZE, total);
-    const chunk = blob.slice(offset, end);
-
-    let attempt = 0;
-    let sent = false;
-
-    while (!sent) {
-      try {
-        const res = await fetch(uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Range': `bytes ${offset}-${end - 1}/${total}` },
-          body: chunk,
-        });
-
-        started = true;
-        if (res.status === 200 || res.status === 201) {
-          onProgress?.(1);
-          const data = (await res.json().catch(() => ({}))) as { id?: string };
-          if (!data.id) return { ok: false, error: 'YouTube accepted the upload but returned no video id.' };
-          return { ok: true, videoId: data.id, url: `https://www.youtube.com/watch?v=${data.id}` };
+    try {
+      if (failures > 0) {
+        await sleep(Math.min(1000 * 2 ** (failures - 1), 16_000));
+        const at = await queryUploadOffset(uploadUrl, total);
+        if (typeof at !== 'number') {
+          if (at.ok) onProgress?.(1);
+          return !at.ok && !started ? { ok: false, error: YOUTUBE_UPLOAD_COULD_NOT_START } : at;
         }
-
-        if (res.status === 308) {
-          // Trust Google's Range over our own arithmetic: a chunk can be
-          // partially stored, and assuming otherwise corrupts the upload.
-          const range = res.headers.get('range');
-          const confirmedEnd = range ? Number(range.split('-')[1]) : NaN;
-          offset = Number.isFinite(confirmedEnd) ? confirmedEnd + 1 : end;
-          sent = true;
-          onProgress?.(offset / total);
-          break;
-        }
-
-        // Server-side trouble is worth retrying; anything else is fatal.
-        if (res.status >= 500) throw new Error(`YouTube returned ${res.status}`);
-        const detail = await res.text().catch(() => '');
-        if (isYouTubeQuotaError(detail)) return { ok: false, error: YOUTUBE_QUOTA_MESSAGE };
-        return {
-          ok: false,
-          error: `YouTube rejected the upload (${res.status}). ${detail.slice(0, 200)}`.trim(),
-        };
-      } catch (e) {
-        attempt += 1;
-        if (attempt > MAX_RETRIES_PER_CHUNK) {
-          if (!started) return { ok: false, error: YOUTUBE_UPLOAD_COULD_NOT_START };
-          return {
-            ok: false,
-            error: e instanceof Error ? e.message : 'The upload failed after several retries.',
-          };
-        }
-        await sleep(Math.min(1000 * 2 ** (attempt - 1), 16_000));
-        // Re-sync with Google before resending — it may have stored part of the
-        // chunk that appeared to fail, and resending from the wrong offset is
-        // exactly how a resumable upload ends up corrupt.
-        try {
-          const resumeAt = await queryUploadOffset(uploadUrl, total);
-          if (resumeAt === -1) {
-            // Completed on an attempt whose response we never saw.
-            onProgress?.(1);
-            return { ok: false, error: 'Upload finished but YouTube did not return the video id — check your channel.' };
-          }
-          offset = resumeAt;
-        } catch (probeErr) {
-          if (!started) return { ok: false, error: YOUTUBE_UPLOAD_COULD_NOT_START };
-          return {
-            ok: false,
-            error: probeErr instanceof Error ? probeErr.message : 'Lost the upload session.',
-          };
-        }
+        offset = at;
+      }
+      const end = Math.min(offset + CHUNK_SIZE, total);
+      const res = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Range': `bytes ${offset}-${end - 1}/${total}` },
+        body: blob.slice(offset, end),
+      });
+      started = true;
+      if (res.status === 200 || res.status === 201) {
+        onProgress?.(1);
+        return finished(res);
+      }
+      if (res.status === 308) {
+        // Trust Google's Range over our own arithmetic: a chunk can be
+        // partially stored, and assuming otherwise corrupts the upload.
+        const range = res.headers.get('range');
+        const confirmedEnd = range ? Number(range.split('-')[1]) : NaN;
+        offset = Number.isFinite(confirmedEnd) ? confirmedEnd + 1 : end;
+        failures = 0;
+        onProgress?.(offset / total);
+        continue;
+      }
+      // Server-side trouble is worth retrying; anything else is fatal.
+      if (res.status >= 500) throw new Error(`YouTube returned ${res.status}`);
+      const detail = await res.text().catch(() => '');
+      if (isYouTubeQuotaError(detail)) return { ok: false, error: YOUTUBE_QUOTA_MESSAGE };
+      return {
+        ok: false,
+        error: `YouTube rejected the upload (${res.status}). ${detail.slice(0, 200)}`.trim(),
+      };
+    } catch (e) {
+      failures += 1;
+      if (failures > MAX_RETRIES_PER_CHUNK) {
+        if (!started) return { ok: false, error: YOUTUBE_UPLOAD_COULD_NOT_START };
+        const text = e instanceof Error ? e.message : '';
+        return { ok: false, error: !text || e instanceof TypeError ? 'The connection was lost during the upload.' : text };
       }
     }
   }
 
-  // Ran past the end without a 200/201 — the final chunk's response was the
-  // completion signal and we should never get here.
-  return { ok: false, error: 'Upload ended without confirmation from YouTube.' };
+  // Everything is stored but no answer said so: ask once more, the answer carries the id.
+  const last = await queryUploadOffset(uploadUrl, total).catch(() => null);
+  return last && typeof last !== 'number' ? last : { ok: false, error: 'Upload ended without confirmation from YouTube.' };
 }

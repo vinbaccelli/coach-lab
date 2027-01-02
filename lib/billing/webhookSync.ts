@@ -1,4 +1,5 @@
 import type Stripe from 'stripe';
+import { billingAccess } from '@/lib/entitlements';
 import { getPlan, isValidPlanId, type PlanId } from '@/lib/plans';
 import {
   fiscalDraftFromCheckout, fiscalDraftFromInvoice, isFiscalSale, isOneOffSale, productTypeFor,
@@ -68,6 +69,8 @@ export interface SyncDeps {
   hasProcessedEvent(eventId: string): Promise<boolean>;
   recordEvent(eventId: string, type: string): Promise<void>;
   upsertSubscription(row: SubscriptionRow): Promise<void>;
+  /** The coach's stored subscription, so an ended one cannot replace a different one that is running. */
+  storedSubscription?(userId: string): Promise<Pick<SubscriptionRow, 'stripe_subscription_id' | 'status'> & { tier: string | null } | null>;
   /** Patch rows by subscription id (legacy rows with no userId metadata). Returns rows matched. */
   updateBySubscriptionId(subscriptionId: string, patch: Partial<SubscriptionRow>): Promise<number>;
   /** Insert unless a row for this Stripe invoice exists (never overwrites an issued one). */
@@ -144,16 +147,31 @@ export function subscriptionFields(sub: Stripe.Subscription, deps: SyncDeps): Om
   return fields;
 }
 
+type Synced = { sub: Stripe.Subscription; userId: string | null; /** Null: not an app plan. */ fields: Omit<SubscriptionRow, 'user_id'> | null };
+
 async function syncSubscription(
   subId: string,
   userIdHint: string | null,
   deps: SyncDeps,
   extra: Partial<SubscriptionRow> = {},
-): Promise<{ sub: Stripe.Subscription; userId: string | null; fields: Omit<SubscriptionRow, 'user_id'> }> {
+): Promise<Synced> {
   const sub = await deps.retrieveSubscription(subId);
   const userId = userIdHint ?? sub.metadata?.userId ?? null;
+  if (!userId && !resolveTier(sub, deps) && sub.status !== 'canceled' && sub.status !== 'incomplete_expired'
+    && (await deps.updateBySubscriptionId(sub.id, { status: sub.status })) === 0) {
+    // Sold on the same Stripe account but not one of the app's plans: no coach, no stored row, no plan price. There is
+    // nothing to sync and a retry cannot change that; its payment is still recorded by the caller.
+    deps.log('[stripe/webhook] subscription that is not an app plan:', sub.id);
+    return { sub, userId: null, fields: null };
+  }
   const fields = { ...subscriptionFields(sub, deps), ...extra };
   if (userId) {
+    const stored = await deps.storedSubscription?.(userId);
+    if (stored && stored.stripe_subscription_id !== sub.id && billingAccess(stored).plan && !billingAccess({ status: sub.status, tier: fields.tier ?? stored.tier }).plan) {
+      // The end of an OLD subscription must not switch off the one the coach has now.
+      deps.log('[stripe/webhook] ended subscription ignored, the coach has another running one:', sub.id);
+      return { sub, userId, fields };
+    }
     await deps.upsertSubscription({ user_id: userId, ...fields });
     return { sub, userId, fields };
   }
@@ -169,7 +187,7 @@ async function syncSubscription(
 /** invoice.paid with money taken: the fiscal record + the billing country. */
 async function recordPaidInvoice(
   invoice: Stripe.Invoice,
-  synced: { userId: string | null; fields: Omit<SubscriptionRow, 'user_id'> } | null,
+  synced: Omit<Synced, 'sub'> | null,
   deps: SyncDeps,
 ) {
   if (!isFiscalSale(invoice)) return;
@@ -178,8 +196,8 @@ async function recordPaidInvoice(
   const customer = fetched && !('deleted' in fetched && fetched.deleted) ? (fetched as Stripe.Customer) : null;
   const draft = fiscalDraftFromInvoice(invoice, customer, {
     userId: synced?.userId ?? null,
-    plan: synced?.fields.tier ?? null,
-    interval: synced?.fields.billing_interval ?? null,
+    plan: synced?.fields?.tier ?? null,
+    interval: synced?.fields?.billing_interval ?? null,
     now: deps.now(),
   });
   // The webhook payload doesn't carry invoice.payments: look the PaymentIntent

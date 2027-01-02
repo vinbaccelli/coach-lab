@@ -53,7 +53,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   const accessToken = await getYouTubeAccessToken(share.coach_id);
   if (!accessToken) return NextResponse.json({ error: 'Video upload is not available on this link right now. You can paste a YouTube link instead.' }, { status: 403, headers: NO_STORE });
 
-  const { data: p } = await db.from('players').select('display_name').eq('id', share.player_id).maybeSingle<{ display_name: string }>();
+  const { data: p } = await db.from('players').select('display_name').eq('id', share.player_id).eq('coach_id', share.coach_id).maybeSingle<{ display_name: string }>();
   // Record BEFORE asking Google: starting a session spends quota whether or not the video is finished.
   const rec = await db.from('share_video_sessions').insert({ share_id: share.id, coach_id: share.coach_id });
   if (rec.error) return NextResponse.json({ error: 'Video upload is not available right now.' }, { status: 503, headers: NO_STORE });

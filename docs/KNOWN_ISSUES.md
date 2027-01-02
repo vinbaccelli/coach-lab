@@ -3342,3 +3342,99 @@ The seven clay serves, SwingVision / before / now (km/h; brackets = worked out b
 Tests: `tests/realCamera.test.ts` (the old rule reads two of its three made-up serves 2.28 times too fast). Not checked: serves of another video, and a real phone.
 
 **Class of mistake.** Showing one answer when the picture allows many, instead of adding what the rules of the game already say.
+
+---
+
+# Full test round, 1 and 2 January 2027
+
+Everything below was reproduced on a local copy of the app (own database, made-up users, no real payments) before it was changed, unless it says otherwise. "FIXED" means fixed in the code and tested there; none of it was tested on a real iPhone.
+
+## 157 — Share-link keys and sign-in details went to the statistics and error services (FIXED)
+**Symptom.** The address of a page, with the secret part of a player's share link, was sent to the statistics company (HeyCatch) and to Sentry. Anyone with that address can open the player's page.
+**Fix.** `lib/analyticsUrl.ts`, `lib/sentryConfig.ts`: only the kind of page is sent. **Owner:** make new share links for links already sent, and ask HeyCatch to delete the old addresses.
+
+## 158 — Pictures stayed online after their player was deleted (FIXED for new deletions)
+`lib/players/deletePlayer.ts` now lists and removes every stored picture of the player. Pictures of players deleted before this need one clean-up by the owner.
+
+## 159 — YouTube connect page could run foreign script (FIXED, the most serious one)
+The text of an error in the address was written into the page as HTML (`lib/youtube/oauth.ts`): a prepared link could act as the signed-in coach. Now it is written as data only.
+
+## 160 — The video proxy could be pointed at other servers (FIXED)
+`lib/security/videoUrlGuard.ts`: only public https addresses, checked again after each redirect, only video answers, with limits. Sign-in is required.
+
+## 161 — Wrong input answered with "server error" (FIXED)
+Broken JSON, wrong ids and too long texts gave 500 and sometimes showed database text. They now give 400/404 with a readable sentence (`lib/api/readJson.ts`, `lib/db/badValue.ts`, `lib/players/playerInput.ts`).
+
+## 162 — The public coach page could lose its services and links (FIXED)
+Saving deleted the old rows first and then wrote the new ones; a refused row left the page empty. Now the new rows are written first (`lib/coach/profileInput.ts`). A page that failed to load can no longer be saved over the real one; an unknown coach gives a real 404.
+
+## 163 — Manual match scoring: 5 wrong rules (FIXED)
+No-ad games ended at 40-40 before the last point; Pro set and deciding match tie-break did not do what their button said; the wrong server in half of the tie-break points; a rally of 5 counted as 5+. `tests/manualScoring.test.ts` plays all nine formats against the match page's scorer.
+
+## 164 — A paying coach was thrown out to the prices page (FIXED)
+A failed look at the subscription was read as "no plan". It now says "try again" (503) and keeps the page.
+
+## 165 — The free hour started without anybody opening a tool (FIXED)
+Links were loaded ahead by the browser, which started the hour. `prefetch={false}` on links into the tools. **Main has a newer ControlPanelHome: the same two links need it when the branches are merged.**
+
+## 166 — A coach could buy a second subscription; "no plan" just after paying (FIXED)
+Checkout answers 409 with the reason when a plan is running; after paying the page waits for the payment message. An old subscription that ends no longer closes a newer one.
+
+## 167 — Rows could be attached to another coach's player (FIXED, needs the SQL file)
+## 168 — Academy forum: e-mail addresses readable, votes and "coach answer" could be set by anyone (FIXED, needs the SQL file)
+## 169 — Coach reviews could be published without approval (FIXED, needs the SQL file)
+All three: `supabase/migrations/20270102100000_data_safety.sql`. **Run it only AFTER the new app version is live** (the old one reads forum columns that close). Tests: `tests-db/data-safety.rls.test.ts`.
+
+## 170 — A film without pictures opened as a black stage; a damaged film just stood still (FIXED)
+iPhone HEVC film on many computers has sound only there, and the browser reports no error. Both are now said on screen, also for film B (`lib/firstFrame.ts` `soundOnly`, `filmErrorText`).
+
+## 171 — Player profile: notes could be lost (FIXED)
+(a) a note that failed to save looked saved; (b) of two quick notes a slow first save put the older sheet back; (c) saving on one device erased what another had saved; (d) text typed while "Saving…" disappeared; (e) the nationality could not be emptied. `lib/players/profileSave.ts`: one save at a time, only changed fields, a fixed bar with "Try again", a question before leaving. Not covered: the browser's Back button, and two devices changing the SAME field (last one wins).
+
+## 172 — Ruler: wrong length after zooming or resizing (FIXED)
+Calibrated at 100%, a racket measured 1.37 m instead of 68.6 cm at 200%; 49.7 cm after making the window smaller. Points are now kept as parts of the picture (`lib/ruler/picture.ts`).
+
+## 173 — Exported video: sound ahead of the picture (HALVED, not fully solved)
+The picture track started with the recorder, the sound only when the film began to play. The sound now always goes through the real-time path that exports with pauses already used (`lib/cropExport.ts`). Measured in the test computer: 0.2 to 0.3 s before, 0.12 to 0.17 s after. The film itself and the captured sound agree within 0.04 s, so the rest arises while recording; whether a phone with a real video chip has it too is not known. Check: film a racket hit, export, look whether sound and hit agree.
+
+## 174 — Live skeleton: every visit to the analysis page kept another 30 to 45 MB (FIXED)
+71, 103, 148, 177 MB after four visits by link. The model is released when the page is left; the films' addresses too.
+
+## 175 — Tracking went on over a newly opened film; a late demo replaced the coach's film (FIXED)
+AI Track moved the new film's playhead and could not be cancelled. A change of film now ends the run. A demo or court that finishes downloading after another film was opened is dropped.
+
+## 176 — A YouTube upload did not survive a short connection loss (FIXED against a stand-in, not real YouTube)
+After a partly stored piece the wrong bytes were sent again, and the file was thrown away. `tests/youtubeResumable.test.ts`; the tray has "Try again".
+
+## 177 — Smaller analysis faults (FIXED)
+Angle and swing path: taps of an unfinished drawing were used for the next one. Shoulder-hip difference showed 354° instead of 6°. Clicking the open snapshot's marker lost new drawings. Ctrl+Z in a text box undid a drawing. Notes: "1,5" became 1. An invisible head line took drawings that began at the face. A tap left an invisible line. "Forward 1 frame" moved 2 to 8 pictures on 60 to 240 fps films: the rate is now read from the file. A serve past the service line was called "in". A new film kept the chosen part and zoom of the one before.
+
+## 178 — Smaller page faults (FIXED)
+E-mail-protected links never opened a match report; a short network error said "link not available"; "today" was the UTC day; the share card said reports are not shared; changing a tracker's unit renamed old values; Account & Billing was dark text on dark cards; fast day changes in Nutrition showed the wrong day; Overview was wider than the phone.
+
+## 179 — Found and NOT changed (waiting for a decision or low)
+- **"Undo last" in the data column removes every measurement** (P2). Fixing it changes a line that `tests/deleteSelected.test.ts` pins on purpose: needs the owner's yes.
+- Snapshots and column rows stay when another film is opened or the session is cleared (P2). May be wanted (one report from several clips): owner decides.
+- Export writes at most 30 pictures a second, a 60 fps film loses half at 1x (P2). More pictures also cost a phone more memory: measure on the phone first.
+- Split screen: two films cannot be lined up on different moments; different lengths end wrongly; the screenshot is only film A (P2/P3).
+- Screenshot while zoomed in: drawings cut off, zoom badge burned in (P2).
+- After a pause the first step can show nothing new (P3).
+- Invoices: numbers missing after undoing an issue, names outside Latin letters, partly refunded payments, some VAT prefixes (P2). Affiliates: the last link wins, a changed percentage counts at once (P2). Buying Light inside the free hour closes the Pro tools; Light's limit of one player is not said before buying (P3).
+- A deleted Stripe customer makes checkout fail (P2).
+- Players list has no search; error and "nothing yet" shown together; tracker menu does not close with Escape; some small buttons on a phone (P3).
+- Possible, not reproduced: AI racket angle number and drawn line may come from two different sources.
+- Nine browser test files in `scripts/local-stack/e2e` are older than the pages they test; the app is right, the tests need the owner's yes to be updated.
+
+## 180 — "The page restarted. Reason: killed by the phone" after just leaving the analysis page and coming back (FIXED)
+The card only knew two ends: the browser closing the page, or the phone ending it. Going to another page by a link is neither, so the next visit blamed the phone. **Some of the earlier "killed by the phone" cards may have been this.** `lib/restartBreadcrumb.ts` marks its note when the page is left; `tests/restartBreadcrumb.test.ts`.
+
+## 181 — Phone: after Motion Layer, leaving and coming back, the skeleton takes about 40 s (OPEN, P2)
+Measured 41 and 44 s on the test computer (8.7 s without Motion Layer). Motion Layer ends the main skeleton engine for good to free memory, and the next visit loads the second model (MoveNet), which needs most of that time here, without a graphics chip. Refusing the ended engine at once was tried and did not help (44 s), so it was taken out again. The loader is a frozen part (`lib/poseWorkerBridge.ts`): measure on the phone first. A reload of the page gives the normal skeleton back.
+
+## 182 — Memory, found and NOT changed
+- Computer: Motion Layer's models (about 860 MB) stay in memory for the whole visit, also on other pages (P2). Phones are fine. Frozen part: needs the owner's yes.
+- Phone: leaving in the middle of auto-detect keeps one idle model worker, about 45 MB (P3).
+- A model worker that the phone kills is only noticed after 2 minutes, and that one picture is not tried again (P2). Idea: a sign of life every 2 seconds. Frozen part.
+
+## 183 — Phone: a film picked first could replace a film picked second (FIXED)
+A big film is made smaller before it opens (about 20 s for 4K). Another film picked meanwhile opened at once, and was then replaced by the first one without a word. The newest pick now wins, the older work is stopped; also when the page is left or the session is cleared.

@@ -53,7 +53,7 @@ export default async function CoachesPage() {
           </span>
         </Link>
         <div style={{ display: 'flex', gap: 10 }}>
-          <Link href="/analysis" style={{
+          <Link href="/analysis" prefetch={false} style={{
             fontSize: 12, fontWeight: 600, color: 'var(--cl-text-on-fill)', textDecoration: 'none',
             padding: '6px 14px', borderRadius: 20, background: 'var(--cl-accent)',
           }}>

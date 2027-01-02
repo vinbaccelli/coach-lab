@@ -28,7 +28,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   if (!isUuid(body?.tracker_id)) return NextResponse.json({ error: 'tracker_id is required' }, { status: 400, headers: NO_STORE });
 
   const { data: tracker, error: te } = await db.from('player_trackers').select('id,player_id,category,mode,fields,archived_at')
-    .eq('id', body.tracker_id).eq('player_id', share.player_id).maybeSingle();
+    .eq('id', body.tracker_id).eq('player_id', share.player_id).eq('coach_id', share.coach_id).maybeSingle();
   if (te) return isMissingTable(te) ? NextResponse.json({ error: 'Not available yet.' }, { status: 503, headers: NO_STORE }) : NextResponse.json({ error: 'Could not save' }, { status: 500, headers: NO_STORE });
   if (!tracker || tracker.archived_at) return NextResponse.json({ error: 'Not found' }, { status: 404, headers: NO_STORE });
   const kind = addKindForCategory(tracker.category as string);

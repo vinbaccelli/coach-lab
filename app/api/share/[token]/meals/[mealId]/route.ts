@@ -20,7 +20,7 @@ async function ownPendingMeal(req: Request, token: string, mealId: string) {
   const { db, share } = r as { db: Db; share: Share };
   if (share.mode !== 'edit') return { fail: NextResponse.json({ error: 'This link is view-only.' }, { status: 403, headers: NO_STORE }) };
   if (!share.perms.add.meals) return { fail: notAllowed('meals') };
-  const { data: meal } = await db.from('player_meal_logs').select('id,author,status,photo_url').eq('id', mealId).eq('player_id', share.player_id).maybeSingle();
+  const { data: meal } = await db.from('player_meal_logs').select('id,author,status,photo_url').eq('id', mealId).eq('player_id', share.player_id).eq('coach_id', share.coach_id).maybeSingle();
   if (!meal) return { fail: NextResponse.json({ error: 'Not found' }, { status: 404, headers: NO_STORE }) };
   if (!playerCanChangeMeal(meal)) return { fail: forbidden() };
   return { db, share, meal };
@@ -34,7 +34,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ token: string
   const m = await readMealRequest(req);
   if ('fail' in m) return m.fail;
   const { body, file } = m;
-  const { data: plans } = await db.from('player_nutrition_plans').select('targets').eq('player_id', share.player_id).limit(200);
+  const { data: plans } = await db.from('player_nutrition_plans').select('targets').eq('player_id', share.player_id).eq('coach_id', share.coach_id).limit(200);
   const keep = !body?.remove_photo && Boolean(meal.photo_url);
   const v = validateMeal({ ...body, photo_url: null }, new Date().toISOString().slice(0, 10), customIdsOf(plans ?? []), { photo: Boolean(file) || keep });
   if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400, headers: NO_STORE });

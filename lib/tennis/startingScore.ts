@@ -13,6 +13,7 @@
 import type { Side } from '@/lib/tennis/gameScore';
 import {
   emptyFormattedBoard,
+  openSet,
   type FormattedBoard,
   type MatchFormatConfig,
 } from '@/lib/tennis/matchFormat';
@@ -88,9 +89,6 @@ export function seedBoardFromScore(score: StartingScore, cfg: MatchFormatConfig)
   if (cfg.noAd && (score.pointsPlayer === 'Ad' || score.pointsOpponent === 'Ad')) {
     return { ok: false, error: 'This format is no-ad, so there is no advantage point.' };
   }
-  if (cfg.noAd && ip >= 3 && io >= 3) {
-    return { ok: false, error: 'This format is no-ad, so 40-40 is decided immediately.' };
-  }
   if (score.pointsPlayer === 'Ad' && io !== 3) {
     return { ok: false, error: 'Advantage is only possible from deuce (40-40).' };
   }
@@ -98,12 +96,12 @@ export function seedBoardFromScore(score: StartingScore, cfg: MatchFormatConfig)
     return { ok: false, error: 'Advantage is only possible from deuce (40-40).' };
   }
 
-  const board: FormattedBoard = {
+  const board: FormattedBoard = openSet({
     ...emptyFormattedBoard(),
     games: [gp, go],
     ip,
     io,
-  };
+  }, cfg);
 
   return { ok: true, board, gamesAtStart: gp + go };
 }

@@ -20,6 +20,12 @@ PSQL="psql -h 127.0.0.1 -p $PORT -U postgres -q -v ON_ERROR_STOP=1"
 if [ "${1:-}" = "--reset" ] || ! $PSQL -d coachlab -c 'select 1' >/dev/null 2>&1; then
   $PSQL -d postgres -c "drop database if exists coachlab" -c "create database coachlab"
   $PSQL -d coachlab -f "$ROOT/scripts/local-stack/bootstrap.sql"
+  # Coach pages, academy resources and screenshots were made by hand in production before there were migrations, and later
+  # migrations alter them. lib/supabase/schema.sql is their reference. Only its last block (renaming columns of the old
+  # production table) may fail on a fresh database; any other error stops here.
+  if psql -h 127.0.0.1 -p $PORT -U postgres -q -d coachlab -f "$ROOT/lib/supabase/schema.sql" 2>&1 | grep 'ERROR' | grep -vE 'column "(name|price_label|stripe_url)" does not exist'; then
+    echo "lib/supabase/schema.sql failed on a fresh database (see above)" >&2; exit 1
+  fi
   for f in "$ROOT"/supabase/migrations/*.sql; do $PSQL -d coachlab -f "$f" >/dev/null; done
   node "$ROOT/scripts/local-stack/seed.mjs" > "$DIR/seed.json"
   echo "database ready ($(ls "$ROOT"/supabase/migrations/*.sql | wc -l) migrations)"

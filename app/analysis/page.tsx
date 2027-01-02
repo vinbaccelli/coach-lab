@@ -15,6 +15,7 @@ import { Camera, Image as ImageIcon, PlayCircle, Plus, Trash2, Upload } from 'lu
 import type { CanvasHandle } from '@/components/Canvas';
 import type { ContextualStyleSnapshot } from '@/components/ContextualStyleBar';
 import { angleDifferenceDeg } from '@/lib/drawingTools';
+import { askNote } from '@/lib/noteValue';
 import { runAiUndo } from '@/lib/analytics/store';
 import {
   AI_TRACK_USE_LOCK, MAX_TRACK_POSES, TRACK_GAP_SPLIT_SEC, followStep, inSection, lockForPass, matchAtLock,
@@ -64,7 +65,7 @@ const GenerateWorkspace = React.lazy(() => import('@/components/metrics/Generate
 // Static (not lazy): Generate must open with no chunk fetch on the click.
 import MetricsExportPanel from '@/components/metrics/MetricsExportPanel';
 import VideoDebugBox from '@/components/VideoDebugBox';
-import { ensureFirstFrame, firstFrameLog, firstFrameState, ignoreLoadError, tapHintVisible, videoDetailText, videoStateText } from '@/lib/firstFrame';
+import { ensureFirstFrame, firstFrameLog, filmErrorText, firstFrameState, NO_PICTURE_TEXT, soundOnly, tapHintVisible, videoDetailText, videoStateText } from '@/lib/firstFrame';
 import FirstFrameTapHint from '@/components/FirstFrameTapHint';
 import { localFile, rememberLocalFile } from '@/lib/localFiles';
 import { keptCopyOf, noteSource, ownKeptWork, ownedWork, updateKeptPage } from '@/lib/analytics/checkpoints';
@@ -1312,6 +1313,11 @@ function Home() {
   const selectSnapshot = useCallback((id: string) => {
     saveActiveSnapshot();
     const target = snapshots.find(s => s.id === id);
+    // Already open: what is on the canvas is newer than `target` (restoring it threw away what was drawn since).
+    if (target && id === biomechSelectedPhaseIdRef.current) {
+      if (videoRef.current) { videoRef.current.currentTime = target.timeSec; videoRef.current.pause(); }
+      return;
+    }
     setBiomechSelectedPhaseId(id);
     if (!target) return;
     // Mode isolation: SNAPSHOT column = snapshot measurements only. No merge of
@@ -1374,7 +1380,8 @@ function Home() {
     const overlay = canvasRef.current?.getCanvas?.();
     let screenshot: string | undefined;
     if (overlay) { try { screenshot = captureFrame(v, overlay, canvasRef.current?.getVideoBounds?.()); } catch { screenshot = undefined; } }
-    const num = snapshots.length + 1;
+    // One more than the highest in use: after a deletion the count gave a name twice.
+    const num = snapshots.reduce((n, s) => Math.max(n, Number(/^Snapshot (\d+)$/.exec(s.label ?? '')?.[1] ?? 0)), snapshots.length) + 1;
     const snap = makeSnapshot(t, `Snapshot ${num}`, String(num));
     if (currentMediaIdRef.current) snap.mediaId = currentMediaIdRef.current;
     snap.drawingsJson = drawingsJson;
@@ -2140,6 +2147,10 @@ function Home() {
     setAiTrackFootLines(false);
     setProcessingStatus('AI Track cleared — live tracking resumed');
   }, []);
+
+  // Another film in the slot (or none), or the page left: a tracking run of the film before ends. It used to go on over the new
+  // one, moving its playhead, with the cancel button already gone (KNOWN_ISSUES 175).
+  useEffect(() => () => { precisionAbortRef.current = true; }, [videoSrc]);
 
   const handlePrecisionTrackCancel = useCallback(() => {
     if (precisionTrackState === 'running') precisionAbortRef.current = true;
@@ -3917,12 +3928,15 @@ function Home() {
     if (screenshotSaving) return;
     setScreenshotSaving(true);
     try {
-      const video = videoRef.current;
-      const overlayCanvas = canvasRef.current?.getCanvas();
-      if (!video) return;
+      // Only film B on the screen: the picture is B's (it used to be an empty one).
+      const useB = !(videoRef.current && videoRef.current.videoWidth > 0) && (videoRefB.current?.videoWidth ?? 0) > 0;
+      const video = useB ? videoRefB.current : videoRef.current;
+      const canvasHandle = useB ? canvasRefB.current : canvasRef.current;
+      const overlayCanvas = canvasHandle?.getCanvas();
+      if (!video || !(video.videoWidth > 0)) { setProcessingStatus('Load a video first'); return; }
       let dataUrl: string;
       if (overlayCanvas) {
-        dataUrl = captureFrame(video, overlayCanvas, canvasRef.current?.getVideoBounds?.());
+        dataUrl = captureFrame(video, overlayCanvas, canvasHandle?.getVideoBounds?.());
       } else {
         const tmp = document.createElement('canvas');
         tmp.width = video.videoWidth || 640;
@@ -4158,6 +4172,11 @@ function Home() {
     if (containerRef.current) ro.observe(containerRef.current);
     return () => ro.disconnect();
   }, [updateSize]);
+
+  // The opened films are given back when the page is left by a link (a phone's smaller copy is held in memory, not on disk).
+  useEffect(() => () => {
+    for (const url of [lastBlobUrlARef.current, lastBlobUrlBRef.current]) if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+  }, []);
 
   /** Stop the global pose worker when leaving the page so memory does not linger after tab close. */
   useEffect(() => {
@@ -4632,10 +4651,14 @@ function Home() {
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
+      // In a text box these keys belong to the text.
+      const at = e.target as HTMLElement | null;
+      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName))) return;
+      const key = e.key.toLowerCase(); // with Shift it is 'Z'
+      if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
         e.preventDefault();
         undoActiveCanvas();
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.shiftKey && e.key === 'z'))) {
+      } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (e.shiftKey && key === 'z'))) {
         e.preventDefault();
         redoActiveCanvas();
       }
@@ -4789,6 +4812,21 @@ function Home() {
     try { v.load(); } catch {}
   }, []);
 
+  /** A phone makes a big film smaller before it opens it: how far, and the way to stop it. */
+  const [shrinkState, setShrinkState] = useState<{ pct: number; label: string } | null>(null);
+  const shrinkHandleRef = useRef<ShrinkHandle>({ cancel: () => {} });
+  /** The newest pick of each slot. An older film still being made smaller is stopped and never replaces a newer one (KNOWN_ISSUES 183). */
+  const pickRef = useRef({ A: 0, B: 0 });
+  const shrinkingSlotRef = useRef<'A' | 'B' | null>(null);
+  const dropPendingFilm = useCallback((slot: 'A' | 'B') => {
+    pickRef.current[slot] += 1;
+    if (shrinkingSlotRef.current !== slot) return;
+    shrinkingSlotRef.current = null;
+    shrinkHandleRef.current.cancel();
+    setShrinkState(null);
+  }, []);
+  useEffect(() => () => { dropPendingFilm('A'); dropPendingFilm('B'); }, [dropPendingFilm]);
+
   const revokeBlobUrl = useCallback((url: string | null) => {
     if (!url) return;
     if (!url.startsWith('blob:')) return;
@@ -4809,6 +4847,8 @@ function Home() {
     setCaptureBusy(false);
     ytPlayerARef.current = null;
     ytPlayerBRef.current = null;
+    dropPendingFilm('A');
+    dropPendingFilm('B');
     revokeBlobUrl(lastBlobUrlARef.current);
     revokeBlobUrl(lastBlobUrlBRef.current);
     lastBlobUrlARef.current = null;
@@ -4879,7 +4919,7 @@ function Home() {
     cleanupVideoEl(videoRefB.current);
     canvasRef.current?.clearAll();
     canvasRefB.current?.clearAll();
-  }, [cleanupVideoEl, resetStroMotion, revokeBlobUrl]);
+  }, [cleanupVideoEl, dropPendingFilm, resetStroMotion, revokeBlobUrl]);
 
   /**
    * Full page reload should not inherit URL field or stale session state.
@@ -5012,10 +5052,13 @@ function Home() {
     v.addEventListener('error', paint, { once: true });
   }, []);
 
+  /** Counts the films put in slot A: a download that ends after another film was opened must not replace it. */
+  const filmLoadsRef = useRef(0);
   const loadVideoFileIntoSlotNow = useCallback((
     file: File,
     target: 'A' | 'B',
   ) => {
+    if (target === 'A') filmLoadsRef.current += 1;
     revokeBlobUrl(target === 'A' ? lastBlobUrlARef.current : lastBlobUrlBRef.current);
     const url = URL.createObjectURL(file);
     rememberLocalFile(url, file);
@@ -5031,6 +5074,10 @@ function Home() {
       setProcessingStatus(null);
       resetStroMotion();
       canvasRef.current?.clearAll();
+      // The chosen part and the zoom belong to the film before: another one starts whole.
+      setMetricsSectionStart(null);
+      setMetricsSectionEnd(null);
+      canvasRef.current?.resetZoomPan?.();
       resetToolAfterVideoLoad();
       // ── Media Layer: local-only in V1 (ADR-012) ──────────────────────────
       // The remote Supabase-upload path is DORMANT: playback runs on the local
@@ -5057,7 +5104,6 @@ function Home() {
   // PHONE ONLY (lib/phoneShrink): a video bigger than this phone's tier is shrunk to that size
   // (1080p, or 720p / 540p on a phone that was stopped by its memory) before it opens. Off a phone
   // the file opens exactly as before, synchronously.
-  const [shrinkState, setShrinkState] = useState<{ pct: number; label: string } | null>(null);
   // The file as the coach picked it, when the working copy is a smaller one (see loadVideoFileIntoSlot).
   const exportOriginalRef = useRef<{ forUrl: string; file: File; w: number; h: number } | null>(null);
   const [exportOriginal, setExportOriginal] = useState<{ url: string; w: number; h: number } | null>(null);
@@ -5068,8 +5114,11 @@ function Home() {
     setExportOriginal({ url, w: o.w, h: o.h });
     return () => { URL.revokeObjectURL(url); setExportOriginal(null); };
   }, [metricsExportOpen, videoSrc]);
-  const shrinkHandleRef = useRef<ShrinkHandle>({ cancel: () => {} });
   const loadVideoFileIntoSlot = useCallback((file: File, target: 'A' | 'B') => {
+    if (target === 'A') filmLoadsRef.current += 1; // also while a phone is still shrinking it
+    dropPendingFilm(target);
+    const mine = pickRef.current[target];
+    const replaced = () => mine !== pickRef.current[target];
     const forced = parseTier(new URLSearchParams(window.location.search).get('shrink'));
     const isPhone = isPhoneBudgetActive();
     if (!isPhone && !forced) { loadVideoFileIntoSlotNow(file, target); return; }
@@ -5087,24 +5136,27 @@ function Home() {
         const t = info ? shrinkTarget({ isPhone, stored, forced, nativeW: info.w, nativeH: info.h, durationSec: info.sec }) : null;
         const picked = target === 'A' ? await fingerprintBlob(file).catch(() => null) : null;
         const kept = picked ? await keptCopyOf(picked, async (fp) => !!(await loadLastAnalysis(fp))).catch(() => null) : null;
+        if (replaced()) return;
         if (kept) toLoad = kept;
         else if (t) {
           const label = tierLabel(t.tier);
           setShrinkState({ pct: 0, label });
           shrinkHandleRef.current = { cancel: () => {} };
-          const small = await shrinkVideoFile(file, t, (f) => setShrinkState({ pct: Math.round(f * 100), label }), shrinkHandleRef.current);
+          shrinkingSlotRef.current = target;
+          const small = await shrinkVideoFile(file, t, (f) => { if (!replaced()) setShrinkState({ pct: Math.round(f * 100), label }); }, shrinkHandleRef.current);
           if (small) toLoad = small;
         }
         if (picked && toLoad !== file) noteSource(toLoad, picked);
       } catch { /* open the original */ } finally {
-        setShrinkState(null);
+        if (!replaced()) { setShrinkState(null); if (shrinkingSlotRef.current === target) shrinkingSlotRef.current = null; }
       }
+      if (replaced()) return;
       loadVideoFileIntoSlotNow(toLoad, target);
       // The picked file is read from disk, so holding it costs almost no memory: Generate renders
       // 1080p from it when the working copy is smaller (a phone opens at 720p).
       if (target === 'A') exportOriginalRef.current = toLoad !== file && lastBlobUrlARef.current ? { forUrl: lastBlobUrlARef.current, file, w: originalSize?.w ?? 0, h: originalSize?.h ?? 0 } : null;
     })();
-  }, [loadVideoFileIntoSlotNow]);
+  }, [loadVideoFileIntoSlotNow, dropPendingFilm]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -5130,21 +5182,27 @@ function Home() {
       // touched a video that HAD loaded metadata is ignored, so the strategies
       // can never leave the coach worse off than main. Every other error is
       // shown exactly as on main.
-      if (ignoreLoadError(firstFrameState(video))) {
+      const message = filmErrorText(firstFrameState(video), video.error?.code === MediaError.MEDIA_ERR_DECODE);
+      if (!message) {
         if (vdebug) firstFrameLog('A', `error ignored (after a first-frame strategy, metadata had loaded) | ${videoStateText(video)}`);
         return;
       }
-      const code = video.error?.code;
-      const message = code === MediaError.MEDIA_ERR_DECODE
-        ? 'This video format is not supported. Try exporting as MP4 (H.264).'
-        : 'Could not load this video file. Try a different MP4 or WebM.';
       setVideoLoadErrorA(message);
       setShowTapToPlay(false);
     };
 
+    // Sound without pictures: no error event ever comes, so it is asked for (a moment later too, then the size is certain).
+    let soundOnlyTimer = 0;
+    const checkPicture = () => {
+      setVideoLoadErrorA(null);
+      window.clearTimeout(soundOnlyTimer);
+      if (html5Upload && soundOnly(video)) soundOnlyTimer = window.setTimeout(() => { if (soundOnly(video)) setVideoLoadErrorA(NO_PICTURE_TEXT); }, 400);
+    };
+
     video.addEventListener('loadeddata', onLoaded, { once: true });
+    video.addEventListener('loadeddata', checkPicture); // every time: the film is loaded again after it got stuck
     video.addEventListener('error', onError);
-    if (video.readyState >= 2) onLoaded();
+    if (video.readyState >= 2) { onLoaded(); checkPicture(); }
     // iOS Safari never decodes a frame of a paused, never-played video by itself
     // (no `loadeddata`): layered first-frame strategies, lib/firstFrame.ts.
     const cancelFirstFrame = html5Upload ? ensureFirstFrame(video, {
@@ -5157,6 +5215,8 @@ function Home() {
 
     return () => {
       cancelFirstFrame?.();
+      window.clearTimeout(soundOnlyTimer);
+      video.removeEventListener('loadeddata', checkPicture);
       video.removeEventListener('error', onError);
     };
   }, [requestCanvasPaintAfterVideoLoad, videoSrc, youtubeVideoIdA, genericEmbedSrcA, vdebug]);
@@ -5209,6 +5269,11 @@ function Home() {
       } catch { /* noop */ }
       void canvasRefB.current?.waitForRender?.();
     };
+    const onError = () => {
+      const message = filmErrorText(firstFrameState(video), video.error?.code === MediaError.MEDIA_ERR_DECODE);
+      if (message) setProcessingStatus(`Video B: ${message}`);
+    };
+    video.addEventListener('error', onError);
     video.addEventListener('loadeddata', onLoaded, { once: true });
     if (video.readyState >= 2) onLoaded();
     // Same first-frame strategies as slot A (lib/firstFrame.ts).
@@ -5221,6 +5286,7 @@ function Home() {
 
     return () => {
       cancelFirstFrame();
+      video.removeEventListener('error', onError);
       video.removeEventListener('loadeddata', onLoaded);
     };
   }, [requestCanvasPaintAfterVideoLoad, videoSrcB, vdebug]);
@@ -5272,10 +5338,12 @@ function Home() {
    */
   const loadBundledCourt = useCallback(async () => {
     setCourtLoadError(null);
+    const loads = filmLoadsRef.current;
     try {
       const res = await fetch('/court/tennis-court.mp4');
       if (!res.ok) throw new Error(`missing asset (${res.status})`);
       const blob = await res.blob();
+      if (loads !== filmLoadsRef.current) return; // the coach opened a film meanwhile
       const file = new File([blob], 'tennis-court.mp4', { type: blob.type || 'video/mp4' });
       handleVideoFile(file, 'A');
     } catch {
@@ -5298,6 +5366,7 @@ function Home() {
     setDemoLoadError(null);
     setDemoProgress(0);
     setDemoLoading(true);
+    const loads = filmLoadsRef.current;
     try {
       // Phones get a ready-made 720p copy (their working size): the 1080p one would be re-encoded to 720p on every tap, which is the wait.
       // Measured with the phone limits on: a 1080p working copy peaks 33% higher in page memory than 720p.
@@ -5333,6 +5402,7 @@ function Home() {
       }
 
       setDemoProgress(100);
+      if (loads !== filmLoadsRef.current) return; // the coach opened a film meanwhile: that one stays
       const file = new File([blob], 'Demodjokovic.mp4', { type: blob.type || 'video/mp4' });
       handleVideoFile(file, 'A');
     } catch (err) {
@@ -7733,16 +7803,11 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
     },
     onClearMeasurements:             () => { setMeasurementColumn([]); setProcessingStatus('Data column cleared'); },
     onAddNote:                       () => {
-      const label = prompt('Label (left side):');
-      if (!label?.trim()) return;
-      const valueStr = prompt('Value (right side, leave empty for text-only):');
-      const numVal = valueStr ? parseFloat(valueStr) : 0;
-      const unit = valueStr && !isNaN(numVal) ? (prompt('Unit (°, px, m, etc):') ?? '') : '';
+      const note = askNote((q) => prompt(q));
+      if (!note) return;
       setMeasurementColumn(prev => [...prev, {
         id: `note-${Date.now()}`,
-        label: label.trim(),
-        value: isNaN(numVal) ? 0 : numVal,
-        unit: unit,
+        ...note,
         type: 'note',
       }]);
     },
@@ -7837,7 +7902,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         items.push({ id: `ai-ha-${Date.now()}`, label: 'Hip (L→R)', value: hipDeg, unit: '°', type: 'arrowAngle' });
       }
       if (shoulderDeg !== null && hipDeg !== null) {
-        const diff = Math.abs(shoulderDeg - hipDeg);
+        const diff = angleDifferenceDeg(shoulderDeg, hipDeg); // never more than 180: facing the camera both lie near ±180
         items.push({ id: `ai-shd-${Date.now()}`, label: 'Shoulder-Hip Diff', value: Math.round(diff), unit: '°', type: 'differential' });
       }
       // Head direction — only when its skeleton toggle is ON (mirrors display).
@@ -7848,7 +7913,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
         const headAngle = Math.round(((Math.atan2(nose.y - earMidY, nose.x - earMidX) * 180 / Math.PI) + 360) % 360);
         items.push({ id: `ai-hd-${Date.now()}`, label: 'Head Direction', value: headAngle, unit: '°', type: 'arrowAngle' });
       }
-      if (meas.footSpacing?.distancePx != null) items.push({ id: `ai-fd-${Date.now()}`, label: 'Foot Distance', value: Math.round(meas.footSpacing.distancePx), unit: 'px', type: 'ruler' });
+      if (meas.footSpacing?.absolutePx != null) items.push({ id: `ai-fd-${Date.now()}`, label: 'Foot Distance', value: Math.round(meas.footSpacing.absolutePx), unit: 'px', type: 'ruler' });
       // Racket angle — REAL detection first (COCO-SSD racket/bat near the dominant
       // wrist → wrist-to-implement-tip line), wrist-extension estimate as fallback.
       const rW = kps[10], lW = kps[9], rE = kps[8], lE = kps[7];
@@ -8548,19 +8613,15 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                       const sh = next.find(m => m.label === 'Shoulder (L→R)')?.value;
                       const hp = next.find(m => m.label === 'Hip (L→R)')?.value;
                       if (sh != null && hp != null) {
-                        next = next.map(m => m.label === 'Shoulder-Hip Diff' ? { ...m, value: Math.abs(sh - hp) } : m);
+                        next = next.map(m => m.label === 'Shoulder-Hip Diff' ? { ...m, value: angleDifferenceDeg(sh, hp) } : m);
                       }
                       return next;
                     });
                   }}
                   onMeasurementAdd={() => {
                     if (askAboutLastDrawing()) return;
-                    const label = prompt('Label:');
-                    if (!label?.trim()) return;
-                    const valStr = prompt('Value (empty for text-only):');
-                    const val = valStr ? parseFloat(valStr) : 0;
-                    const unit = valStr && !isNaN(val) ? (prompt('Unit (°, px, m):') ?? '') : '';
-                    setMeasurementColumn(prev => [...prev, { id: `n-${Date.now()}`, label: label.trim(), value: isNaN(val) ? 0 : val, unit, type: 'note' }]);
+                    const note = askNote((q) => prompt(q));
+                    if (note) setMeasurementColumn(prev => [...prev, { id: `n-${Date.now()}`, ...note, type: 'note' }]);
                   }}
                   onMeasurementRemoveLast={() => setMeasurementColumn(prev => prev.slice(0, -1))}
                   onMeasurementCommit={(m) => {
@@ -8693,12 +8754,8 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                       <button type="button" title={lastMeasurement ? 'Add your last drawing to the column' : 'Add a note to the column'} aria-label={lastMeasurement ? 'Add last drawing to the column' : 'Add a note to the column'} onClick={() => {
                         setColumnDeleteMode(false);
                         if (askAboutLastDrawing()) return;
-                        const label = prompt('Label:');
-                        if (!label?.trim()) return;
-                        const valStr = prompt('Value (empty for text-only):');
-                        const val = valStr ? parseFloat(valStr) : 0;
-                        const unit = valStr && !isNaN(val) ? (prompt('Unit (°, px, m):') ?? '') : '';
-                        setMeasurementColumn(prev => [...prev, { id: `n-${Date.now()}`, label: label.trim(), value: isNaN(val) ? 0 : val, unit, type: 'note' }]);
+                        const note = askNote((q) => prompt(q));
+                        if (note) setMeasurementColumn(prev => [...prev, { id: `n-${Date.now()}`, ...note, type: 'note' }]);
                       }} style={columnButton}><span style={{ ...columnChip, background: lastMeasurement ? '#007AFF' : 'rgba(0,0,0,0.6)', color: '#fff' }}>+</span></button>
                       <button type="button" title="Remove a row" aria-label="Remove a row" aria-pressed={columnDeleteMode} onClick={() => setColumnDeleteMode(d => !d)} style={columnButton}><span style={{ ...columnChip, background: columnDeleteMode ? '#FF3B30' : 'rgba(0,0,0,0.6)', color: columnDeleteMode ? '#fff' : '#FF6961' }}>−</span></button>
                       <button type="button" title="Hide the data column" aria-label="Hide the data column" onClick={() => { columnOpenedBySkeletonRef.current = false; setDataColumnActive(false); if (videoColumnShown) setAaColumnClosed((n) => n + 1); }} style={columnButton}><span style={{ ...columnChip, background: 'rgba(0,0,0,0.6)', color: '#fff' }}>×</span></button>
@@ -10330,7 +10387,7 @@ onTrimChange={analysisTimelineExtras.onTrimChange}
                       {p.display_name.charAt(0).toUpperCase()}
                     </span>
                     <span style={{ flex: 1 }}>{p.display_name}</span>
-                    <span style={{ fontSize: 11, color: '#6E6E73' }}>{ENABLE_GOOGLE_EXPORTS ? '→ save to docs' : '→ save'}</span>
+                    <span style={{ fontSize: 11, color: '#6E6E73' }}>{REPORTS_IN_APP ? '→ save to report' : ENABLE_GOOGLE_EXPORTS ? '→ save to docs' : '→ save'}</span>
                   </button>
                 ))}
               </div>

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
 import { validateMetricInput } from '@/lib/players/metrics';
+import { dbFailure } from '@/lib/players/routeKit';
 
 /** Tracked metrics for one player. RLS (own coach) is the access rule; writes also need the `players` feature. */
 
@@ -15,7 +16,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     .eq('player_id', id)
     .order('recorded_on', { ascending: true })
     .limit(5000);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ metrics: data ?? [] });
 }
 
@@ -32,7 +33,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     .insert({ coach_id: session.userId, player_id: id, ...v.input })
     .select('id,name,unit,value,recorded_on,note')
     .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ metric: data });
 }
 
@@ -42,7 +43,8 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
   const { id } = await ctx.params;
   const pointId = new URL(req.url).searchParams.get('pointId');
   if (!pointId) return NextResponse.json({ error: 'pointId is required' }, { status: 400 });
-  const { error } = await session.supabase.from('player_metrics').delete().eq('id', pointId).eq('player_id', id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const { data: gone, error } = await session.supabase.from('player_metrics').delete().eq('id', pointId).eq('player_id', id).select('id');
+  if (error) return dbFailure(error);
+  if (!gone?.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

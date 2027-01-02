@@ -67,7 +67,7 @@ export function readDraft(x: unknown): ReadDraft | null {
       lost,
       draft: {
         phase: d.phase === 'summary' && !lost ? 'summary' : 'record',
-        playerName: text(d.playerName) || 'Player', opponentName: text(d.opponentName) || 'Opponent', matchDate: text(d.matchDate) || new Date().toISOString().slice(0, 10),
+        playerName: text(d.playerName) || 'Player', opponentName: text(d.opponentName) || 'Opponent', matchDate: text(d.matchDate) || new Date().toLocaleDateString('en-CA'),
         format, startingScore, origin, initialBoard, board: points.reduce((b, p) => applyFormattedPoint(b, p.winner, format), initialBoard),
         points, gameNotes: (Array.isArray(d.gameNotes) ? d.gameNotes : []).filter((n): n is string => typeof n === 'string'),
         finishReason: !lost && (finish === 'completed' || finish === 'stopped_early') ? finish : 'in_progress',

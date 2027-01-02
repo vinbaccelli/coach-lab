@@ -24,6 +24,8 @@ export interface UploadJob {
   error?: string;
   /** The YouTube link, once the upload finished (kept on an error after it so the coach can paste it). */
   url?: string;
+  /** The upload failed and its file is still here: it can be sent again. */
+  canRetry?: boolean;
 }
 
 export type UploadResult = { ok: boolean; url?: string; error?: string; needsConnect?: boolean };
@@ -72,8 +74,8 @@ export function createUploadQueue(run: UploadRunner) {
             patch(next.id, { status: 'needs_connect', progress: 0, error: 'Connect YouTube to upload this video.' });
             continue;
           }
-          patch(next.id, { status: 'error', error: result.error ?? 'YouTube upload failed.' });
-          inputs.delete(next.id);
+          // The file stays until the job is dismissed: "Try again" sends it without a new export.
+          patch(next.id, { status: 'error', error: result.error ?? 'YouTube upload failed.', canRetry: true });
           continue;
         }
         patch(next.id, { url: result.url, progress: 1 });
@@ -111,6 +113,13 @@ export function createUploadQueue(run: UploadRunner) {
       jobs = jobs.filter((x) => x.id !== id);
       inputs.delete(id); // a job waiting for YouTube to be connected still holds its file: dropping it frees it
       emit();
+    },
+    /** Send a failed upload again, with the file it kept. */
+    retry(id: string): void {
+      const j = jobs.find((x) => x.id === id);
+      if (!j || j.status !== 'error' || !j.canRetry || !inputs.has(id)) return;
+      patch(id, { status: 'queued', progress: 0, error: undefined, canRetry: undefined });
+      void pump();
     },
     /** Run every job that was waiting for YouTube to be connected again, with the files it kept. */
     retryAllNeedingConnect(): void {

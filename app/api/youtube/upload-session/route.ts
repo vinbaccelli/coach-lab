@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
+import { readJsonObject } from '@/lib/api/readJson';
 import { getYouTubeAccessToken } from '@/lib/youtube/connection';
 import { selectUploadOrigin, YOUTUBE_UPLOAD_COULD_NOT_START } from '@/lib/youtube/uploadOrigin';
 import { isYouTubeQuotaError, YOUTUBE_QUOTA_MESSAGE } from '@/lib/export/youtubeResumableUpload';
@@ -61,12 +62,8 @@ export async function POST(req: Request) {
     );
   }
 
-  let body: { title?: string; sizeBytes?: number; mimeType?: string };
-  try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: 'Expected a JSON body' }, { status: 400 });
-  }
+  const body = await readJsonObject<{ title: string; sizeBytes: number; mimeType: string }>(req);
+  if (!body) return NextResponse.json({ error: 'Expected a JSON body' }, { status: 400 });
 
   const title = body.title?.trim() || 'AngleMotion analysis';
   const mimeType = body.mimeType || 'video/mp4';

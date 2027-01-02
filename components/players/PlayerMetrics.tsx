@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
+import { todayLocal } from '@/components/players/ui';
 import { chartPoints, groupMetrics, type MetricRow } from '@/lib/players/metrics';
 
 const inp: React.CSSProperties = { padding: '8px 10px', borderRadius: 8, border: '1px solid var(--cl-border)', background: 'var(--cl-bg-panel)', color: 'var(--cl-text-primary)', fontSize: 16, minWidth: 0 };
 const btn: React.CSSProperties = { padding: '8px 14px', borderRadius: 10, border: 'none', background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill)', fontWeight: 700, fontSize: 12, cursor: 'pointer' };
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayLocal;
 
 export function MetricChart({ points }: { points: MetricRow[] }) {
   const W = 320, H = 90;
@@ -75,7 +76,7 @@ export default function PlayerMetrics({ playerId, canEdit }: { playerId: string;
     setBusy(true);
     try {
       const res = await fetch(`/api/players/${playerId}/metrics?pointId=${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Could not delete');
+      if (!res.ok && res.status !== 404) throw new Error('Could not delete'); // 404: already deleted, in another tab
       await load();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not delete');

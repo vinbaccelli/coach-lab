@@ -146,8 +146,8 @@ export const RALLY_LENGTH_BUCKETS = ['2', '3', '4', '5', '5+'] as const;
 export function bucketRallyLength(n: RallyLength): (typeof RALLY_LENGTH_BUCKETS)[number] {
   if (n === '5+') return '5+';
   if (n <= 2) return '2';
-  if (n >= 5) return '5+';
-  return String(n) as '3' | '4';
+  if (n > 5) return '5+';
+  return String(n) as '3' | '4' | '5';
 }
 
 export function rallyLengthLabel(n: RallyLength): string {

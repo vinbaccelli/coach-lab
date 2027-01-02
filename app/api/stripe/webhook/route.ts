@@ -91,8 +91,19 @@ export async function POST(req: Request) {
       if (error) throw new RetryableError(`stripe_webhook_events write failed: ${error.message}`);
     },
     async upsertSubscription(row) {
-      const { error } = await db.from('subscriptions').upsert(row, { onConflict: 'user_id' });
-      if (error) throw new RetryableError(`subscriptions upsert failed for ${row.user_id}: ${error.message}`);
+      // Two events at once: the answer read from Stripe LAST must win, whichever is written last. So a row is only
+      // replaced by a newer reading; the insert covers a coach without a row and does nothing otherwise.
+      const { data, error } = await db.from('subscriptions').update(row).eq('user_id', row.user_id)
+        .or(`updated_at.is.null,updated_at.lte.${row.updated_at}`).select('user_id');
+      if (error) throw new RetryableError(`subscriptions update failed for ${row.user_id}: ${error.message}`);
+      if (data?.length) return;
+      const ins = await db.from('subscriptions').upsert(row, { onConflict: 'user_id', ignoreDuplicates: true });
+      if (ins.error) throw new RetryableError(`subscriptions insert failed for ${row.user_id}: ${ins.error.message}`);
+    },
+    async storedSubscription(userId) {
+      const { data, error } = await db.from('subscriptions').select('stripe_subscription_id, status, tier').eq('user_id', userId).maybeSingle();
+      if (error) throw new RetryableError(`subscriptions read failed for ${userId}: ${error.message}`);
+      return data;
     },
     async updateBySubscriptionId(subscriptionId, patch) {
       const { data, error } = await db.from('subscriptions').update(patch).eq('stripe_subscription_id', subscriptionId).select('user_id');
@@ -127,6 +138,10 @@ export async function POST(req: Request) {
     await reportFailure(event, 'config', msg);
     return NextResponse.json({ error: msg }, { status: 500 });
   }
+
+  // A payment link can carry any client_reference_id. Only an account id is one; anything else would fail every retry.
+  const ref = event.data.object as { client_reference_id?: string | null };
+  if (ref.client_reference_id && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ref.client_reference_id)) ref.client_reference_id = null;
 
   try {
     const outcome = await processStripeEvent(event, deps);

@@ -15,10 +15,10 @@ const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' };
  * the coach's history and cannot be changed through the link.
  */
 async function ownPendingEntry(db: Db, share: Share, entryId: string) {
-  const { data: e } = await db.from('player_tracker_entries').select('id,tracker_id,author,status,player_id').eq('id', entryId).eq('player_id', share.player_id).maybeSingle();
+  const { data: e } = await db.from('player_tracker_entries').select('id,tracker_id,author,status,player_id').eq('id', entryId).eq('player_id', share.player_id).eq('coach_id', share.coach_id).maybeSingle();
   if (!e) return { fail: NextResponse.json({ error: 'Not found' }, { status: 404, headers: NO_STORE }) };
   if (e.author !== 'link' || e.status === 'approved') return { fail: NextResponse.json({ error: 'Only your entries waiting for review can be changed.' }, { status: 403, headers: NO_STORE }) };
-  const { data: t } = await db.from('player_trackers').select('id,category,mode,fields,archived_at').eq('id', e.tracker_id).eq('player_id', share.player_id).maybeSingle();
+  const { data: t } = await db.from('player_trackers').select('id,category,mode,fields,archived_at').eq('id', e.tracker_id).eq('player_id', share.player_id).eq('coach_id', share.coach_id).maybeSingle();
   if (!t) return { fail: NextResponse.json({ error: 'Not found' }, { status: 404, headers: NO_STORE }) };
   const kind = addKindForCategory(t.category as string);
   if (!kind || !share.perms.add[kind]) return { fail: notAllowed('entries here') };

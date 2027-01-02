@@ -8,8 +8,8 @@ import { inputFields, parseFieldInput, type TrackerField } from '@/lib/players/t
 const TRACKER_COLS = 'id,player_id,name,description,category,preset,mode,fields,position,archived_at,created_at,updated_at';
 const ENTRY_COLS = 'id,tracker_id,entry_date,measurements,sets,note,author,status,review_note,created_at,updated_at';
 
-export async function loadShareTrackers(db: Db, playerId: string) {
-  const t = await db.from('player_trackers').select(TRACKER_COLS).eq('player_id', playerId).is('archived_at', null)
+export async function loadShareTrackers(db: Db, playerId: string, coachId: string) {
+  const t = await db.from('player_trackers').select(TRACKER_COLS).eq('player_id', playerId).eq('coach_id', coachId).is('archived_at', null)
     .order('category', { ascending: true }).order('position', { ascending: true }).limit(200);
   if (t.error) return { available: !isMissingTable(t.error), trackers: [], entries: [] };
   const ids = (t.data ?? []).map((x) => x.id);
@@ -27,7 +27,7 @@ export async function loadShareTrackers(db: Db, playerId: string) {
  */
 export async function addValueAsTrackerEntry(db: Db, share: Pick<Share, 'coach_id' | 'player_id'>, input: MetricInput): Promise<{ ok: true } | { ok: false; error: string } | null> {
   // 1. The coach's own tracker with that name, when it takes one value (e.g. "Serve speed").
-  const named = await db.from('player_trackers').select('id,mode,fields').eq('player_id', share.player_id).is('archived_at', null)
+  const named = await db.from('player_trackers').select('id,mode,fields').eq('player_id', share.player_id).eq('coach_id', share.coach_id).is('archived_at', null)
     .ilike('name', input.name.trim().replace(/[\\%_]/g, (c) => `\\${c}`)).limit(5);
   if (named.error) return isMissingTable(named.error) ? null : { ok: false, error: 'Could not save' };
   for (const t of named.data ?? []) {
@@ -43,7 +43,7 @@ export async function addValueAsTrackerEntry(db: Db, share: Pick<Share, 'coach_i
   }
   // 2. Otherwise the tracker made for that name + unit (as old values were migrated), created on first use.
   const legacy_key = `${input.name.trim().toLowerCase()}|${input.unit.trim().toLowerCase()}`;
-  const found = await db.from('player_trackers').select('id').eq('player_id', share.player_id).eq('legacy_key', legacy_key).maybeSingle();
+  const found = await db.from('player_trackers').select('id').eq('player_id', share.player_id).eq('coach_id', share.coach_id).eq('legacy_key', legacy_key).maybeSingle();
   if (found.error) return isMissingTable(found.error) ? null : { ok: false, error: 'Could not save' };
   let trackerId = found.data?.id as string | undefined;
   if (!trackerId) {

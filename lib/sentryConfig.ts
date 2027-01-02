@@ -35,15 +35,18 @@ const BLOB_URL = /\bblob:[^\s"'<>)]+/gi;
 const DATA_URL = /\bdata:[a-z0-9.+-]+\/[^\s"'<>)]*/gi;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 const MEDIA_FILE = /[^\s/\\"'<>()=?#]+\.(?:mp4|m4v|mov|webm|mkv|avi|mp3|wav|m4a|aac|png|jpe?g|heic|gif|webp|pdf)\b/gi;
+/** The secret part of a private link (a player's share link, an affiliate page, a contract): it opens the page, so it never leaves. */
+const PRIVATE_TOKEN = /\/(share|affiliate|agreement|affiliate-agreement)\/[A-Za-z0-9_-]{8,}/g;
 const URL_WITH_QUERY = /(\bhttps?:\/\/[^\s?#"'<>)]*)[?#][^\s"'<>)]*/gi;
 
-/** Free text: removes blob:/data: URLs, media/image file names, emails and URL query strings. */
+/** Free text: removes blob:/data: URLs, media/image file names, emails, private link tokens and URL query strings. */
 export function scrubString(text: string): string {
   return text
     .replace(BLOB_URL, 'blob:[removed]')
     .replace(DATA_URL, 'data:[removed]')
     .replace(EMAIL, '[email]')
     .replace(MEDIA_FILE, '[file]')
+    .replace(PRIVATE_TOKEN, '/$1/[token]')
     .replace(URL_WITH_QUERY, '$1');
 }
 

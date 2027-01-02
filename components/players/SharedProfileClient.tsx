@@ -8,7 +8,7 @@ import { entriesNewestFirst } from '@/lib/players/technicalSheet';
 import TrackerCard, { type TrackerActions } from '@/components/players/trackers/TrackerCard';
 import type { Tracker, TrackerEntry } from '@/lib/players/trackers';
 import { addKindForCategory, type SharePermissions } from '@/lib/players/sharePermissions';
-import { newRef } from '@/components/players/ui';
+import { newRef, todayLocal } from '@/components/players/ui';
 import NutritionSection from '@/components/players/nutrition/NutritionSection';
 import HistoryFeed, { type HistoryPage } from '@/components/players/history/HistoryFeed';
 import { HISTORY_SECTIONS } from '@/lib/players/history';
@@ -25,7 +25,6 @@ const inp: React.CSSProperties = { padding: '8px 10px', borderRadius: 8, border:
 const btn: React.CSSProperties = { padding: '8px 14px', borderRadius: 10, border: 'none', background: 'var(--cl-accent)', color: 'var(--cl-text-on-fill)', fontWeight: 700, fontSize: 12, cursor: 'pointer' };
 const ghost: React.CSSProperties = { ...btn, background: 'var(--cl-bg-panel)', color: 'var(--cl-text-primary)', border: '1px solid var(--cl-border)' };
 const panel: React.CSSProperties = { background: 'rgba(250, 249, 247, 0.96)', border: '1px solid var(--cl-border)', borderRadius: 16, padding: 18, marginBottom: 16 };
-const today = () => new Date().toISOString().slice(0, 10);
 
 async function shrink(file: File): Promise<Blob> {
   const bmp = await createImageBitmap(file);
@@ -44,7 +43,7 @@ async function shrink(file: File): Promise<Blob> {
 /** What the player sees at /share/<token>: no sign-in. */
 export default function SharedProfileClient({ token }: { token: string }) {
   const [data, setData] = useState<Data | null>(null);
-  const [state, setState] = useState<'loading' | 'ok' | 'email' | 'gone'>('loading');
+  const [state, setState] = useState<'loading' | 'ok' | 'email' | 'gone' | 'retry'>('loading');
   const [email, setEmail] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -53,7 +52,7 @@ export default function SharedProfileClient({ token }: { token: string }) {
   const [mName, setMName] = useState('');
   const [mUnit, setMUnit] = useState('');
   const [mVal, setMVal] = useState('');
-  const [mDate, setMDate] = useState(today());
+  const [mDate, setMDate] = useState(todayLocal());
   const picRef = useRef<HTMLInputElement>(null);
   const vidRef = useRef<HTMLInputElement>(null);
   // The same tabs as the coach's profile; the link's page shows only the ones it may see (kept in ?tab=).
@@ -76,9 +75,16 @@ export default function SharedProfileClient({ token }: { token: string }) {
       const res = await fetch(`/api/share/${token}`, { cache: 'no-store', headers: headers() });
       const body = await res.json().catch(() => ({}));
       if (res.status === 401 && body.needsEmail) { setState('email'); setErr(email ? 'That email does not match.' : null); return; }
+      if (res.status >= 500 || res.status === 429) throw new Error('try again');
       if (!res.ok) { setState('gone'); return; }
+      // So a report opened from here does not ask for it again (this tab only).
+      if (email.trim()) { try { sessionStorage.setItem(`share-email:${token}`, email.trim()); } catch { /* blocked */ } }
       setData(body); setState('ok'); setErr(null);
-    } catch { setState('gone'); }
+    } catch {
+      // A short failure is not a dead link: what is on the page (and typed into it) stays.
+      setState((s) => (s === 'ok' ? s : 'retry'));
+      setErr('Could not load the newest version. Check your connection and try again.');
+    }
   }, [token, headers, email]);
   useEffect(() => { void load(); /* first load only */ // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -116,6 +122,14 @@ export default function SharedProfileClient({ token }: { token: string }) {
 
   if (state === 'loading') return <p style={{ padding: 24 }}>Loading…</p>;
   if (state === 'gone') return <p style={{ padding: 24 }}>This link is not available. Ask your coach for a new one.</p>;
+  if (state === 'retry') {
+    return (
+      <div style={{ padding: 24 }}>
+        <p role="alert" style={{ margin: '0 0 12px' }}>The page could not be loaded. Check your connection and try again.</p>
+        <button type="button" style={btn} onClick={() => { setState('loading'); void load(); }}>Try again</button>
+      </div>
+    );
+  }
   if (state === 'email' || !data) {
     return (
       <div style={{ maxWidth: 420, margin: '60px auto', padding: 16 }}>
@@ -246,7 +260,7 @@ export default function SharedProfileClient({ token }: { token: string }) {
               <input value={mName} onChange={(e) => setMName(e.target.value)} placeholder="What (e.g. 5 km run)" style={{ ...inp, flex: '1 1 140px' }} />
               <input value={mUnit} onChange={(e) => setMUnit(e.target.value)} placeholder="Unit" style={{ ...inp, width: 80 }} />
               <input inputMode="decimal" value={mVal} onChange={(e) => setMVal(e.target.value)} placeholder="Value" style={{ ...inp, width: 90 }} />
-              <input type="date" value={mDate} max={today()} onChange={(e) => setMDate(e.target.value)} style={{ ...inp, width: 150 }} />
+              <input type="date" value={mDate} max={todayLocal()} onChange={(e) => setMDate(e.target.value)} style={{ ...inp, width: 150 }} />
               <button type="button" style={btn} disabled={!!busy || !mName.trim() || !mVal.trim()} onClick={() => void run('Saving…', async () => {
                 await post(json({ kind: 'metric', name: mName, unit: mUnit, value: mVal, recorded_on: mDate })); setMVal('');
               })}>Add value</button>

@@ -3,6 +3,7 @@ import { google } from 'googleapis';
 import { Readable } from 'stream';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
+import { readJsonObject } from '@/lib/api/readJson';
 import { findOrCreateFolder, playerFolderChain } from '@/lib/google/drive';
 
 export const runtime = 'nodejs';
@@ -33,7 +34,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const { dataUrl, name, playerId, folderId: providedFolderId } = (await req.json()) as {
+  const { dataUrl, name, playerId, folderId: providedFolderId }: {
     dataUrl?: string;
     name?: string;
     playerId?: string;
@@ -49,8 +50,8 @@ export async function POST(req: Request) {
      * folder per call exactly as before.
      */
     folderId?: string;
-  };
-  if (!dataUrl?.startsWith('data:image/')) {
+  } = (await readJsonObject(req)) ?? {};
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
     return NextResponse.json({ error: 'dataUrl (image) is required' }, { status: 400 });
   }
 

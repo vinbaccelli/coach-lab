@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Plus, X } from 'lucide-react';
 import PlayerSessionTimeline from '@/components/players/PlayerSessionTimeline';
 import PlayerNav from '@/components/reports/PlayerNav';
@@ -32,6 +32,8 @@ import { sanitizeBlueprint, type PlayerBlueprint } from '@/lib/players/blueprint
 import { parseTechnicalSheet, defaultTechnicalSheet, migrateOldDefault, resetToStandard, needsReset, labelTaken, makeRow, addTrackEntry, removeTrackEntry, entriesNewestFirst, type TechnicalSheetRow } from '@/lib/players/technicalSheet';
 import ReorderList from '@/components/players/ReorderList';
 import { parseOrder } from '@/lib/players/reorder';
+import { createSaveQueue, keepTyped, profileChanges, saveErrorText, type SaveState } from '@/lib/players/profileSave';
+import { todayLocal } from '@/components/players/ui';
 
 type Player = {
   id: string;
@@ -75,6 +77,8 @@ type Entry = {
 export default function PlayerProfileClient({ playerId }: { playerId: string }) {
   const router = useRouter();
   const [player, setPlayer] = useState<Player | null>(null);
+  /** The last copy from the server: what the form is compared with, so only changed fields are sent. */
+  const [serverPlayer, setServerPlayer] = useState<Player | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [sessions, setSessions] = useState<PlayerSession[]>([]);
   const [loading, setLoading] = useState(true);
@@ -110,8 +114,7 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
   const [saving, setSaving] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
   const [sheet, setSheet] = useState<TechnicalSheetRow[] | null>(null);
-  const [sheetSaving, setSheetSaving] = useState(false);
-  // Blueprint (chosen variants + the checks marked against it). Saved on every change, newest wins.
+  // Blueprint (chosen variants + the checks marked against it). Saved on every change.
   const [blueprint, setBlueprint] = useState<PlayerBlueprint | null>(null);
   // Extra profile rows (Nationality, …). Seeded once from the old Nationality / Playing hand columns.
   const [profileRows, setProfileRows] = useState<TechnicalSheetRow[] | null>(null);
@@ -151,44 +154,24 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
     if (player && blueprint === null) setBlueprint(sanitizeBlueprint(player.blueprint));
   }, [player, blueprint]);
 
-  const changeBlueprint = useCallback(async (next: PlayerBlueprint) => {
+  // The sheet and the Blueprint are saved on every change: one save at a time, the newest last, a failed one kept (lib/players/profileSave.ts).
+  const [saveState, setSaveState] = useState<SaveState>({ saving: false, error: null });
+  const queue = useMemo(() => createSaveQueue(async (fields) => {
+    let res: Response;
+    try {
+      res = await fetch(`/api/players/${playerId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields) });
+    } catch (e) { throw new Error(saveErrorText(e)); }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.message ?? data.error ?? `The server answered ${res.status}.`);
+    }
+  }, setSaveState), [playerId]);
+  const sheetSaving = saveState.saving;
+  const changeBlueprint = useCallback((next: PlayerBlueprint) => {
     setBlueprint(next); // shown at once; the save follows
-    setErr(null);
-    try {
-      const res = await fetch(`/api/players/${playerId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ blueprint: next }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.message ?? data.error ?? 'Could not save the blueprint (has the database update been run?)');
-      }
-    } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : 'Could not save the blueprint');
-    }
-  }, [playerId]);
-
-  const saveSheet = useCallback(async (rows: TechnicalSheetRow[]) => {
-    setSheetSaving(true);
-    setErr(null);
-    try {
-      const res = await fetch(`/api/players/${playerId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ technical_sheet: rows }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.message ?? data.error ?? 'Could not save the technical sheet');
-      }
-    } catch (e: unknown) {
-      // Surface the failure instead of reporting a silent false success.
-      setErr(e instanceof Error ? e.message : 'Could not save the technical sheet');
-    } finally {
-      setSheetSaving(false);
-    }
-  }, [playerId]);
+    return queue.save({ blueprint: next });
+  }, [queue]);
+  const saveSheet = useCallback((rows: TechnicalSheetRow[]) => queue.save({ technical_sheet: rows }), [queue]);
 
   const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
   const renameSheetRow = (i: number, next: string): string | null => {
@@ -222,6 +205,7 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
       const data = await res.json();
       if (!res.ok || (REPORTS_IN_APP && (data.error || !data.player))) throw new Error(data.error === 'Offline' ? 'You appear to be offline.' : data.error ?? 'Not found');
       setPlayer(data.player);
+      setServerPlayer(data.player);
       setEntries(data.entries ?? []);
       setLoading(false);
       setSessions(await sessionsReq);
@@ -279,36 +263,50 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
     color: 'var(--cl-text-primary)',
   } as const;
 
+  const changes = player && serverPlayer ? profileChanges(serverPlayer, player, profileDirty ? profileRows : null) : {};
+  const profileUnsaved = canEdit && Object.keys(changes).length > 0;
+  const rowsRef = useRef(profileRows);
+  rowsRef.current = profileRows;
+
   const saveProfile = async () => {
-    if (!player) return;
+    if (!player || !profileUnsaved) return;
+    const sent = player;
+    const sentRows = profileRows;
     setSaving(true);
     setErr(null);
     try {
       const res = await fetch(`/api/players/${playerId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          display_name: player.display_name.trim() || 'Player',
-          photo_url: player.photo_url || null,
-          date_of_birth: player.date_of_birth || null,
-          // Keep the Players list's nationality line in step with the "Nationality" row (if any).
-          nationality: profileRows?.find((r) => r.label.trim().toLowerCase() === 'nationality')?.value.trim() || player.nationality || null,
-          playing_hand: player.playing_hand || 'unknown',
-          notes: player.notes || null,
-          // Only sent once the coach changed the rows (so an unapplied migration cannot break a plain save).
-          ...(profileDirty && profileRows ? { profile_fields: profileRows } : {}),
-        }),
+        body: JSON.stringify(changes),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message ?? data.error ?? 'Save failed');
-      setPlayer(data.player);
-      setProfileDirty(false);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.player) throw new Error(data.message ?? data.error ?? 'Save failed');
+      const saved = data.player as Player;
+      setServerPlayer(saved);
+      setPlayer((now) => (now ? keepTyped(now, sent, saved) : saved));
+      if (rowsRef.current === sentRows) setProfileDirty(false);
     } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : 'Save failed');
+      setErr(`Not saved. ${saveErrorText(e)}`);
     } finally {
       setSaving(false);
     }
   };
+
+  // Leaving with something not saved: ask first (closing the page, and links inside the app).
+  const leaveRef = useRef<() => boolean>(() => false);
+  leaveRef.current = () => profileUnsaved || queue.hasUnsaved();
+  useEffect(() => {
+    const onUnload = (e: BeforeUnloadEvent) => { if (leaveRef.current()) { e.preventDefault(); e.returnValue = ''; } };
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!a || a.target === '_blank' || e.metaKey || e.ctrlKey || e.button !== 0 || a.getAttribute('href')?.startsWith('#') || !leaveRef.current()) return;
+      if (!window.confirm('Some changes are not saved yet. Leave anyway?')) { e.preventDefault(); e.stopPropagation(); }
+    };
+    window.addEventListener('beforeunload', onUnload);
+    document.addEventListener('click', onClick, true);
+    return () => { window.removeEventListener('beforeunload', onUnload); document.removeEventListener('click', onClick, true); };
+  }, []);
 
   const startNewSession = async () => {
     if (!player) return;
@@ -351,6 +349,12 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
 
   return (
     <div style={{ maxWidth: 880, margin: '0 auto', paddingBottom: 48 }}>
+      {saveState.error ? (
+        <div role="alert" style={{ position: 'fixed', left: 12, right: 12, bottom: 'calc(12px + env(safe-area-inset-bottom))', zIndex: 60, maxWidth: 560, margin: '0 auto', display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderRadius: 12, background: 'var(--cl-bg-panel)', border: '1px solid var(--cl-destructive-text)', color: 'var(--cl-destructive-text)', fontSize: 13, fontWeight: 600, boxShadow: '0 4px 18px rgba(0,0,0,0.18)' }}>
+          <span style={{ flex: 1, minWidth: 0 }}>Your last change is not saved. {saveState.error}</span>
+          <button type="button" onClick={() => void queue.retry()} style={{ minHeight: 44, padding: '0 16px', borderRadius: 10, border: 'none', background: 'var(--cl-action-primary)', color: 'var(--cl-text-on-fill)', fontWeight: 700, cursor: 'pointer' }}>Try again</button>
+        </div>
+      ) : null}
       {/* REPORTS_IN_APP: one pinned bar (Players / name) that stays in view on this long page.
           Off: the original plain link, unchanged. */}
       {REPORTS_IN_APP ? (
@@ -410,7 +414,7 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
             canEdit={canEdit}
             onChange={(url) => setPlayer((prev) => (prev ? { ...prev, photo_url: url } : prev))}
           />
-          <h1 data-tour-id="player-profile" style={{ margin: 0, fontSize: 22, fontWeight: 900, letterSpacing: '-0.03em' }}>{player.display_name}</h1>
+          <h1 data-tour-id="player-profile" style={{ margin: 0, fontSize: 22, fontWeight: 900, letterSpacing: '-0.03em', overflowWrap: 'anywhere', minWidth: 0 }}>{player.display_name}</h1>
         </div>
         <label style={{ ...lb, marginBottom: 12 }}>
           Name
@@ -563,6 +567,8 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
         >
           {saving ? 'Saving…' : 'Save profile'}
         </button>
+        {profileUnsaved && !saving ? <span style={{ marginLeft: 10, fontSize: 12, color: 'var(--cl-text-secondary)' }}>Unsaved changes</span> : null}
+        {err ? <p role="status" style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--cl-destructive-text)' }}>{err}</p> : null}
       </div>
       ) : null}
 
@@ -584,7 +590,7 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
               type="button"
               onClick={() => {
                 if (!window.confirm('Reset to the standard rows (Forehand, Backhand, Serve, Volley, Footwork)?\n\nRows that have something typed in are kept; empty rows are removed.')) return;
-                const next = resetToStandard(sheet, new Date().toISOString().slice(0, 10), () => crypto.randomUUID());
+                const next = resetToStandard(sheet, todayLocal(), () => crypto.randomUUID());
                 setSheet(next);
                 void saveSheet(next);
               }}
@@ -635,7 +641,7 @@ export default function PlayerProfileClient({ playerId }: { playerId: string }) 
                     </div>
                   ))}
                   {canEdit ? (() => {
-                    const draft = trackDraft[row.label] ?? { date: new Date().toISOString().slice(0, 10), text: '' };
+                    const draft = trackDraft[row.label] ?? { date: todayLocal(), text: '' };
                     return (
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6, alignItems: 'flex-start' }}>
                         <input type="date" value={draft.date} onChange={(e) => setTrackDraft((d) => ({ ...d, [row.label]: { ...draft, date: e.target.value } }))} style={{ ...inp, width: 150 }} />

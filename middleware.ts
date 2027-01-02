@@ -5,6 +5,12 @@ import { canUse, hasAppAccess, type Feature } from '@/lib/entitlements';
 
 export async function middleware(req: NextRequest) {
   const res = NextResponse.next();
+  // A session renewed on the way must reach the browser with a redirect too: its old token is used up by then.
+  const redirect = (url: URL) => {
+    const to = NextResponse.redirect(url);
+    res.cookies.getAll().forEach((c) => to.cookies.set(c));
+    return to;
+  };
 
   // Skip static/assets and auth endpoints. Any path with a file extension is
   // a public asset (images, wasm, models, manifest…) — auth-gating those
@@ -73,7 +79,7 @@ export async function middleware(req: NextRequest) {
       // (lib/billing/checkoutIntent.ts), so only a same-site path is ever used.
       url.search = '';
       url.searchParams.set('redirect', pathname + req.nextUrl.search);
-      return NextResponse.redirect(url);
+      return redirect(url);
     }
 
     // ── Subscription gate ───────────────────────────────────────────────────
@@ -101,8 +107,10 @@ export async function middleware(req: NextRequest) {
           url.pathname = '/pricing';
           url.search = '';
           url.searchParams.set('required', pageFeature ? 'pro' : '1');
+          // Back from a payment before Stripe's message reached us: /pricing waits for the plan instead of asking to buy one.
+          if (req.nextUrl.searchParams.has('subscribed')) url.searchParams.set('subscribed', '1');
           if (pageFeature) url.searchParams.set('feature', pageFeature);
-          return NextResponse.redirect(url);
+          return redirect(url);
         }
       } catch {
         // Fail open.

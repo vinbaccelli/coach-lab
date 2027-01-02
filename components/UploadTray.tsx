@@ -76,6 +76,11 @@ export default function UploadTray() {
               {j.status === 'saving' && 'Adding it to the timeline…'}
               {j.status === 'done' && 'Uploaded and added.'}
               {j.status === 'error' && j.error}
+              {j.canRetry ? (
+                <button type="button" onClick={() => uploadQueue.retry(j.id)} style={{ display: 'block', marginTop: 6, minHeight: 36, padding: '0 14px', borderRadius: 8, border: 'none', background: '#fff', color: '#111', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                  Try again
+                </button>
+              ) : null}
               {j.status === 'needs_connect' && (
                 <>
                   {j.error}

@@ -23,10 +23,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string; 
     .select('id,category,folder_label,body_text,youtube_url,opponent_name,match_date,screenshots,source,metadata,created_at')
     .eq('id', entryId)
     .eq('player_id', share.player_id)
+    .eq('coach_id', share.coach_id)
     .eq('category', 'match')
     .maybeSingle();
   if (error) return NextResponse.json({ error: 'Could not load' }, { status: 500, headers: NO_STORE });
   if (!data) return gone();
-  const { data: player } = await db.from('players').select('display_name').eq('id', share.player_id).maybeSingle<{ display_name: string | null }>();
+  const { data: player } = await db.from('players').select('display_name').eq('id', share.player_id).eq('coach_id', share.coach_id).maybeSingle<{ display_name: string | null }>();
   return NextResponse.json({ entry: data, playerName: player?.display_name ?? '' }, { headers: NO_STORE });
 }

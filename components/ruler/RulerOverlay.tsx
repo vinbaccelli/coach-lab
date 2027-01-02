@@ -35,6 +35,7 @@ import {
   type LengthUnit,
   type UnitSystem,
 } from '@/lib/ruler/units';
+import { fromPicture, pxPerUnit, toPicture, type PictureBox } from '@/lib/ruler/picture';
 import type { Point2D, RulerCalibration, RulerMeasurement, RulerMode } from '@/lib/ruler/types';
 import { emitTourSignal } from '@/lib/tourSignals';
 
@@ -80,7 +81,7 @@ interface Props {
    */
   active?: boolean;
   /** The canvas's zoom and pan, so saved lines stay on the picture they were measured on when the coach zooms or pans. */
-  getView?: () => { zoom: number; panX: number; panY: number; w: number; h: number } | null;
+  getView?: () => { zoom: number; panX: number; panY: number; w: number; h: number; picture: PictureBox | null } | null;
   /** How many measurement lines exist (the page keeps this component mounted while there are any). */
   onLinesChange?: (count: number) => void;
   /** The toolbar's Precision button is on: the ruler's two-finger precision is on too, with no second switch to find. */
@@ -128,21 +129,14 @@ export default function RulerOverlay({
   }, []);
 
   // ── Lines that stay on the picture ────────────────────────────────────────
-  // A measurement is stored in the canvas's drawing space (zoom and pan undone) as well as in screen px, and drawn through the
-  // canvas's CURRENT view, so it follows the picture when the coach zooms or pans, and survives closing the ruler.
-  const toLogical = useCallback((p: Point2D): Point2D => {
-    const v = getView?.();
-    if (!v || !(v.zoom > 0)) return p;
-    return { x: (p.x - (v.w / 2 + v.panX)) / v.zoom + v.w / 2, y: (p.y - (v.h / 2 + v.panY)) / v.zoom + v.h / 2 };
-  }, [getView]);
-  const toScreen = (p: Point2D): Point2D => {
-    const v = getView?.();
-    if (!v) return p;
-    return { x: (p.x - v.w / 2) * v.zoom + v.w / 2 + v.panX, y: (p.y - v.h / 2) * v.zoom + v.h / 2 + v.panY };
-  };
+  // Calibration and measurements are kept as parts of the picture (lib/ruler/picture.ts) and drawn through the
+  // canvas's CURRENT view, so they follow the picture when the coach zooms or pans, and survives closing the ruler.
+  const box = useCallback(() => getView?.()?.picture ?? null, [getView]);
+  const toLogical = useCallback((p: Point2D): Point2D => toPicture(p, box()), [box]);
+  const toScreen = useCallback((p: Point2D): Point2D => fromPicture(p, box()), [box]);
   const [, setViewTick] = useState(0);
   useEffect(() => {
-    if (!getView || measurements.length === 0) return;
+    if (!getView || (measurements.length === 0 && calibPoints.length === 0)) return;
     let raf = 0, last = '';
     const loop = () => {
       const v = getView();
@@ -152,7 +146,7 @@ export default function RulerOverlay({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [getView, measurements.length]);
+  }, [getView, measurements.length, calibPoints.length]);
   useEffect(() => { onLinesChange?.(measurements.length); }, [measurements.length, onLinesChange]);
   /** The panel can be folded to its title bar so it hardly covers the picture while measuring. */
   const [collapsed, setCollapsed] = useState(false);
@@ -178,7 +172,7 @@ export default function RulerOverlay({
     if (!selectedPreset) return;
     // `override` is the precision crosshair's point. Same body either way, so
     // calibration can never drift between the two input paths.
-    const pt = override ?? getSvgPoint(e!);
+    const pt = toLogical(override ?? getSvgPoint(e!));
     const next = [...calibPoints, pt];
 
     if (next.length < selectedPreset.pointCount) {
@@ -223,13 +217,14 @@ export default function RulerOverlay({
 
     // Divide-by-zero guard: a reference line of ~0 px yields an infinite scale
     // and would make every later measurement nonsense.
-    if (dist2D(next[0], next[1]) < MIN_CALIBRATION_PX) {
+    const onScreen = pxPerUnit(box());
+    if (dist2D(next[0], next[1]) * onScreen < MIN_CALIBRATION_PX) {
       fail('That reference line is too short. Draw along the full length of the object.');
       return;
     }
 
     const scale = computeScale(next[0], next[1], refMeters);
-    if (!Number.isFinite(scale) || scale < MIN_SCALE_PX_PER_M || scale > MAX_SCALE_PX_PER_M) {
+    if (!Number.isFinite(scale) || scale * onScreen < MIN_SCALE_PX_PER_M || scale * onScreen > MAX_SCALE_PX_PER_M) {
       fail('That length and line don’t look right together. Check the value and try again.');
       return;
     }
@@ -247,7 +242,7 @@ export default function RulerOverlay({
     setCalibStep('done');
     setMode('measure');
     emitTourSignal('ruler-calibrated');
-  }, [selectedPreset, calibPoints, resolveReferenceMeters, getSvgPoint, onCalibrationChange]);
+  }, [selectedPreset, calibPoints, resolveReferenceMeters, getSvgPoint, onCalibrationChange, toLogical, box]);
 
   // ---- Measure clicks ----
   const handleMeasureDown = useCallback((e: React.PointerEvent) => {
@@ -268,9 +263,9 @@ export default function RulerOverlay({
 
     let distM: number;
     if (calibration.method === 'homography' && calibration.homography) {
-      distM = measureWithHomography(calibration.homography, drawStart, end);
+      distM = measureWithHomography(calibration.homography, toLogical(drawStart), toLogical(end));
     } else {
-      distM = measureWithScale(calibration.scale ?? 1, drawStart, end);
+      distM = measureWithScale(calibration.scale ?? 1, toLogical(drawStart), toLogical(end));
     }
 
     if (!Number.isFinite(distM)) { setDrawStart(null); setDrawCurrent(null); return; }
@@ -482,8 +477,8 @@ export default function RulerOverlay({
 
   const previewDist = previewLine && calibration
     ? (calibration.method === 'homography' && calibration.homography
-        ? measureWithHomography(calibration.homography, previewLine.p1, previewLine.p2)
-        : measureWithScale(calibration.scale ?? 1, previewLine.p1, previewLine.p2))
+        ? measureWithHomography(calibration.homography, toLogical(previewLine.p1), toLogical(previewLine.p2))
+        : measureWithScale(calibration.scale ?? 1, toLogical(previewLine.p1), toLogical(previewLine.p2)))
     : null;
 
   const savedLines = measurements.map(m => {
@@ -588,7 +583,7 @@ export default function RulerOverlay({
         ) : null}
 
         {/* Calibration point markers */}
-        {calibPoints.map((pt, i) => (
+        {calibPoints.map(toScreen).map((pt, i) => (
           <g key={i}>
             <circle cx={pt.x} cy={pt.y} r={10} fill="rgba(59,130,246,0.2)" stroke="#3B82F6" strokeWidth={2} />
             <circle cx={pt.x} cy={pt.y} r={3} fill="#3B82F6" />
@@ -600,8 +595,8 @@ export default function RulerOverlay({
         ))}
 
         {/* Lines between calibration points */}
-        {calibPoints.length >= 2 && selectedPreset && calibPoints.slice(0, -1).map((pt, i) => (
-          <line key={i} x1={pt.x} y1={pt.y} x2={calibPoints[i + 1].x} y2={calibPoints[i + 1].y}
+        {calibPoints.length >= 2 && selectedPreset && calibPoints.map(toScreen).map((pt, i, all) => i + 1 >= all.length ? null : (
+          <line key={i} x1={pt.x} y1={pt.y} x2={all[i + 1].x} y2={all[i + 1].y}
             stroke="#3B82F6" strokeWidth={1.5} strokeDasharray="4,3" opacity={0.7} />
         ))}
 
@@ -979,7 +974,7 @@ export default function RulerOverlay({
                   </div>
                   {calibration.method === 'simple' && calibration.scale != null && (
                     <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginTop: 1 }}>
-                      {formatScale(calibration.scale, unitSystem)}
+                      {formatScale(calibration.scale * pxPerUnit(box()), unitSystem)}
                     </div>
                   )}
                 </div>

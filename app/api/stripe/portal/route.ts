@@ -28,7 +28,7 @@ export async function POST(req: Request) {
   try {
     const portal = await stripe.billingPortal.sessions.create({
       customer: customerId,
-      return_url: `${req.headers.get('origin') ?? 'http://localhost:3000'}/billing`,
+      return_url: `${req.headers.get('origin') ?? new URL(req.url).origin}/billing`,
     });
     return NextResponse.json({ url: portal.url });
   } catch (err) {

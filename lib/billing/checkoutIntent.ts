@@ -103,8 +103,10 @@ export async function startCheckout(intent: CheckoutIntent, deps: CheckoutDeps):
       // The session expired between the check and the request.
       return { kind: 'error', message: CHECKOUT_SIGN_IN_MESSAGE, signInUrl: signInUrlForCheckout(intent) };
     }
-    const data = (await res.json().catch(() => ({}))) as { url?: unknown };
+    const data = (await res.json().catch(() => ({}))) as { url?: unknown; error?: unknown };
     if (res.ok && typeof data.url === 'string' && data.url) return { kind: 'stripe', url: data.url };
+    // 409: this coach already has a plan. Trying again would not help, so the reason is shown.
+    if (res.status === 409 && typeof data.error === 'string') return { kind: 'error', message: data.error };
     return { kind: 'error', message: CHECKOUT_RETRY_MESSAGE };
   } catch {
     return { kind: 'error', message: CHECKOUT_RETRY_MESSAGE };

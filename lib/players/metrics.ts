@@ -59,7 +59,7 @@ export function validateMetricInput(body: unknown, today: string): { ok: true; i
   if (!name || name.length > 60) return { ok: false, error: 'name is required (max 60 characters)' };
   const unit = typeof b.unit === 'string' ? b.unit.trim() : '';
   if (unit.length > 16) return { ok: false, error: 'unit is too long (max 16 characters)' };
-  const value = typeof b.value === 'number' ? b.value : typeof b.value === 'string' && b.value.trim() !== '' ? Number(b.value) : NaN;
+  const value = typeof b.value === 'number' ? b.value : typeof b.value === 'string' && b.value.trim() !== '' ? Number(b.value.trim().replace(',', '.')) : NaN;
   if (!Number.isFinite(value) || Math.abs(value) > 1e9) return { ok: false, error: 'value must be a number' };
   const recorded_on = typeof b.recorded_on === 'string' && b.recorded_on ? b.recorded_on : today;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(recorded_on) || Number.isNaN(Date.parse(recorded_on))) {

@@ -11,7 +11,7 @@ import {
 import { applyManualOrder } from '@/lib/players/reorder';
 import ReorderList from '@/components/players/ReorderList';
 import VideoBlock from '@/components/reports/VideoBlock';
-import { badge, chip, input, muted, shortDate } from '@/components/players/ui';
+import { badge, chip, input, itemDay, muted, shortDate } from '@/components/players/ui';
 
 export type HistoryPage = { items: HistoryItem[]; next: string | null };
 type Filter = { types: HistoryType[]; sections: HistorySection[]; author: '' | 'coach' | 'link'; from: string; to: string };
@@ -165,7 +165,7 @@ export default function HistoryFeed({ fetchPage, viewer, sections = [...HISTORY_
           {t.status === 'needs_revision' ? <span style={badge('warn')}>Needs a fix</span> : null}
         </div>
         <span style={{ fontSize: 11, color: 'var(--cl-text-muted)', display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-          {shortDate(t.date)}
+          {shortDate(itemDay(t))}
           {onDelete && t.deletableId ? (
             <button type="button" aria-label="Delete" disabled={busy} onClick={() => { if (window.confirm('Delete this item?')) void onDelete(t).then(() => setItems((p) => (p ?? []).filter((x) => x.key !== t.key))).catch((e) => setErr(e instanceof Error ? e.message : 'Could not delete')); }} style={{ border: 'none', background: 'none', cursor: 'pointer', padding: 0, color: 'var(--cl-text-muted)', display: 'inline-flex' }}><X size={14} /></button>
           ) : null}

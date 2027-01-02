@@ -4,6 +4,8 @@ import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
 import { REPORTS_IN_APP } from '@/lib/featureFlags';
 import { withSections } from '@/lib/reports/entrySections';
+import { BAD_REQUEST_BODY, readJsonObject } from '@/lib/api/readJson';
+import { dbFailure } from '@/lib/players/routeKit';
 import {
   ensurePlayerDoc,
   insertSessionAtTop,
@@ -38,6 +40,35 @@ export type EntryDocStatus = { ok: true; documentId: string } | { ok: false; rea
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
+/** What the app sends to save a report entry. */
+interface EntryBody {
+  category: 'technique' | 'match';
+  folder_label: string;
+  body_text?: string;
+  youtube_url?: string | null;
+  opponent_name?: string | null;
+  match_date?: string | null;
+  screenshots?: string[];
+  source?: string;
+  metadata?: Record<string, unknown>;
+  /**
+   * Pre-structured Docs sections (heading / lines / notes / one image each).
+   *
+   * ADDITIVE: callers that don't send this keep the previous behaviour exactly
+   * — sections are derived from `screenshots`. The match decoder's 6-section
+   * report needs headings and bullet lines, which the screenshots-only shape
+   * cannot express, and `insertSessionAtTop` already accepts this structure.
+   */
+  sections?: Array<{
+    heading?: string;
+    imageUrl?: string;
+    lines?: string[];
+    notes?: string;
+    headingLevel?: 'h2' | 'h3';
+    imageObjectSizePt?: { width: number; height: number };
+  }>;
+}
+
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const session = await getRouteSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -45,37 +76,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (denied) return denied;
   const { id: playerId } = await ctx.params;
 
-  const body = (await req.json()) as {
-    category: 'technique' | 'match';
-    folder_label: string;
-    body_text?: string;
-    youtube_url?: string | null;
-    opponent_name?: string | null;
-    match_date?: string | null;
-    screenshots?: string[];
-    source?: string;
-    metadata?: Record<string, unknown>;
-    /**
-     * Pre-structured Docs sections (heading / lines / notes / one image each).
-     *
-     * ADDITIVE: callers that don't send this keep the previous behaviour exactly
-     * — sections are derived from `screenshots`. The match decoder's 6-section
-     * report needs headings and bullet lines, which the screenshots-only shape
-     * cannot express, and `insertSessionAtTop` already accepts this structure.
-     */
-    sections?: Array<{
-      heading?: string;
-      imageUrl?: string;
-      lines?: string[];
-      notes?: string;
-      headingLevel?: 'h2' | 'h3';
-      imageObjectSizePt?: { width: number; height: number };
-    }>;
-  };
-
-  if (!body.category || !body.folder_label?.trim()) {
+  const sent = await readJsonObject<EntryBody>(req);
+  if (!sent) return NextResponse.json({ error: BAD_REQUEST_BODY }, { status: 400 });
+  if (!sent.category || typeof sent.folder_label !== 'string' || !sent.folder_label.trim()) {
     return NextResponse.json({ error: 'category and folder_label are required' }, { status: 400 });
   }
+  if ((sent.sections != null && !Array.isArray(sent.sections)) || (sent.screenshots != null && !Array.isArray(sent.screenshots))) {
+    return NextResponse.json({ error: BAD_REQUEST_BODY }, { status: 400 });
+  }
+  const body = sent as EntryBody;
 
   const { data, error } = await session.supabase
     .from('player_entries')
@@ -95,7 +104,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     .select('*')
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
 
   // Match reports also land in the player's Match Analysis doc (standard
   // two-doc layout, newest session first). Best-effort: a Docs failure must

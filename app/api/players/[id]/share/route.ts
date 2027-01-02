@@ -5,6 +5,7 @@ import { decryptSecret, encryptSecret, secretKeyConfigured } from '@/lib/crypto/
 import { hashShareToken, newShareToken, validateShareSettings } from '@/lib/players/share';
 import { cleanPermissionsInput, resolvePermissions } from '@/lib/players/sharePermissions';
 import { isMissingColumn } from '@/lib/db/missingTable';
+import { dbFailure } from '@/lib/players/routeKit';
 
 export const runtime = 'nodejs';
 
@@ -30,7 +31,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   let res = await session.supabase.from('player_shares').select(COLS).eq('player_id', id).maybeSingle<Row>();
   // The permissions column is a later addition: read without it until its SQL is run.
   if (res.error && isMissingColumn(res.error)) res = await session.supabase.from('player_shares').select(BASE_COLS).eq('player_id', id).maybeSingle<Row>();
-  if (res.error) return NextResponse.json({ error: res.error.message }, { status: 500 });
+  if (res.error) return dbFailure(res.error);
   return NextResponse.json({ ...publicShape(res.data, new URL(req.url).origin), permissionsAvailable: !res.error && (res.data ? 'permissions' in res.data : true) });
 }
 
@@ -60,7 +61,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (existing && !existing.revoked_at && !replace) {
     const { data, error } = await session.supabase.from('player_shares')
       .update({ mode: v.mode, allowed_email: v.allowed_email, ...permsPatch }).eq('id', existing.id).select(cols).single<Row>();
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) return dbFailure(error);
     return NextResponse.json({ ...publicShape(data, origin), permissionsAvailable: hasPermissionsColumn });
   }
 
@@ -70,7 +71,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     ? session.supabase.from('player_shares').update(fields).eq('id', existing.id)
     : session.supabase.from('player_shares').insert({ coach_id: session.userId, player_id: id, ...fields });
   const { data, error } = await q.select(cols).single<Row>();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ ...publicShape(data, origin), permissionsAvailable: hasPermissionsColumn });
 }
 
@@ -79,7 +80,8 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string 
   const session = await getRouteSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { id } = await ctx.params;
-  const { error } = await session.supabase.from('player_shares').update({ revoked_at: new Date().toISOString() }).eq('player_id', id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const { data: revoked, error } = await session.supabase.from('player_shares').update({ revoked_at: new Date().toISOString() }).eq('player_id', id).select('id');
+  if (error) return dbFailure(error);
+  if (!revoked?.length) return NextResponse.json({ error: 'There is no link to switch off.' }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

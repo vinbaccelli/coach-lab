@@ -165,6 +165,8 @@ export function checkFieldChanges(before: readonly TrackerField[], after: readon
     const now = after.find((f) => f.id === old.id);
     if (!now) return `"${old.label}" cannot be removed: archive it instead, so its history stays`;
     if (now.kind !== old.kind) return `"${old.label}" cannot change type once it has history`;
+    // The stored numbers are in the unit they were typed in: a new unit would only rename them (70 kg became 70 lb).
+    if ((now.unit ?? '') !== (old.unit ?? '')) return `"${old.label}" cannot change unit once it has history: archive it and add a new one`;
   }
   return null;
 }

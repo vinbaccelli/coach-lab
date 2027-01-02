@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getRouteSession } from '@/lib/auth/routeSession';
 import { requireFeature } from '@/lib/entitlements.server';
 import { validateNewItem } from '@/lib/players/timeline';
+import { dbFailure } from '@/lib/players/routeKit';
 
 export const runtime = 'nodejs';
 
@@ -18,7 +19,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const { data, error } = await session.supabase
     .from('player_timeline_items').select(COLS).eq('player_id', id)
     .order('created_at', { ascending: false }).limit(500);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ items: data ?? [] });
 }
 
@@ -33,11 +34,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if ((req.headers.get('content-type') ?? '').startsWith('multipart/form-data')) {
     const form = await req.formData().catch(() => null);
     const file = form?.get('file');
-    if (!(file instanceof File) || !file.type.startsWith('image/')) {
-      return NextResponse.json({ error: 'Choose an image' }, { status: 400 });
+    // The same three types as the profile photo. The files are public: an SVG can carry a script.
+    if (!(file instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      return NextResponse.json({ error: 'Choose a JPEG, PNG or WebP picture' }, { status: 400 });
     }
     if (file.size > MAX_PICTURE_BYTES) return NextResponse.json({ error: 'Picture is too large' }, { status: 413 });
-    const ext = file.type === 'image/png' ? 'png' : 'jpg';
+    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
     const path = `${session.userId}/${id}/timeline/${crypto.randomUUID()}.${ext}`;
     const up = await session.supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type });
     if (up.error) return NextResponse.json({ error: up.error.message }, { status: 500 });
@@ -54,7 +56,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     .from('player_timeline_items')
     .insert({ coach_id: session.userId, player_id: id, ...row })
     .select(COLS).single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
   return NextResponse.json({ item: data });
 }
 
@@ -69,10 +71,11 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
     .from('player_timeline_items').select('media_url').eq('id', itemId).eq('player_id', id).maybeSingle<{ media_url: string | null }>();
   const marker = `/${BUCKET}/`;
   const at = existing?.media_url ? existing.media_url.indexOf(marker) : -1;
-  const { error } = await session.supabase.from('player_timeline_items').delete().eq('id', itemId).eq('player_id', id);
+  const { data: gone, error } = await session.supabase.from('player_timeline_items').delete().eq('id', itemId).eq('player_id', id).select('id');
   if (!error && existing?.media_url && at >= 0) {
     await session.supabase.storage.from(BUCKET).remove([existing.media_url.slice(at + marker.length).split('?')[0]]).catch(() => {});
   }
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return dbFailure(error);
+  if (!gone?.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

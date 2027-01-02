@@ -108,6 +108,13 @@ export const todayLocal = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/** The day a timeline item is shown under. Comments, pictures and reports have only a moment (UTC): late in the evening or early in the morning that is another day where the reader is. */
+export function itemDay(t: { type: string; date: string; created_at: string }): string {
+  if (!['comment', 'picture', 'video', 'report'].includes(t.type) || t.created_at.slice(0, 10) !== t.date) return t.date;
+  const d = new Date(t.created_at);
+  return Number.isNaN(d.getTime()) ? t.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export const newRef = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
 /** "12 Mar 2026" in the reader's locale, from YYYY-MM-DD, without timezone shifts. */
